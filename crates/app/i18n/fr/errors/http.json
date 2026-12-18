@@ -33,5 +33,13 @@
   "unresolved": "la requête n’a pas pu être préparée",
   "urlHost": "l’URL n’a pas d’hôte",
   "urlUserinfo": "mettez les identifiants dans Authentification, pas dans l’URL",
-  "tooManySends": "trop de requêtes sont en cours d’envoi ; attendez qu’une se termine"
+  "tooManySends": "trop de requêtes sont en cours d’envoi ; attendez qu’une se termine",
+  "viaNotConnected": "{host} n’est pas connecté.",
+  "viaHostGone": "L’hôte par lequel cette requête passe n’est plus dans son projet.",
+  "via": {
+    "prohibited": "{via} n’autorise pas la redirection de port.",
+    "unreachable": "{via} n’a pas pu joindre {host}.",
+    "ended": "La connexion à {via} s’est terminée.",
+    "other": "Le canal via {via} vers {host} a échoué."
+  }
 }

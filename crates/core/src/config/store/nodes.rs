@@ -480,6 +480,9 @@ impl ConfigStore {
             if request_taken(cfg, project_id, parent_id, &name, None) {
                 return Err(ConfigError::Conflict("request"));
             }
+            if let Some(via) = &definition.via_host_id {
+                validate::via_host(cfg, project_id, via)?;
+            }
             let request = Request {
                 id: new_id(),
                 name,
@@ -500,6 +503,15 @@ impl ConfigStore {
     ) -> Result<Request, ConfigError> {
         validate::request_definition(definition)?;
         self.transact(|cfg| {
+            let r = request_mut(cfg, request_id)?;
+            // Checked only when it changes: a request whose host was deleted since still saves
+            // its other edits, and the send refuses it.
+            if r.definition.via_host_id != definition.via_host_id
+                && let Some(via) = &definition.via_host_id
+            {
+                let project_id = r.project_id.clone();
+                validate::via_host(cfg, project_id.as_deref(), via)?;
+            }
             let r = request_mut(cfg, request_id)?;
             let changed = r.definition != *definition;
             r.definition = definition.clone();

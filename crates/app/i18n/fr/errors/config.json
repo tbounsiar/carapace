@@ -63,5 +63,7 @@
   "tooManyVariables": "Une portée contient au plus {max} variables",
   "valueTooLong": "La valeur de {name} dépasse {max} caractères",
   "variableName": "Le nom d’une variable commence par une lettre ou « _ » et ne contient que des lettres, des chiffres, « _ », « . » et « - » ({max} caractères au plus)",
-  "variableTwice": "La variable {name} est définie deux fois"
+  "variableTwice": "La variable {name} est définie deux fois",
+  "viaHostBlank": "l’hôte d’envoi est vide",
+  "viaHostScope": "une requête ne peut passer que par un hôte de son propre projet"
 }

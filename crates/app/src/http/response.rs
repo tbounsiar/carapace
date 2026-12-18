@@ -72,6 +72,15 @@ fn failure(e: &CommandError) -> (SharedString, Option<SharedString>) {
             ),
             None,
         ),
+        "via" => (
+            tf(
+                "requests.error.via",
+                "Not sent through {via}",
+                &[("via", &param(e, "via"))],
+            ),
+            None,
+        ),
+        "not_connected" => (t("requests.error.notConnected", "Not sent"), None),
         "tls" => (
             t("requests.error.tls", "Secure connection failed"),
             Some(t(
@@ -393,12 +402,35 @@ fn done(
                 .child(format::size(result.sizes.body))
                 .tooltip(move |window, cx| Tooltip::new(size_hint.clone()).build(window, cx)),
         )
-        .when_some(result.environment.as_ref(), |d, env| {
-            d.child(div().text_sm().text_color(muted_color).child(format!(
+        .when_some(result.redirect_held.clone(), |d, host| {
+            d.child(div().text_sm().text_color(cx.theme().warning).child(tf(
+                "requests.response.redirectHeld",
+                "Redirect to {host} not followed: a request sent through a host only follows redirects to its own host and port.",
+                &[("host", &host)],
+            )))
+        })
+        .map(|d| match (&result.via, &result.environment) {
+            (Some(via), env) => {
+                let text = match env {
+                    Some(env) => tf(
+                        "requests.response.viaIn",
+                        "via {host} · {env}",
+                        &[("host", &via.name), ("env", &env.name)],
+                    ),
+                    None => tf(
+                        "requests.response.via",
+                        "via {host}",
+                        &[("host", &via.name)],
+                    ),
+                };
+                d.child(div().text_sm().text_color(muted_color).child(text))
+            }
+            (None, Some(env)) => d.child(div().text_sm().text_color(muted_color).child(format!(
                 "{} {}",
                 t("requests.response.in", "in"),
                 env.name
-            )))
+            ))),
+            (None, None) => d,
         })
         .child(div().flex_1())
         .when(is_text, |d| {
@@ -496,6 +528,13 @@ pub fn panel(view: &RequestView, window: &mut Window, cx: &mut Context<RequestVi
             .size_full()
             .into_any_element()
         }
+        Phase::Connecting { host, .. } => EmptyState::new(tf(
+            "requests.response.connecting",
+            "Connecting to {host}…",
+            &[("host", host)],
+        ))
+        .size_full()
+        .into_any_element(),
         Phase::Cancelled => EmptyState::new(t("requests.response.cancelled", "Request cancelled."))
             .size_full()
             .into_any_element(),

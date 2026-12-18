@@ -96,6 +96,9 @@ pub struct Exchange {
     /// Each redirect followed, unmasked.
     pub redirects: Vec<Hop>,
     pub dropped_hosts: Vec<String>,
+    /// `host:port` of a redirect that was not followed because it left the request's host and
+    /// port over a transport limited to them; the 3xx is the result. Unmasked.
+    pub held: Option<String>,
 }
 
 pub struct Client {
@@ -213,8 +216,13 @@ impl Client {
             })
     }
 
-    async fn open(&self, ep: &Endpoint, budget: Duration) -> Result<BoxIo, HttpError> {
-        let io = self.transport.connect(&ep.host, ep.port, budget).await?;
+    async fn open(
+        &self,
+        transport: &dyn Transport,
+        ep: &Endpoint,
+        budget: Duration,
+    ) -> Result<BoxIo, HttpError> {
+        let io = transport.connect(&ep.host, ep.port, budget).await?;
         if !ep.https {
             return Ok(io);
         }
@@ -244,6 +252,7 @@ impl Client {
     /// (cancel, timeout) closes it.
     async fn exchange(
         &self,
+        transport: &dyn Transport,
         out: &Outgoing,
         budget: Duration,
         cap: usize,
@@ -251,7 +260,7 @@ impl Client {
     ) -> Result<(Head, Option<Received>), HttpError> {
         let ep = target::endpoint(&out.url)?;
         let shown = ep.display();
-        let io = self.open(&ep, budget).await?;
+        let io = self.open(transport, &ep, budget).await?;
         let (mut sender, conn) = hyper::client::conn::http1::Builder::new()
             .title_case_headers(true)
             .handshake::<_, SecretBody>(TokioIo::new(io))
@@ -359,6 +368,23 @@ impl Client {
     /// caller wraps it in the request's timeout.
     pub async fn send(
         &self,
+        out: Outgoing,
+        follow: bool,
+        budget: Duration,
+        cap: usize,
+    ) -> Result<Exchange, HttpError> {
+        self.send_over(&*self.transport, false, out, follow, budget, cap)
+            .await
+    }
+
+    /// [`Client::send`] over `transport` instead of the client's own: every hop of the
+    /// redirect chain goes through it. With `same_endpoint`, a redirect to another host or
+    /// port is not followed: over a host's SSH connection it would let any server the request
+    /// reaches send the next request to an address inside that host's network.
+    pub async fn send_over(
+        &self,
+        transport: &dyn Transport,
+        same_endpoint: bool,
         mut out: Outgoing,
         follow: bool,
         budget: Duration,
@@ -377,7 +403,7 @@ impl Client {
                 Some(next)
             };
             let (head, body) = self
-                .exchange(&out, budget, cap, |h| next_of(h).is_none())
+                .exchange(transport, &out, budget, cap, |h| next_of(h).is_none())
                 .await?;
             let Some(mut next) = next_of(&head) else {
                 return Ok(Exchange {
@@ -386,12 +412,26 @@ impl Client {
                     url: out.url,
                     redirects,
                     dropped_hosts,
+                    held: None,
                 });
             };
             if redirects.len() >= MAX_REDIRECTS {
                 return Err(HttpError::TooManyRedirects);
             }
             next.set_fragment(None);
+            if same_endpoint {
+                let (from, to) = (target::endpoint(&current)?, target::endpoint(&next)?);
+                if (&from.host, from.port) != (&to.host, to.port) {
+                    return Ok(Exchange {
+                        head,
+                        body: Received::empty(),
+                        url: out.url,
+                        redirects,
+                        dropped_hosts,
+                        held: Some(to.display()),
+                    });
+                }
+            }
             let cross = target::origin(&next) != target::origin(&current);
             let to_get = head.status == 303 && out.method != hyper::Method::HEAD
                 || matches!(head.status, 301 | 302) && out.method == hyper::Method::POST;
@@ -404,6 +444,7 @@ impl Client {
                     url: out.url,
                     redirects,
                     dropped_hosts,
+                    held: None,
                 });
             }
             if to_get {

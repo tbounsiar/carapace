@@ -25,7 +25,7 @@ use super::{CONTEXT, SaveRequest, SendRequest, format, response};
 use crate::i18n::{error_text, t, tf};
 use crate::manage::validate;
 use crate::model::AppModel;
-use crate::ui::{KvRow, KvTable, MethodBadge, method_label};
+use crate::ui::{KvRow, KvTable, MethodBadge, StatusDot, method_label};
 
 fn section_label(section: Section) -> SharedString {
     match section {
@@ -91,6 +91,89 @@ impl RequestView {
         }
     }
 
+    /// "Send via": direct, or a host of the request's scope with its connection status.
+    fn via_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let this = cx.entity().downgrade();
+        let chosen = self.via(cx);
+        let hosts = self.via_hosts(cx);
+        let home = self.project_id.is_none();
+        let button = Button::new("req-via").outline().small();
+        let button = match &chosen {
+            None => button
+                .icon(IconName::Globe)
+                .label(t("requests.via.direct", "Direct"))
+                .tooltip(t("requests.via.directHint", "Sent from this computer")),
+            Some(Some((id, name))) => button
+                .child(StatusDot::new(crate::connect::status(id, cx)))
+                .icon(IconName::Server)
+                .label(name.clone())
+                .tooltip(tf(
+                    "requests.via.hostHint",
+                    "Sent through {host}",
+                    &[("host", name)],
+                )),
+            Some(None) => button
+                .icon(IconName::TriangleAlert)
+                .child(
+                    div()
+                        .text_color(cx.theme().danger)
+                        .child(t("requests.via.missing", "Host missing")),
+                )
+                .tooltip(t(
+                    "requests.via.missingHint",
+                    "The host this request was sent through is gone",
+                )),
+        };
+        let direct = chosen.is_none();
+        let chosen_id = self.via_host_id.clone();
+        button
+            .dropdown_menu(move |mut menu, _, cx| {
+                let set = this.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(t("requests.via.direct", "Direct"))
+                        .icon(IconName::Globe)
+                        .checked(direct)
+                        .on_click(move |_, _, cx| {
+                            let _ = set.update(cx, |v, cx| v.set_via(None, cx));
+                        }),
+                );
+                menu = menu.item(PopupMenuItem::separator());
+                if hosts.is_empty() {
+                    menu = menu.item(
+                        PopupMenuItem::new(if home {
+                            t("requests.via.noHostsHome", "No hosts in Home")
+                        } else {
+                            t("requests.via.noHosts", "No hosts in this project")
+                        })
+                        .disabled(true),
+                    );
+                }
+                for (id, name) in &hosts {
+                    let set = this.clone();
+                    let dot = crate::connect::status(id, cx);
+                    let label = name.clone();
+                    let pick = id.clone();
+                    menu = menu.item(
+                        PopupMenuItem::element(move |_, _| {
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .child(StatusDot::new(dot))
+                                .child(label.clone())
+                        })
+                        .accessibility_label(name.clone())
+                        .checked(chosen_id.as_deref() == Some(id.as_str()))
+                        .on_click(move |_, _, cx| {
+                            let pick = pick.clone();
+                            let _ = set.update(cx, |v, cx| v.set_via(Some(pick), cx));
+                        }),
+                    );
+                }
+                menu
+            })
+            .into_any_element()
+    }
+
     fn bar(&self, cx: &mut Context<Self>) -> AnyElement {
         let this = cx.entity().downgrade();
         let (send, save) = (this.clone(), this.clone());
@@ -139,6 +222,7 @@ impl RequestView {
                         .aria_label(t("requests.bar.url", "URL")),
                 ),
             )
+            .child(self.via_button(cx))
             .child(
                 Button::new("req-send")
                     .primary()
@@ -178,6 +262,8 @@ impl RequestView {
         let (muted, danger, warning) = (theme.muted_foreground, theme.danger, theme.warning);
         let preview = self.preview(cx);
         let env = self.environment(cx).map(|(_, name)| name);
+        let via = self.via(cx);
+        let via_name = via.clone().flatten().map(|(_, name)| name);
         let url = self.url.read(cx).value();
         let url = url.trim();
         let mut lines: Vec<AnyElement> = Vec::new();
@@ -226,6 +312,13 @@ impl RequestView {
                         )
                         .when_some(place, |d, place| {
                             d.child(t("requests.preview.in", "in")).child(place)
+                        })
+                        .when_some(via_name.clone(), |d, host| {
+                            d.child(tf(
+                                "requests.preview.via",
+                                "· via {host}",
+                                &[("host", &host)],
+                            ))
                         })
                         .into_any_element(),
                 )
@@ -278,6 +371,34 @@ impl RequestView {
         };
         if !bad_scheme && let Some(line) = line {
             lines.push(line);
+        }
+        match &via {
+            Some(Some((id, host)))
+                if crate::connect::status(id, cx) != crate::ui::DotStatus::Connected =>
+            {
+                lines.push(
+                    note(
+                        tf(
+                            "requests.preview.viaConnects",
+                            "Connects to {host} when sent.",
+                            &[("host", host)],
+                        ),
+                        cx,
+                    )
+                    .into_any_element(),
+                );
+            }
+            Some(None) => lines.push(
+                div()
+                    .text_xs()
+                    .text_color(danger)
+                    .child(t(
+                        "requests.preview.viaMissing",
+                        "The host this request was sent through is gone. Choose another or Direct.",
+                    ))
+                    .into_any_element(),
+            ),
+            _ => {}
         }
         if let Some(host) = &preview.plain_http_host {
             lines.push(

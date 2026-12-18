@@ -3,13 +3,17 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{Busy, EnvironmentRef, HttpResult, HttpState, MAX_SENDS, SecretValues};
+use super::{
+    Busy, EnvironmentRef, HttpResult, HttpState, MAX_SENDS, SecretValues, SshChannel, Transport,
+    ViaRef,
+};
 use crate::config::model::RequestDefinition;
 use crate::config::{ConfigError, ConfigFile, ConfigStore, Environment, Project};
 use crate::error::CommandError;
 use crate::fsutil;
 use crate::resolve::{required, var_key};
 use crate::secrets::SecretStore;
+use crate::ssh::{SshManager, connection_id};
 use crate::text::Localized;
 use crate::vars::{Layers, RequestResolveError, ResolvedRequest, resolve_request};
 
@@ -80,6 +84,31 @@ pub struct Ready {
     pub request: ResolvedRequest,
     pub secrets: SecretValues,
     pub environment: Option<EnvironmentRef>,
+    pub via: Option<ViaRef>,
+}
+
+/// The host the draft is sent through: a host of the request's own scope, still there.
+fn via_of(
+    config: &ConfigFile,
+    project_id: Option<&str>,
+    draft: &RequestDefinition,
+) -> Res<Option<ViaRef>> {
+    let Some(id) = draft.via_host_id.as_deref() else {
+        return Ok(None);
+    };
+    match config.host(id) {
+        Some(h) if h.project_id.as_deref() == project_id => Ok(Some(ViaRef {
+            id: h.id.clone(),
+            name: h.name.clone(),
+        })),
+        _ => Err(CommandError::new(
+            "not_found",
+            crate::text!(
+                "errors.http.viaHostGone",
+                "the host this request is sent through is no longer in its project"
+            ),
+        )),
+    }
 }
 
 /// Resolves the draft in the scope of the saved request `request_id`, with the secret values
@@ -100,6 +129,7 @@ pub fn prepare(
         None => None,
     };
     let environment = environment_of(project, environment_id)?;
+    let via = via_of(config, saved.project_id.as_deref(), draft)?;
     let request = resolve_request(draft, Layers::of(config, project, environment))
         .map_err(|e| resolve_error(e, environment))?;
     let mut values = SecretValues::default();
@@ -118,15 +148,20 @@ pub fn prepare(
             name: e.name.clone(),
             kind: e.kind,
         }),
+        via,
     })
 }
 
 /// Sends the draft (saved or not) of `request_id`, resolved in its scope under
-/// `environment_id`. `send_id` is chosen by the caller, for [`cancel`].
+/// `environment_id`. `send_id` is chosen by the caller, for [`cancel`]. A draft with a host to
+/// send through needs that host's connection under `environment_id` open already: connecting
+/// may prompt the user, which is the interface's job.
+#[allow(clippy::too_many_arguments)]
 pub async fn send(
     store: &ConfigStore,
     secrets: &SecretStore,
     http: &HttpState,
+    ssh: &SshManager,
     request_id: &str,
     draft: &RequestDefinition,
     environment_id: Option<&str>,
@@ -152,8 +187,26 @@ pub async fn send(
     })?;
     let config = store.snapshot()?;
     let ready = prepare(&config, secrets, request_id, draft, environment_id)?;
-    let mut result = super::run(
+    let channel = match &ready.via {
+        Some(via) => {
+            let id = connection_id(&via.id, environment_id);
+            let session = ssh.session(&id).await.ok_or_else(|| {
+                CommandError::new(
+                    "not_connected",
+                    crate::text!(
+                        "errors.http.viaNotConnected",
+                        "{host} is not connected",
+                        host = via.name.as_str()
+                    ),
+                )
+            })?;
+            Some(SshChannel::new(session, via.name.clone(), id))
+        }
+        None => None,
+    };
+    let mut result = super::run_over(
         &http.client,
+        channel.as_ref().map(|c| c as &dyn Transport),
         &ready.request,
         &ready.secrets,
         &http.responses,
@@ -161,6 +214,7 @@ pub async fn send(
     )
     .await?;
     result.environment = ready.environment;
+    result.via = ready.via;
     Ok(result)
 }
 

@@ -63,5 +63,7 @@
   "tooManyVariables": "一个范围最多包含 {max} 个变量",
   "valueTooLong": "{name} 的值超过 {max} 个字符",
   "variableName": "变量名必须以字母或“_”开头，且只能包含字母、数字、“_”、“.”和“-”（最多 {max} 个字符）",
-  "variableTwice": "变量 {name} 被定义了两次"
+  "variableTwice": "变量 {name} 被定义了两次",
+  "viaHostBlank": "发送所经由的主机为空",
+  "viaHostScope": "请求只能通过其所属项目中的主机发送"
 }

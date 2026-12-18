@@ -63,7 +63,10 @@
     "addToGlobal": "Add to global variables",
     "secretInUrl": "Secret in the URL: {names}. Use a header or a query parameter.",
     "invalidUrl": "Not a valid URL after resolving: {reason}",
-    "plainHttp": "{names} is sent over unencrypted HTTP to {host}."
+    "plainHttp": "{names} is sent over unencrypted HTTP to {host}.",
+    "via": "· via {host}",
+    "viaConnects": "Connects to {host} when sent.",
+    "viaMissing": "The host this request was sent through is gone. Choose another or Direct."
   },
   "sections": {
     "label": "Request sections",
@@ -206,7 +209,11 @@
     },
     "announce": "{status}, {ms}, in {env}",
     "announceNone": "{status}, {ms}",
-    "wrapHint": "Wrap lines (Alt+Z)"
+    "wrapHint": "Wrap lines (Alt+Z)",
+    "connecting": "Connecting to {host}…",
+    "via": "via {host}",
+    "viaIn": "via {host} · {env}",
+    "redirectHeld": "Redirect to {host} not followed: a request sent through a host only follows redirects to its own host and port."
   },
   "error": {
     "missingTitle": "Missing variables in {env}",
@@ -235,7 +242,9 @@
     "redirects": "Too many redirects",
     "redirectsBody": "Stopped after 10. Turn off Follow redirects to see the first one.",
     "protocol": "Invalid response",
-    "failed": "Request failed"
+    "failed": "Request failed",
+    "via": "Not sent through {via}",
+    "notConnected": "Not sent"
   },
   "tab": {
     "sending": "Sending…",
@@ -255,5 +264,14 @@
     "section": "Requests",
     "actions": "Actions for {name}",
     "noUrl": "No URL yet"
+  },
+  "via": {
+    "direct": "Direct",
+    "directHint": "Sent from this computer",
+    "hostHint": "Sent through {host}",
+    "missing": "Host missing",
+    "missingHint": "The host this request was sent through is gone",
+    "noHosts": "No hosts in this project",
+    "noHostsHome": "No hosts in Home"
   }
 }

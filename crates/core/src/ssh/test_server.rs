@@ -60,6 +60,12 @@ struct Shared {
     refuse_reason: Arc<Mutex<Option<russh::ChannelOpenFailure>>>,
     /// TCP connections accepted so far.
     accepted: Arc<AtomicUsize>,
+    /// `direct-tcpip` channels are refused with this reason; `None`: forwarded over TCP.
+    refuse_forwarding: Arc<Mutex<Option<russh::ChannelOpenFailure>>>,
+    /// `host:port` of every `direct-tcpip` channel asked for.
+    forwards: Arc<Mutex<Vec<String>>>,
+    /// How long the server waits before answering a `direct-tcpip` open.
+    forward_delay: Arc<Mutex<Duration>>,
     fs: MemFs,
 }
 
@@ -100,6 +106,21 @@ impl TestServer {
     /// The reason sent when refusing a session channel over `max_sessions`.
     pub fn refuse_with(&self, reason: russh::ChannelOpenFailure) {
         *self.shared.refuse_reason.lock().unwrap() = Some(reason);
+    }
+
+    /// Refuses `direct-tcpip` channels with `reason` (`None`: forwards them).
+    pub fn refuse_forwarding(&self, reason: Option<russh::ChannelOpenFailure>) {
+        *self.shared.refuse_forwarding.lock().unwrap() = reason;
+    }
+
+    /// Answers `direct-tcpip` opens only after `delay`.
+    pub fn delay_forwarding(&self, delay: Duration) {
+        *self.shared.forward_delay.lock().unwrap() = delay;
+    }
+
+    /// `host:port` of every `direct-tcpip` channel asked for so far.
+    pub fn forwards(&self) -> Vec<String> {
+        self.shared.forwards.lock().unwrap().clone()
     }
 
     /// TCP connections accepted so far, served or not.
@@ -160,7 +181,8 @@ struct AcceptAll {
     /// Kept only until the channel's purpose is known: a held `Channel` that nobody reads would
     /// fill its buffer and stall the server session (the shell tests flood it).
     channels: HashMap<ChannelId, Channel<Msg>>,
-    /// SFTP channels, whose data belongs to the subsystem and must not reach the fake shell.
+    /// SFTP and forwarding channels, whose data belongs to the subsystem or the forwarded
+    /// socket and must not reach the fake shell.
     sftp: HashSet<ChannelId>,
     /// Session channels of this connection the client has not closed yet.
     open: HashSet<ChannelId>,
@@ -213,6 +235,38 @@ impl server::Handler for AcceptAll {
         self.open.insert(channel.id());
         self.channels.insert(channel.id(), channel);
         reply.accept().await;
+        Ok(())
+    }
+
+    async fn channel_open_direct_tcpip(
+        &mut self,
+        channel: Channel<Msg>,
+        host_to_connect: &str,
+        port_to_connect: u32,
+        _originator_address: &str,
+        _originator_port: u32,
+        reply: server::ChannelOpenHandle,
+        _session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        let target = format!("{host_to_connect}:{port_to_connect}");
+        self.shared.forwards.lock().unwrap().push(target.clone());
+        let delay = *self.shared.forward_delay.lock().unwrap();
+        tokio::time::sleep(delay).await;
+        let refusal = self.shared.refuse_forwarding.lock().unwrap().clone();
+        if let Some(reason) = refusal {
+            reply.reject(reason).await;
+            return Ok(());
+        }
+        let Ok(mut tcp) = tokio::net::TcpStream::connect(target).await else {
+            reply.reject(russh::ChannelOpenFailure::ConnectFailed).await;
+            return Ok(());
+        };
+        self.sftp.insert(channel.id());
+        reply.accept().await;
+        tokio::spawn(async move {
+            let mut stream = channel.into_stream();
+            let _ = tokio::io::copy_bidirectional(&mut stream, &mut tcp).await;
+        });
         Ok(())
     }
 

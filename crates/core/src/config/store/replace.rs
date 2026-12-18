@@ -176,6 +176,7 @@ mod tests {
                 project_id: None,
                 parent_id: None,
                 definition: RequestDefinition {
+                    via_host_id: None,
                     body: RequestBody::Raw {
                         text: "x".repeat(1_000_000),
                         content_type: String::new(),

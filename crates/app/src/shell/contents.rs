@@ -337,6 +337,7 @@ mod tests {
             .create_collection(None, Some(&billing.id), "Edge")
             .unwrap();
         let url = |u: &str| RequestDefinition {
+            via_host_id: None,
             url: u.into(),
             ..RequestDefinition::default()
         };

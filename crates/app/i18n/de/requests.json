@@ -63,7 +63,10 @@
     "addToGlobal": "Zu den globalen Variablen hinzufügen",
     "secretInUrl": "Secret in der URL: {names}. Verwenden Sie einen Header oder einen Query-Parameter.",
     "invalidUrl": "Nach dem Auflösen keine gültige URL: {reason}",
-    "plainHttp": "{names} wird über unverschlüsseltes HTTP an {host} gesendet."
+    "plainHttp": "{names} wird über unverschlüsseltes HTTP an {host} gesendet.",
+    "via": "· über {host}",
+    "viaConnects": "Verbindet sich beim Senden mit {host}.",
+    "viaMissing": "Der Host, über den diese Anfrage gesendet wurde, existiert nicht mehr. Wählen Sie einen anderen oder Direkt."
   },
   "sections": {
     "label": "Bereiche der Anfrage",
@@ -206,7 +209,11 @@
     },
     "announce": "{status}, {ms}, in {env}",
     "announceNone": "{status}, {ms}",
-    "wrapHint": "Zeilen umbrechen (Alt+Z)"
+    "wrapHint": "Zeilen umbrechen (Alt+Z)",
+    "connecting": "Verbindung mit {host}…",
+    "via": "über {host}",
+    "viaIn": "über {host} · {env}",
+    "redirectHeld": "Weiterleitung zu {host} nicht gefolgt: Eine über einen Host gesendete Anfrage folgt nur Weiterleitungen zu ihrem eigenen Host und Port."
   },
   "error": {
     "missingTitle": "Fehlende Variablen in {env}",
@@ -235,7 +242,9 @@
     "redirects": "Zu viele Weiterleitungen",
     "redirectsBody": "Nach 10 abgebrochen. Deaktivieren Sie „Weiterleitungen folgen“, um die erste zu sehen.",
     "protocol": "Ungültige Antwort",
-    "failed": "Anfrage fehlgeschlagen"
+    "failed": "Anfrage fehlgeschlagen",
+    "via": "Nicht über {via} gesendet",
+    "notConnected": "Nicht gesendet"
   },
   "tab": {
     "sending": "Wird gesendet…",
@@ -255,5 +264,14 @@
     "section": "Anfragen",
     "actions": "Aktionen für {name}",
     "noUrl": "Noch keine URL"
+  },
+  "via": {
+    "direct": "Direkt",
+    "directHint": "Von diesem Computer gesendet",
+    "hostHint": "Über {host} gesendet",
+    "missing": "Host fehlt",
+    "missingHint": "Der Host, über den diese Anfrage gesendet wurde, existiert nicht mehr",
+    "noHosts": "Keine Hosts in diesem Projekt",
+    "noHostsHome": "Keine Hosts in Start"
   }
 }

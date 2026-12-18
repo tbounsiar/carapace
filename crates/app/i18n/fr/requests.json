@@ -63,7 +63,10 @@
     "addToGlobal": "Ajouter aux variables globales",
     "secretInUrl": "Secret dans l’URL : {names}. Utilisez un en-tête ou un paramètre de requête.",
     "invalidUrl": "URL non valide après résolution : {reason}",
-    "plainHttp": "{names} est envoyé en HTTP non chiffré à {host}."
+    "plainHttp": "{names} est envoyé en HTTP non chiffré à {host}.",
+    "via": "· via {host}",
+    "viaConnects": "Se connecte à {host} à l’envoi.",
+    "viaMissing": "L’hôte par lequel cette requête passait n’existe plus. Choisissez-en un autre ou Direct."
   },
   "sections": {
     "label": "Sections de la requête",
@@ -206,7 +209,11 @@
     },
     "announce": "{status}, {ms}, dans {env}",
     "announceNone": "{status}, {ms}",
-    "wrapHint": "Retour automatique à la ligne (Alt+Z)"
+    "wrapHint": "Retour automatique à la ligne (Alt+Z)",
+    "connecting": "Connexion à {host}…",
+    "via": "via {host}",
+    "viaIn": "via {host} · {env}",
+    "redirectHeld": "Redirection vers {host} non suivie : une requête envoyée via un hôte ne suit que les redirections vers son propre hôte et port."
   },
   "error": {
     "missingTitle": "Variables manquantes dans {env}",
@@ -235,7 +242,9 @@
     "redirects": "Trop de redirections",
     "redirectsBody": "Arrêt après 10. Désactivez « Suivre les redirections » pour voir la première.",
     "protocol": "Réponse non valide",
-    "failed": "Échec de la requête"
+    "failed": "Échec de la requête",
+    "via": "Non envoyée via {via}",
+    "notConnected": "Non envoyée"
   },
   "tab": {
     "sending": "Envoi…",
@@ -255,5 +264,14 @@
     "section": "Requêtes",
     "actions": "Actions pour {name}",
     "noUrl": "Pas encore d’URL"
+  },
+  "via": {
+    "direct": "Direct",
+    "directHint": "Envoyée depuis cet ordinateur",
+    "hostHint": "Envoyée via {host}",
+    "missing": "Hôte introuvable",
+    "missingHint": "L’hôte par lequel cette requête passait n’existe plus",
+    "noHosts": "Aucun hôte dans ce projet",
+    "noHostsHome": "Aucun hôte dans Accueil"
   }
 }

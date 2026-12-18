@@ -52,6 +52,29 @@ impl TlsKind {
     }
 }
 
+/// Why a channel through the host a request is sent through failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViaKind {
+    /// The server does not forward TCP (`AllowTcpForwarding no`, unknown channel type).
+    Prohibited,
+    /// The server tried and could not reach the target.
+    Unreachable,
+    /// The SSH connection ended.
+    Ended,
+    Other,
+}
+
+impl ViaKind {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Prohibited => "prohibited",
+            Self::Unreachable => "unreachable",
+            Self::Ended => "ended",
+            Self::Other => "other",
+        }
+    }
+}
+
 /// Errors of a send. `host` is `host:port` of the server that failed; nothing else from the
 /// request (URL, headers, body) is ever put in an error.
 #[derive(Debug, Clone, PartialEq, Error)]
@@ -64,6 +87,13 @@ pub enum HttpError {
     Network { kind: NetworkKind, host: String },
     #[error("secure connection to {host} failed ({})", .kind.code())]
     Tls { kind: TlsKind, host: String },
+    /// `via` is the name of the saved host the request goes through, `host` the target.
+    #[error("could not reach {host} through {via} ({})", .kind.code())]
+    Via {
+        kind: ViaKind,
+        host: String,
+        via: String,
+    },
     #[error("no response within {0} s")]
     Timeout(u32),
     #[error("too many redirects")]
@@ -83,6 +113,7 @@ impl HttpError {
             Self::InvalidInput(_) => "invalid_input",
             Self::Network { .. } => "network",
             Self::Tls { .. } => "tls",
+            Self::Via { .. } => "via",
             Self::Timeout(_) => "timeout",
             Self::TooManyRedirects => "too_many_redirects",
             Self::Protocol | Self::Decoding => "protocol",
@@ -174,6 +205,39 @@ impl Localized for HttpError {
                     TlsKind::Other => crate::text!(
                         "errors.http.tls.other",
                         "the secure connection to {host} failed",
+                        host = host,
+                        reason = reason
+                    ),
+                }
+            }
+            Self::Via { kind, host, via } => {
+                let reason = kind.code();
+                match kind {
+                    ViaKind::Prohibited => crate::text!(
+                        "errors.http.via.prohibited",
+                        "{via} does not allow port forwarding",
+                        via = via,
+                        host = host,
+                        reason = reason
+                    ),
+                    ViaKind::Unreachable => crate::text!(
+                        "errors.http.via.unreachable",
+                        "{via} could not reach {host}",
+                        via = via,
+                        host = host,
+                        reason = reason
+                    ),
+                    ViaKind::Ended => crate::text!(
+                        "errors.http.via.ended",
+                        "the connection to {via} ended",
+                        via = via,
+                        host = host,
+                        reason = reason
+                    ),
+                    ViaKind::Other => crate::text!(
+                        "errors.http.via.other",
+                        "the channel through {via} to {host} failed",
+                        via = via,
                         host = host,
                         reason = reason
                     ),

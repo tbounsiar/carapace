@@ -63,5 +63,7 @@
   "tooManyVariables": "um escopo comporta no máximo {max} variáveis",
   "valueTooLong": "o valor de {name} tem mais de {max} caracteres",
   "variableName": "os nomes de variáveis começam com uma letra ou “_” e contêm apenas letras, dígitos, “_”, “.” e “-” (no máximo {max} caracteres)",
-  "variableTwice": "a variável {name} está definida duas vezes"
+  "variableTwice": "a variável {name} está definida duas vezes",
+  "viaHostBlank": "o host de envio está vazio",
+  "viaHostScope": "uma requisição só pode ser enviada por um host do próprio projeto"
 }

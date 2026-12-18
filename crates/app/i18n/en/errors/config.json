@@ -63,5 +63,7 @@
   "tooManyVariables": "a scope holds at most {max} variables",
   "valueTooLong": "the value of {name} is longer than {max} characters",
   "variableName": "variable names start with a letter or '_' and contain only letters, digits, '_', '.' and '-' ({max} characters at most)",
-  "variableTwice": "variable {name} is defined twice"
+  "variableTwice": "variable {name} is defined twice",
+  "viaHostBlank": "the host to send through is blank",
+  "viaHostScope": "a request can only be sent through a host of its own project"
 }

@@ -57,6 +57,7 @@ fn world() -> World {
 
 fn draft(url: &str) -> RequestDefinition {
     RequestDefinition {
+        via_host_id: None,
         url: url.into(),
         ..RequestDefinition::default()
     }

@@ -33,5 +33,13 @@
   "unresolved": "无法准备该请求",
   "urlHost": "URL 中没有主机",
   "urlUserinfo": "请将凭据放在认证中，而不是 URL 中",
-  "tooManySends": "正在发送的请求过多；请等待其中一个完成"
+  "tooManySends": "正在发送的请求过多；请等待其中一个完成",
+  "viaNotConnected": "{host} 未连接。",
+  "viaHostGone": "此请求所经由的主机已不在其项目中。",
+  "via": {
+    "prohibited": "{via} 不允许端口转发。",
+    "unreachable": "{via} 无法访问 {host}。",
+    "ended": "与 {via} 的连接已结束。",
+    "other": "经由 {via} 到 {host} 的通道失败。"
+  }
 }

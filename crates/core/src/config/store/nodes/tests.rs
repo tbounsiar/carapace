@@ -507,6 +507,7 @@ fn request_updates_renames_duplicates_and_deletes() {
     let w = world();
     let id = request(&w, Some(&w.pay), None, "a");
     let mut d = RequestDefinition {
+        via_host_id: None,
         url: "https://${host}/v1".into(),
         ..RequestDefinition::default()
     };
@@ -588,6 +589,7 @@ fn a_save_past_the_read_cap_is_refused_and_writes_nothing() {
     use crate::config::model::{RequestBody, RequestDefinition};
     let (d, s) = store();
     let big = RequestDefinition {
+        via_host_id: None,
         body: RequestBody::Raw {
             text: "x".repeat(1_000_000),
             content_type: String::new(),
@@ -608,4 +610,53 @@ fn a_save_past_the_read_cap_is_refused_and_writes_nothing() {
     }
     assert_eq!(raw(&d), before);
     assert_eq!(s.snapshot().unwrap().nodes.len(), 8);
+}
+
+#[test]
+fn a_request_is_sent_through_a_host_of_its_own_scope_only() {
+    let (_d, s) = store();
+    let p = s.create_project("Api").unwrap().id;
+    let web = s.create_host(Some(&p), None, &input("web")).unwrap().id;
+    let home = s.create_host(None, None, &input("home")).unwrap().id;
+    let through = |host: &str| RequestDefinition {
+        via_host_id: Some(host.into()),
+        ..RequestDefinition::default()
+    };
+
+    let r = s
+        .create_request(Some(&p), None, "r", Some(&through(&web)))
+        .unwrap();
+    assert_eq!(r.definition.via_host_id.as_deref(), Some(web.as_str()));
+    let raw = fs::read_to_string(_d.path().join(FILE_NAME)).unwrap();
+    assert!(raw.contains("\"viaHostId\""));
+
+    assert!(matches!(
+        s.create_request(Some(&p), None, "r2", Some(&through(&home))),
+        Err(ConfigError::InvalidInput(_))
+    ));
+    assert!(matches!(
+        s.update_request(&r.id, &through(&home)),
+        Err(ConfigError::InvalidInput(_))
+    ));
+    assert!(matches!(
+        s.update_request(&r.id, &through("00000000-0000-4000-8000-00000000dead")),
+        Err(ConfigError::NotFound("host"))
+    ));
+    assert!(matches!(
+        s.update_request(&r.id, &through("  ")),
+        Err(ConfigError::InvalidInput(_))
+    ));
+
+    // A host deleted since does not block saving the request's other edits.
+    s.delete_host(&web).unwrap();
+    let mut edited = through(&web);
+    edited.url = "https://example.com/".into();
+    s.update_request(&r.id, &edited).unwrap();
+
+    let direct = s
+        .update_request(&r.id, &RequestDefinition::default())
+        .unwrap();
+    assert_eq!(direct.definition.via_host_id, None);
+    let raw = fs::read_to_string(_d.path().join(FILE_NAME)).unwrap();
+    assert!(!raw.contains("viaHostId"));
 }

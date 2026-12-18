@@ -63,5 +63,7 @@
   "tooManyVariables": "ein Bereich enthält höchstens {max} Variablen",
   "valueTooLong": "der Wert von {name} ist länger als {max} Zeichen",
   "variableName": "Variablennamen beginnen mit einem Buchstaben oder „_“ und enthalten nur Buchstaben, Ziffern, „_“, „.“ und „-“ (höchstens {max} Zeichen)",
-  "variableTwice": "die Variable {name} ist zweimal definiert"
+  "variableTwice": "die Variable {name} ist zweimal definiert",
+  "viaHostBlank": "der Host zum Senden ist leer",
+  "viaHostScope": "eine Anfrage kann nur über einen Host ihres eigenen Projekts gesendet werden"
 }

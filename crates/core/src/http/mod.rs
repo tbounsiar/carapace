@@ -11,6 +11,7 @@ pub mod send;
 mod state;
 pub mod target;
 mod transport;
+mod via;
 
 use std::time::{Duration, Instant};
 
@@ -19,9 +20,11 @@ use serde::Serialize;
 pub use body::BodyView;
 pub use build::{SecretUse, SecretValues, Sent, SentHeader, Where};
 pub use client::Client;
-pub use error::HttpError;
+pub use error::{HttpError, ViaKind};
 pub use redact::MASK;
 pub use state::{Busy, Kept, Responses, Sends};
+pub use transport::Transport;
+pub use via::SshChannel;
 
 use crate::config::EnvironmentKind;
 use crate::config::validate::{MAX_TIMEOUT_SECS, MIN_TIMEOUT_SECS};
@@ -56,6 +59,13 @@ pub struct EnvironmentRef {
     pub kind: EnvironmentKind,
 }
 
+/// The saved host a request went through.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ViaRef {
+    pub id: String,
+    pub name: String,
+}
+
 /// Everything here is masked: no secret value the request sent is in it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -72,7 +82,11 @@ pub struct HttpResult {
     pub sent: Sent,
     pub redirects: Vec<Redirect>,
     pub dropped_auth_hosts: Vec<String>,
+    /// `host:port` of a redirect not followed because the request went through a host and the
+    /// redirect left its host and port; masked.
+    pub redirect_held: Option<String>,
     pub environment: Option<EnvironmentRef>,
+    pub via: Option<ViaRef>,
 }
 
 /// The app's HTTP state: one client, the kept responses, the sends in flight.
@@ -119,6 +133,11 @@ fn masked_error(e: HttpError, redactor: &redact::Redactor) -> HttpError {
             kind,
             host: hide(host),
         },
+        HttpError::Via { kind, host, via } => HttpError::Via {
+            kind,
+            host: hide(host),
+            via,
+        },
         other => other,
     }
 }
@@ -140,6 +159,18 @@ pub async fn run(
     responses: &Responses,
     cancel: &mut tokio::sync::oneshot::Receiver<()>,
 ) -> Result<HttpResult, HttpError> {
+    run_over(client, None, request, secrets, responses, cancel).await
+}
+
+/// [`run`] over `transport` when given, else over the client's own.
+pub async fn run_over(
+    client: &Client,
+    transport: Option<&dyn Transport>,
+    request: &ResolvedRequest,
+    secrets: &SecretValues,
+    responses: &Responses,
+    cancel: &mut tokio::sync::oneshot::Receiver<()>,
+) -> Result<HttpResult, HttpError> {
     let started = Instant::now();
     let epoch = responses.epoch();
     let prepared = build::prepare(request, secrets, USER_AGENT)?;
@@ -149,15 +180,21 @@ pub async fn run(
         .clamp(MIN_TIMEOUT_SECS, MAX_TIMEOUT_SECS);
     let budget = Duration::from_secs(secs.into());
     let method = prepared.sent.method.clone();
-    let work = tokio::time::timeout(
-        budget,
-        client.send(
-            prepared.outgoing,
-            request.settings.follow_redirects,
-            budget,
-            KEEP_CAP,
-        ),
-    );
+    let follow = request.settings.follow_redirects;
+    let work = tokio::time::timeout(budget, async {
+        match transport {
+            Some(t) => {
+                client
+                    .send_over(t, true, prepared.outgoing, follow, budget, KEEP_CAP)
+                    .await
+            }
+            None => {
+                client
+                    .send(prepared.outgoing, follow, budget, KEEP_CAP)
+                    .await
+            }
+        }
+    });
     let redactor = prepared.redactor;
     let exchange = tokio::select! {
         r = work => r
@@ -190,6 +227,7 @@ pub async fn run(
         .map(|(n, v)| (shown(n), shown(v)))
         .collect();
     let dropped_auth_hosts = exchange.dropped_hosts.iter().map(|h| shown(h)).collect();
+    let redirect_held = exchange.held.as_deref().map(&mut shown);
     let redirects = exchange
         .redirects
         .into_iter()
@@ -240,7 +278,9 @@ pub async fn run(
         sent: prepared.sent,
         redirects,
         dropped_auth_hosts,
+        redirect_held,
         environment: None,
+        via: None,
     })
 }
 

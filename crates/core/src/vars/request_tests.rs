@@ -56,6 +56,7 @@ impl Scope {
 
 fn definition(url: &str) -> RequestDefinition {
     RequestDefinition {
+        via_host_id: None,
         url: url.into(),
         ..RequestDefinition::default()
     }

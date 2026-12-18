@@ -86,7 +86,16 @@ pub enum ResponseTab {
 
 pub enum Phase {
     Idle,
-    Sending { send_id: String, started: Instant },
+    /// Opening the connection of the host the request is sent through; `attempt` tells a
+    /// connect that finishes after a cancel from the current one.
+    Connecting {
+        host: SharedString,
+        attempt: usize,
+    },
+    Sending {
+        send_id: String,
+        started: Instant,
+    },
     Done(Box<HttpResult>),
     Failed(CommandError),
     Cancelled,
@@ -114,6 +123,7 @@ pub struct RequestView {
     pub(super) token: Entity<InputState>,
     pub(super) follow_redirects: bool,
     pub(super) timeout: Entity<InputState>,
+    pub(super) via_host_id: Option<String>,
     pub(super) section: Section,
     pub(super) response_tab: ResponseTab,
     pub(super) phase: Phase,
@@ -126,6 +136,13 @@ pub struct RequestView {
     /// The model has listed this request at least once.
     listed: bool,
     send_task: Task<()>,
+    connect_task: Task<()>,
+    /// Host and environment of a connect still running: a new send waits for it instead of
+    /// dropping it, which would leave its prompt open with nothing behind it.
+    connecting: Option<(String, Option<String>)>,
+    /// The send that runs once that connect finishes.
+    queued: Option<(RequestDefinition, Option<String>)>,
+    attempts: usize,
     save_task: Task<()>,
     tick: Task<()>,
     _watch: Vec<Subscription>,
@@ -288,6 +305,7 @@ impl RequestView {
             token,
             follow_redirects: d.settings.follow_redirects,
             timeout,
+            via_host_id: d.via_host_id.clone(),
             section: Section::Params,
             response_tab: ResponseTab::Body,
             phase: Phase::Idle,
@@ -299,6 +317,10 @@ impl RequestView {
             focus: cx.focus_handle(),
             listed,
             send_task: Task::ready(()),
+            connect_task: Task::ready(()),
+            connecting: None,
+            queued: None,
+            attempts: 0,
             save_task: Task::ready(()),
             tick: Task::ready(()),
             _watch: watch,
@@ -360,6 +382,7 @@ impl RequestView {
                 follow_redirects: self.follow_redirects,
                 timeout_secs: v(&self.timeout).trim().parse().unwrap_or(0),
             },
+            via_host_id: self.via_host_id.clone(),
         }
     }
 
@@ -368,7 +391,37 @@ impl RequestView {
     }
 
     pub fn sending(&self) -> bool {
-        matches!(self.phase, Phase::Sending { .. })
+        matches!(self.phase, Phase::Sending { .. } | Phase::Connecting { .. })
+    }
+
+    /// Hosts the request can be sent through: those of its own scope, by name.
+    pub fn via_hosts(&self, cx: &App) -> Vec<(String, SharedString)> {
+        let model = AppModel::global(cx).read(cx);
+        let Some(config) = model.config.as_ref() else {
+            return Vec::new();
+        };
+        let mut hosts: Vec<(String, SharedString)> = config
+            .nodes
+            .iter()
+            .filter_map(|n| n.as_host())
+            .filter(|h| h.project_id == self.project_id)
+            .map(|h| (h.id.clone(), h.name.clone().into()))
+            .collect();
+        hosts.sort_by_key(|(_, name)| name.to_lowercase());
+        hosts
+    }
+
+    /// The chosen host to send through: `None` for direct, `Some(None)` when it is no longer
+    /// a host of the request's scope.
+    pub fn via(&self, cx: &App) -> Option<Option<(String, SharedString)>> {
+        let id = self.via_host_id.as_deref()?;
+        Some(self.via_hosts(cx).into_iter().find(|(h, _)| h == id))
+    }
+
+    pub fn set_via(&mut self, host_id: Option<String>, cx: &mut Context<Self>) {
+        self.via_host_id = host_id;
+        self.save_error = None;
+        cx.notify();
     }
 
     pub fn name(&self, cx: &App) -> SharedString {
@@ -482,11 +535,85 @@ impl RequestView {
         }
         let draft = self.draft(cx);
         let environment = self.environment(cx).map(|(id, _)| id);
+        // A host that is gone goes straight to the send, which refuses it with its reason.
+        let Some(Some((host_id, host))) = self.via(cx) else {
+            self.start_send(draft, environment, window, cx);
+            return;
+        };
+        if let Phase::Done(previous) = &self.phase {
+            http::send::drop_response(&cx.backend().http, &previous.response_id);
+        }
+        self.attempts += 1;
+        self.phase = Phase::Connecting {
+            host: host.clone(),
+            attempt: self.attempts,
+        };
+        self.queued = Some((draft, environment.clone()));
+        cx.notify();
+        if self.connecting.is_some() {
+            return;
+        }
+        let target = (host_id.clone(), environment.clone());
+        self.connecting = Some(target.clone());
+        // Already connected: returns at once. Otherwise the usual prompts (host key,
+        // credentials), never a silent connect.
+        let connecting = crate::connect::connect(host_id, environment, window, cx);
+        self.connect_task = cx.spawn_in(window, async move |this, cx| {
+            let result = connecting.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.connecting = None;
+                let current = matches!(
+                    this.phase,
+                    Phase::Connecting { attempt, .. } if attempt == this.attempts
+                );
+                let Some((draft, environment)) = this.queued.take() else {
+                    return;
+                };
+                if !current {
+                    return;
+                }
+                if (draft.via_host_id.as_ref(), &environment) != (Some(&target.0), &target.1) {
+                    // Queued for another host or environment meanwhile: connect that one.
+                    this.phase = Phase::Idle;
+                    this.send(window, cx);
+                    return;
+                }
+                match result {
+                    Ok(_) => this.start_send(draft, environment, window, cx),
+                    Err(e) if e.code == "cancelled" => {
+                        this.phase = Phase::Cancelled;
+                        cx.notify();
+                    }
+                    // The connect flow has already told the user why.
+                    Err(_) => {
+                        this.phase = Phase::Failed(CommandError::new(
+                            "not_connected",
+                            carapace_core::text!(
+                                "errors.http.viaNotConnected",
+                                "{host} is not connected",
+                                host = host.as_ref()
+                            ),
+                        ));
+                        cx.notify();
+                    }
+                }
+            });
+        });
+    }
+
+    fn start_send(
+        &mut self,
+        draft: RequestDefinition,
+        environment: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let backend = cx.backend();
-        let (store, secrets, client) = (
+        let (store, secrets, client, ssh) = (
             backend.store.clone(),
             backend.secrets.clone(),
             backend.http.clone(),
+            backend.ssh.clone(),
         );
         if let Phase::Done(previous) = &self.phase {
             http::send::drop_response(&client, &previous.response_id);
@@ -503,6 +630,7 @@ impl RequestView {
                 &store,
                 &secrets,
                 &client,
+                &ssh,
                 &request_id,
                 &draft,
                 environment.as_deref(),
@@ -546,8 +674,15 @@ impl RequestView {
     }
 
     pub fn cancel(&mut self, cx: &mut Context<Self>) {
-        if let Phase::Sending { send_id, .. } = &self.phase {
-            http::send::cancel(&cx.backend().http, send_id);
+        match &self.phase {
+            Phase::Sending { send_id, .. } => http::send::cancel(&cx.backend().http, send_id),
+            // The connect flow goes on (its prompt may be open); its result is ignored.
+            Phase::Connecting { .. } => {
+                self.phase = Phase::Cancelled;
+                self.queued = None;
+                cx.notify();
+            }
+            _ => {}
         }
     }
 

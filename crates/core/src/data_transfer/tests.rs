@@ -435,6 +435,7 @@ fn a_project_export_carries_the_globals_its_requests_use() {
         )
         .unwrap();
     let definition = RequestDefinition {
+        via_host_id: None,
         url: "https://${base}/".into(),
         headers: vec![Row {
             name: "X".into(),

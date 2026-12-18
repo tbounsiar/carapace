@@ -33,5 +33,13 @@
   "unresolved": "no se pudo preparar la solicitud",
   "urlHost": "la URL no tiene host",
   "urlUserinfo": "pon las credenciales en Autenticación, no en la URL",
-  "tooManySends": "se están enviando demasiadas solicitudes; espera a que termine una"
+  "tooManySends": "se están enviando demasiadas solicitudes; espera a que termine una",
+  "viaNotConnected": "{host} no está conectado.",
+  "viaHostGone": "El host a través del que se envía esta solicitud ya no está en su proyecto.",
+  "via": {
+    "prohibited": "{via} no permite el reenvío de puertos.",
+    "unreachable": "{via} no pudo alcanzar {host}.",
+    "ended": "La conexión con {via} terminó.",
+    "other": "Falló el canal a través de {via} hacia {host}."
+  }
 }

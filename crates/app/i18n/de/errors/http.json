@@ -33,5 +33,13 @@
   "unresolved": "die Anfrage konnte nicht vorbereitet werden",
   "urlHost": "die URL hat keinen Host",
   "urlUserinfo": "Zugangsdaten gehören in Auth, nicht in die URL",
-  "tooManySends": "es werden zu viele Anfragen gesendet; warten Sie, bis eine fertig ist"
+  "tooManySends": "es werden zu viele Anfragen gesendet; warten Sie, bis eine fertig ist",
+  "viaNotConnected": "{host} ist nicht verbunden.",
+  "viaHostGone": "Der Host, über den diese Anfrage gesendet wird, ist nicht mehr in ihrem Projekt.",
+  "via": {
+    "prohibited": "{via} erlaubt keine Portweiterleitung.",
+    "unreachable": "{via} konnte {host} nicht erreichen.",
+    "ended": "Die Verbindung zu {via} wurde beendet.",
+    "other": "Der Kanal über {via} zu {host} ist fehlgeschlagen."
+  }
 }

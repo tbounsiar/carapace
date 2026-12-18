@@ -81,6 +81,7 @@ fn open(url: String, cx: &mut TestAppContext) -> (Fixture, &mut VisualTestContex
         )
         .unwrap();
     let definition = RequestDefinition {
+        via_host_id: None,
         url,
         auth: RequestAuth::Bearer {
             token: Some("${tok}".into()),

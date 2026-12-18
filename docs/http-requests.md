@@ -65,6 +65,17 @@ Responses stay in memory only. They are never written to `data.json` or logs, an
 
 HTTPS certificates are verified against the operating system's trust store. There is no option to accept an untrusted, expired or mismatched certificate. Carapace does not read the `HTTP_PROXY` or `HTTPS_PROXY` variables and does not add custom certificate authorities. Requests use HTTP/1.1.
 
+## Send through a host
+
+A request can be sent from one of your saved SSH hosts instead of from this computer, for an API that is only reachable from that server's network (an internal service, `http://localhost:8080` on the server itself). Pick the host with the button between the URL and **Send**: **Direct** sends from this computer, the menu lists the hosts of the request's project (the Home hosts for a Home request). The choice is saved with the request.
+
+- The request goes over the host's SSH connection for the active environment, the one terminals and files of that host use. When it is not open, **Send** opens it first with the usual prompts (host key, password or passphrase); closing a prompt cancels the send. Nothing connects without them.
+- Carapace opens an SSH forwarding channel (`direct-tcpip`) to the URL's host and port for each request and each redirect. The server resolves the name and opens the TCP connection; nothing listens on a port of this computer. A redirect is followed only when it stays on the request's host and port. A redirect to any other host or port is not followed: the response is the 3xx itself, with a note naming where it pointed. Following it would let the server you called send your next request to an address inside the SSH host's network (`127.0.0.1`, a cloud metadata address, a private range).
+- HTTPS is still verified on this computer against the URL's host name, as for a direct request. The SSH server only sees encrypted bytes. With `http://`, the part between the server and the target is not encrypted.
+- The response shows `via <host> · <environment>`.
+- The server must allow TCP forwarding (`AllowTcpForwarding` in OpenSSH, on by default). When it refuses, the response says that the host does not allow port forwarding; when the server cannot reach the target, it says so with the target's host and port.
+- A host that was deleted or moved to another project shows **Host missing**. The request still saves; sending is refused until you pick another host or **Direct**.
+
 ## Import and export
 
-Exported files include requests, in data format version 2. They contain the `${name}` references, never secret values. When an import would send a secret variable to a new address, the import summary lists the request and the origin, as it does for hosts. Older versions of Carapace cannot read a file that contains requests.
+Exported files include requests, in data format version 2. They contain the `${name}` references, never secret values. When an import would send a secret variable to a new address, the import summary lists the request and the origin, as it does for hosts. A request keeps the host it is sent through when that host is imported with it into the same project; otherwise it shows **Host missing** and is not sent until you pick a host or **Direct**. Older versions of Carapace cannot read a file that contains requests.

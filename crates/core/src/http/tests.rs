@@ -164,6 +164,7 @@ fn row(name: &str, value: &str) -> Row {
 
 fn get(url: &str) -> RequestDefinition {
     RequestDefinition {
+        via_host_id: None,
         url: url.into(),
         ..RequestDefinition::default()
     }
@@ -244,6 +245,7 @@ fn text(result: &HttpResult) -> &str {
 async fn sends_secrets_where_placed_and_masks_them_everywhere() {
     let server = serve(echo()).await;
     let d = RequestDefinition {
+        via_host_id: None,
         method: HttpMethod::Post,
         url: server.url("/echo"),
         query: vec![row("key", "${api_key}"), row("plain", "a b")],
@@ -981,7 +983,9 @@ fn the_result_serializes_as_the_frontend_reads_it() {
         },
         redirects: vec![],
         dropped_auth_hosts: vec![],
+        redirect_held: None,
         environment: None,
+        via: None,
     };
     let v = serde_json::to_value(&r).unwrap();
     assert_eq!(v["responseId"], "r");

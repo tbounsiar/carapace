@@ -68,12 +68,18 @@ fn world() -> World {
 
 fn draft(url: &str, token: &str) -> RequestDefinition {
     RequestDefinition {
+        via_host_id: None,
         url: url.into(),
         auth: RequestAuth::Bearer {
             token: Some(token.into()),
         },
         ..RequestDefinition::default()
     }
+}
+
+/// A manager with no connection, for sends that go direct.
+fn no_ssh() -> SshManager {
+    crate::ssh::test_server::isolated_manager(&std::env::temp_dir())
 }
 
 fn prepare_in(w: &World, request: &str, d: &RequestDefinition, env: Option<&str>) -> Res<Ready> {
@@ -201,6 +207,7 @@ async fn sends_under_the_environment_and_refuses_a_second_send_with_the_same_id(
         &w.store,
         &w.secrets,
         &http,
+        &no_ssh(),
         &w.request,
         &d,
         Some(&w.env),
@@ -217,6 +224,7 @@ async fn sends_under_the_environment_and_refuses_a_second_send_with_the_same_id(
         &w.store,
         &w.secrets,
         &http,
+        &no_ssh(),
         &w.request,
         &d,
         Some(&w.env),
@@ -236,6 +244,7 @@ async fn sends_under_the_environment_and_refuses_a_second_send_with_the_same_id(
         &w.store,
         &w.secrets,
         &http,
+        &no_ssh(),
         &w.request,
         &d,
         Some(&w.env),
@@ -273,9 +282,18 @@ async fn saves_the_kept_body_outside_the_app_home_only() {
     let http = HttpState::default();
     let mut d = draft(&format!("http://127.0.0.1:{port}/x"), "");
     d.auth = RequestAuth::None;
-    let result = send(&w.store, &w.secrets, &http, &w.home_request, &d, None, "s")
-        .await
-        .unwrap();
+    let result = send(
+        &w.store,
+        &w.secrets,
+        &http,
+        &no_ssh(),
+        &w.home_request,
+        &d,
+        None,
+        "s",
+    )
+    .await
+    .unwrap();
     assert_eq!(result.status, 200);
     assert!(body_file_name(&http, &result.response_id).is_some());
 
@@ -344,10 +362,324 @@ async fn a_cancelled_send_stops_with_cancelled() {
     let (store, secrets, request) = (w.store, w.secrets.clone(), w.home_request.clone());
     let running = {
         let http = http.clone();
-        tokio::spawn(async move { send(&store, &secrets, &http, &request, &d, None, "slow").await })
+        tokio::spawn(async move {
+            send(
+                &store,
+                &secrets,
+                &http,
+                &no_ssh(),
+                &request,
+                &d,
+                None,
+                "slow",
+            )
+            .await
+        })
     };
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     cancel(&http, "slow");
     let e = running.await.unwrap().unwrap_err();
     assert_eq!(e.code, "cancelled");
+}
+
+fn host_input(name: &str) -> crate::config::HostInput {
+    crate::config::HostInput {
+        name: name.into(),
+        hostname: "127.0.0.1".into(),
+        port: "22".into(),
+        username: "me".into(),
+        auth: crate::config::model::AuthMethod::Agent,
+    }
+}
+
+/// A project host `web` whose connection under the environment is open on an in-process SSH
+/// server, and a plain HTTP server on 127.0.0.1 answering 204.
+struct Via {
+    w: World,
+    host: String,
+    server: crate::ssh::test_server::TestServer,
+    connected: crate::ssh::test_server::Connected,
+    http_port: u16,
+}
+
+async fn via_world() -> Via {
+    let w = world();
+    let cfg = w.store.snapshot().unwrap();
+    let project = cfg.request(&w.request).unwrap().project_id.clone().unwrap();
+    let host = w
+        .store
+        .create_host(Some(&project), None, &host_input("web"))
+        .unwrap()
+        .id;
+    let server = crate::ssh::test_server::start_server(41).await;
+    let connected = crate::ssh::test_server::manager_for(
+        &server,
+        &crate::ssh::connection_id(&host, Some(&w.env)),
+    );
+    connected.connect().await.unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let http_port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = listener.accept().await {
+            let mut buf = [0u8; 4096];
+            let _ = s.read(&mut buf).await;
+            let _ = s
+                .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+                .await;
+        }
+    });
+    Via {
+        w,
+        host,
+        server,
+        connected,
+        http_port,
+    }
+}
+
+impl Via {
+    async fn send(&self, d: &RequestDefinition, env: Option<&str>) -> Res<HttpResult> {
+        let http = HttpState::default();
+        send(
+            &self.w.store,
+            &self.w.secrets,
+            &http,
+            &self.connected.manager,
+            &self.w.request,
+            d,
+            env,
+            "via",
+        )
+        .await
+    }
+
+    fn draft(&self, port: u16) -> RequestDefinition {
+        let mut d = draft(&format!("http://${{host}}:{port}/"), "");
+        d.auth = RequestAuth::None;
+        d.via_host_id = Some(self.host.clone());
+        d
+    }
+}
+
+#[tokio::test]
+async fn sends_through_the_hosts_connection_under_the_environment() {
+    let v = via_world().await;
+    let r = v.send(&v.draft(v.http_port), Some(&v.w.env)).await.unwrap();
+    assert_eq!(r.status, 204);
+    let via = r.via.unwrap();
+    assert_eq!(
+        (via.id.as_str(), via.name.as_str()),
+        (v.host.as_str(), "web")
+    );
+    assert_eq!(r.environment.unwrap().name, "Staging");
+    assert_eq!(
+        v.server.forwards(),
+        vec![format!("127.0.0.1:{}", v.http_port)]
+    );
+}
+
+#[tokio::test]
+async fn a_host_connected_under_another_environment_is_not_connected() {
+    let v = via_world().await;
+    let mut d = v.draft(v.http_port);
+    d.url = format!("http://127.0.0.1:{}/", v.http_port);
+    let e = v.send(&d, None).await.unwrap_err();
+    assert_eq!(
+        (e.code, e.key),
+        ("not_connected", Some("errors.http.viaNotConnected"))
+    );
+    assert_eq!(e.params["host"], "web");
+    assert!(v.server.forwards().is_empty());
+}
+
+#[tokio::test]
+async fn a_server_that_refuses_forwarding_gives_a_clear_error() {
+    let v = via_world().await;
+    v.server
+        .refuse_forwarding(Some(russh::ChannelOpenFailure::AdministrativelyProhibited));
+    let e = v
+        .send(&v.draft(v.http_port), Some(&v.w.env))
+        .await
+        .unwrap_err();
+    assert_eq!((e.code, e.key), ("via", Some("errors.http.via.prohibited")));
+    assert_eq!(e.params["via"], "web");
+}
+
+#[tokio::test]
+async fn a_target_the_server_cannot_reach_names_both_ends() {
+    let v = via_world().await;
+    let closed = {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        l.local_addr().unwrap().port()
+    };
+    let e = v.send(&v.draft(closed), Some(&v.w.env)).await.unwrap_err();
+    assert_eq!(
+        (e.code, e.key),
+        ("via", Some("errors.http.via.unreachable"))
+    );
+    assert_eq!(e.params["host"], format!("127.0.0.1:{closed}"));
+}
+
+#[tokio::test]
+async fn a_channel_on_a_connection_that_ended_is_not_opened() {
+    let v = via_world().await;
+    let id = crate::ssh::connection_id(&v.host, Some(&v.w.env));
+    let session = v.connected.manager.session(&id).await.unwrap();
+    v.connected.manager.disconnect(&id).await.unwrap();
+    let channel = crate::http::SshChannel::new(session, "web".into(), id);
+    let e = crate::http::Transport::connect(
+        &channel,
+        "127.0.0.1",
+        v.http_port,
+        std::time::Duration::from_secs(5),
+    )
+    .await
+    .err()
+    .unwrap();
+    assert_eq!(
+        e,
+        crate::http::HttpError::Via {
+            kind: crate::http::ViaKind::Ended,
+            host: format!("127.0.0.1:{}", v.http_port),
+            via: "web".into(),
+        }
+    );
+    assert!(v.server.forwards().is_empty());
+
+    let e = v
+        .send(&v.draft(v.http_port), Some(&v.w.env))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, "not_connected");
+}
+
+#[test]
+fn a_host_outside_the_requests_scope_is_refused_before_any_network_call() {
+    let w = world();
+    let home_host = w
+        .store
+        .create_host(None, None, &host_input("home"))
+        .unwrap()
+        .id;
+    let mut d = draft("http://${host}/", "");
+    d.auth = RequestAuth::None;
+    d.via_host_id = Some(home_host.clone());
+    assert_eq!(
+        code_and_key(prepare_in(&w, &w.request, &d, Some(&w.env))),
+        ("not_found", Some("errors.http.viaHostGone"))
+    );
+    d.via_host_id = Some("00000000-0000-4000-8000-00000000dead".into());
+    assert_eq!(
+        code_and_key(prepare_in(&w, &w.request, &d, Some(&w.env))),
+        ("not_found", Some("errors.http.viaHostGone"))
+    );
+    d.via_host_id = Some(home_host);
+    d.url = "http://127.0.0.1/".into();
+    let ready = prepare_in(&w, &w.home_request, &d, None).unwrap();
+    assert_eq!(ready.via.unwrap().name, "home");
+}
+
+/// Answers `GET /start` with a 302 to `location`, anything else with 204; counts connections.
+async fn redirecting_server(
+    location: String,
+) -> (u16, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = hits.clone();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = listener.accept().await {
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let mut buf = [0u8; 4096];
+            let n = s.read(&mut buf).await.unwrap_or(0);
+            let response = if buf[..n].starts_with(b"GET /start ") {
+                format!(
+                    "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+            } else {
+                "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n".to_owned()
+            };
+            let _ = s.write_all(response.as_bytes()).await;
+        }
+    });
+    (port, hits)
+}
+
+#[tokio::test]
+async fn a_redirect_through_a_host_stays_on_the_requests_host_and_port() {
+    let v = via_world().await;
+    let (inside, inside_hits) = redirecting_server(String::new()).await;
+    let (port, _) = redirecting_server(format!("http://127.0.0.1:{inside}/metadata")).await;
+    let mut d = v.draft(port);
+    d.url = format!("http://${{host}}:{port}/start");
+    let r = v.send(&d, Some(&v.w.env)).await.unwrap();
+    assert_eq!(r.status, 302);
+    assert_eq!(
+        r.redirect_held.as_deref(),
+        Some(format!("127.0.0.1:{inside}").as_str())
+    );
+    assert!(r.redirects.is_empty());
+    assert_eq!(inside_hits.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert_eq!(v.server.forwards(), vec![format!("127.0.0.1:{port}")]);
+
+    let (same, _) = redirecting_server("/next".into()).await;
+    let mut d = v.draft(same);
+    d.url = format!("http://${{host}}:{same}/start");
+    let r = v.send(&d, Some(&v.w.env)).await.unwrap();
+    assert_eq!((r.status, r.redirect_held), (204, None));
+    assert_eq!(r.redirects.len(), 1);
+}
+
+#[tokio::test]
+async fn a_dropped_stream_closes_its_channel() {
+    let v = via_world().await;
+    let id = crate::ssh::connection_id(&v.host, Some(&v.w.env));
+    let session = v.connected.manager.session(&id).await.unwrap();
+    let channel = crate::http::SshChannel::new(session, "web".into(), id);
+    let io = crate::http::Transport::connect(
+        &channel,
+        "127.0.0.1",
+        v.http_port,
+        std::time::Duration::from_secs(5),
+    )
+    .await
+    .unwrap_or_else(|_| panic!("the channel opens"));
+    assert_eq!(v.server.closed_channels(), 0);
+    drop(io);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while v.server.closed_channels() == 0 && std::time::Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(v.server.closed_channels(), 1);
+}
+
+#[tokio::test]
+async fn a_channel_confirmed_after_the_send_gave_up_is_closed() {
+    let v = via_world().await;
+    v.server
+        .delay_forwarding(std::time::Duration::from_millis(600));
+    let id = crate::ssh::connection_id(&v.host, Some(&v.w.env));
+    let session = v.connected.manager.session(&id).await.unwrap();
+    let channel = crate::http::SshChannel::new(session, "web".into(), id);
+    let e = crate::http::Transport::connect(
+        &channel,
+        "127.0.0.1",
+        v.http_port,
+        std::time::Duration::from_millis(100),
+    )
+    .await
+    .err()
+    .unwrap();
+    assert!(matches!(
+        e,
+        crate::http::HttpError::Via {
+            kind: crate::http::ViaKind::Other,
+            ..
+        }
+    ));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while v.server.closed_channels() == 0 && std::time::Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(v.server.closed_channels(), 1);
 }

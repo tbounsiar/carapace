@@ -1215,6 +1215,36 @@ impl<'a> Builder<'a> {
         self.node_map.insert(fnode.id().to_owned(), id);
     }
 
+    /// Imported requests send through the imported host under its id here. A host that is not
+    /// in the result, or not in the request's scope there, keeps the file's id: the request
+    /// shows its host as missing and refuses to send. Going direct instead would send its
+    /// headers and body from this computer to whatever the URL resolves to here.
+    fn via_hosts(&mut self) {
+        let imported: HashSet<&str> = self.node_map.values().map(String::as_str).collect();
+        let decided: Vec<(String, Option<String>)> = self
+            .result
+            .nodes
+            .iter()
+            .filter_map(Node::as_request)
+            .filter(|r| imported.contains(r.id.as_str()))
+            .filter_map(|r| {
+                let via = r.definition.via_host_id.as_deref()?;
+                let mapped = self.node_map.get(via).map_or(via, String::as_str);
+                let kept = self
+                    .result
+                    .host(mapped)
+                    .filter(|h| h.project_id == r.project_id)
+                    .map_or(via, |h| h.id.as_str());
+                Some((r.id.clone(), Some(kept.to_owned())))
+            })
+            .collect();
+        for (id, via) in decided {
+            if let Some(Node::Request(r)) = self.result.nodes.iter_mut().find(|n| n.id() == id) {
+                r.definition.via_host_id = via;
+            }
+        }
+    }
+
     fn covered(&self, project_id: Option<&str>) -> bool {
         match &self.ctx.file.scope {
             FileScope::All => true,
@@ -2337,6 +2367,7 @@ pub fn plan(ctx: &Context<'_>, strategy: Strategy) -> Outcome {
     b.nodes();
     b.remove_missing();
     let cascaded = b.cascade();
+    b.via_hosts();
     b.claims(&cascaded);
     b.report_touched(&cascaded);
     b.keys();

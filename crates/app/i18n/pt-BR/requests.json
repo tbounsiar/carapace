@@ -63,7 +63,10 @@
     "addToGlobal": "Adicionar às variáveis globais",
     "secretInUrl": "Segredo na URL: {names}. Use um cabeçalho ou um parâmetro de consulta.",
     "invalidUrl": "Não é uma URL válida após a resolução: {reason}",
-    "plainHttp": "{names} é enviado por HTTP não criptografado para {host}."
+    "plainHttp": "{names} é enviado por HTTP não criptografado para {host}.",
+    "via": "· via {host}",
+    "viaConnects": "Conecta a {host} ao enviar.",
+    "viaMissing": "O host pelo qual esta requisição era enviada não existe mais. Escolha outro ou Direto."
   },
   "sections": {
     "label": "Seções da requisição",
@@ -206,7 +209,11 @@
     },
     "announce": "{status}, {ms}, em {env}",
     "announceNone": "{status}, {ms}",
-    "wrapHint": "Quebrar linhas (Alt+Z)"
+    "wrapHint": "Quebrar linhas (Alt+Z)",
+    "connecting": "Conectando a {host}…",
+    "via": "via {host}",
+    "viaIn": "via {host} · {env}",
+    "redirectHeld": "Redirecionamento para {host} não seguido: uma requisição enviada por meio de um host só segue redirecionamentos para o próprio host e porta."
   },
   "error": {
     "missingTitle": "Variáveis ausentes em {env}",
@@ -235,7 +242,9 @@
     "redirects": "Redirecionamentos demais",
     "redirectsBody": "Interrompido após 10. Desative “Seguir redirecionamentos” para ver o primeiro.",
     "protocol": "Resposta inválida",
-    "failed": "Falha na requisição"
+    "failed": "Falha na requisição",
+    "via": "Não enviada via {via}",
+    "notConnected": "Não enviada"
   },
   "tab": {
     "sending": "Enviando…",
@@ -255,5 +264,14 @@
     "section": "Requisições",
     "actions": "Ações de {name}",
     "noUrl": "Ainda sem URL"
+  },
+  "via": {
+    "direct": "Direto",
+    "directHint": "Enviada deste computador",
+    "hostHint": "Enviada por meio de {host}",
+    "missing": "Host ausente",
+    "missingHint": "O host pelo qual esta requisição era enviada não existe mais",
+    "noHosts": "Nenhum host neste projeto",
+    "noHostsHome": "Nenhum host em Início"
   }
 }

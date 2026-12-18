@@ -33,5 +33,13 @@
   "unresolved": "the request could not be prepared",
   "urlHost": "the URL has no host",
   "urlUserinfo": "put credentials in Auth, not in the URL",
-  "tooManySends": "too many requests are being sent; wait for one to finish"
+  "tooManySends": "too many requests are being sent; wait for one to finish",
+  "viaNotConnected": "{host} is not connected.",
+  "viaHostGone": "The host this request is sent through is no longer in its project.",
+  "via": {
+    "prohibited": "{via} does not allow port forwarding.",
+    "unreachable": "{via} could not reach {host}.",
+    "ended": "The connection to {via} ended.",
+    "other": "The channel through {via} to {host} failed."
+  }
 }

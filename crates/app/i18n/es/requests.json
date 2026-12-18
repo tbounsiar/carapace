@@ -63,7 +63,10 @@
     "addToGlobal": "Agregar a las variables globales",
     "secretInUrl": "Secreto en la URL: {names}. Usa un encabezado o un parámetro de consulta.",
     "invalidUrl": "No es una URL válida tras resolverla: {reason}",
-    "plainHttp": "{names} se envía por HTTP sin cifrar a {host}."
+    "plainHttp": "{names} se envía por HTTP sin cifrar a {host}.",
+    "via": "· a través de {host}",
+    "viaConnects": "Se conecta a {host} al enviar.",
+    "viaMissing": "El host a través del que se enviaba esta solicitud ya no existe. Elige otro o Directo."
   },
   "sections": {
     "label": "Secciones de la solicitud",
@@ -206,7 +209,11 @@
     },
     "announce": "{status}, {ms}, en {env}",
     "announceNone": "{status}, {ms}",
-    "wrapHint": "Ajustar líneas (Alt+Z)"
+    "wrapHint": "Ajustar líneas (Alt+Z)",
+    "connecting": "Conectando con {host}…",
+    "via": "a través de {host}",
+    "viaIn": "a través de {host} · {env}",
+    "redirectHeld": "No se siguió la redirección a {host}: una solicitud enviada a través de un host solo sigue redirecciones a su propio host y puerto."
   },
   "error": {
     "missingTitle": "Faltan variables en {env}",
@@ -235,7 +242,9 @@
     "redirects": "Demasiadas redirecciones",
     "redirectsBody": "Se detuvo tras 10. Desactiva “Seguir redirecciones” para ver la primera.",
     "protocol": "Respuesta no válida",
-    "failed": "Error en la solicitud"
+    "failed": "Error en la solicitud",
+    "via": "No se envió a través de {via}",
+    "notConnected": "No se envió"
   },
   "tab": {
     "sending": "Enviando…",
@@ -255,5 +264,14 @@
     "section": "Solicitudes",
     "actions": "Acciones de {name}",
     "noUrl": "Sin URL todavía"
+  },
+  "via": {
+    "direct": "Directo",
+    "directHint": "Se envía desde este equipo",
+    "hostHint": "Se envía a través de {host}",
+    "missing": "Falta el host",
+    "missingHint": "El host a través del que se enviaba esta solicitud ya no existe",
+    "noHosts": "No hay hosts en este proyecto",
+    "noHostsHome": "No hay hosts en Inicio"
   }
 }

@@ -338,6 +338,15 @@ pub fn request_definition(d: &crate::config::model::RequestDefinition) -> Result
         }
         RequestAuth::Bearer { token } => secret_field(token, "token")?,
     }
+    if d.via_host_id
+        .as_deref()
+        .is_some_and(|id| id.trim().is_empty())
+    {
+        return Err(invalid(text!(
+            "errors.config.viaHostBlank",
+            "the host to send through is blank"
+        )));
+    }
     let t = d.settings.timeout_secs;
     if !(MIN_TIMEOUT_SECS..=MAX_TIMEOUT_SECS).contains(&t) {
         return Err(invalid(text!(
@@ -542,6 +551,22 @@ pub(crate) fn structure(cfg: &ConfigFile) -> Result<(), Text> {
                 id = n.id()
             ));
         }
+    }
+    Ok(())
+}
+
+/// The host a request in `project_id` is sent through: a host of that same scope.
+pub(crate) fn via_host(
+    cfg: &crate::config::ConfigFile,
+    project_id: Option<&str>,
+    host_id: &str,
+) -> Result<(), ConfigError> {
+    let host = cfg.host(host_id).ok_or(ConfigError::NotFound("host"))?;
+    if host.project_id.as_deref() != project_id {
+        return Err(invalid(text!(
+            "errors.config.viaHostScope",
+            "a request can only be sent through a host of its own project"
+        )));
     }
     Ok(())
 }

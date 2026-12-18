@@ -187,6 +187,10 @@ pub struct RequestDefinition {
     pub auth: RequestAuth,
     #[serde(default)]
     pub settings: RequestSettings,
+    /// A host of the request's scope whose SSH connection carries the request; `None` sends
+    /// it from this computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via_host_id: Option<String>,
 }
 
 impl Default for RequestDefinition {
@@ -199,6 +203,7 @@ impl Default for RequestDefinition {
             body: RequestBody::None,
             auth: RequestAuth::None,
             settings: RequestSettings::default(),
+            via_host_id: None,
         }
     }
 }

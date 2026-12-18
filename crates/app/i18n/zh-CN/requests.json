@@ -63,7 +63,10 @@
     "addToGlobal": "添加到全局变量",
     "secretInUrl": "URL 中含有机密：{names}。请改用请求头或查询参数。",
     "invalidUrl": "解析后不是有效的 URL：{reason}",
-    "plainHttp": "{names} 将通过未加密的 HTTP 发送到 {host}。"
+    "plainHttp": "{names} 将通过未加密的 HTTP 发送到 {host}。",
+    "via": "· 经由 {host}",
+    "viaConnects": "发送时连接到 {host}。",
+    "viaMissing": "此请求所经由的主机已不存在。请选择其他主机或“直接”。"
   },
   "sections": {
     "label": "请求部分",
@@ -206,7 +209,11 @@
     },
     "announce": "{status}，{ms}，在 {env} 中",
     "announceNone": "{status}，{ms}",
-    "wrapHint": "自动换行（Alt+Z）"
+    "wrapHint": "自动换行（Alt+Z）",
+    "connecting": "正在连接 {host}…",
+    "via": "经由 {host}",
+    "viaIn": "经由 {host} · {env}",
+    "redirectHeld": "未跟随到 {host} 的重定向：通过主机发送的请求只跟随指向其自身主机和端口的重定向。"
   },
   "error": {
     "missingTitle": "{env} 中缺少变量",
@@ -235,7 +242,9 @@
     "redirects": "重定向次数过多",
     "redirectsBody": "已在 10 次后停止。关闭“跟随重定向”可查看第一次重定向。",
     "protocol": "响应无效",
-    "failed": "请求失败"
+    "failed": "请求失败",
+    "via": "未能通过 {via} 发送",
+    "notConnected": "未发送"
   },
   "tab": {
     "sending": "正在发送…",
@@ -255,5 +264,14 @@
     "section": "请求",
     "actions": "{name} 的操作",
     "noUrl": "尚无 URL"
+  },
+  "via": {
+    "direct": "直接",
+    "directHint": "从本机发送",
+    "hostHint": "通过 {host} 发送",
+    "missing": "主机不存在",
+    "missingHint": "此请求所经由的主机已不存在",
+    "noHosts": "此项目中没有主机",
+    "noHostsHome": "主页中没有主机"
   }
 }
