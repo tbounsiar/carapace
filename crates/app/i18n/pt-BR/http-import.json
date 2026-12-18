@@ -1,0 +1,85 @@
+{
+  "error": {
+    "empty": "Nada para importar.",
+    "tooLarge": "A entrada é grande demais.",
+    "notCurl": "Isto não começa com curl.",
+    "noUrl": "O comando não tem URL.",
+    "unbalancedQuote": "Há aspas sem fechar.",
+    "unsupportedMethod": "O método {method} não é compatível.",
+    "invalidRequest": "A requisição não é válida: uma URL ou um valor é longo demais, ou há cabeçalhos demais.",
+    "notJson": "O arquivo não é um JSON válido.",
+    "notPostman": "O arquivo não é uma coleção do Postman.",
+    "unsupportedVersion": "Só há suporte para coleções do Postman nos formatos v2.0 e v2.1.",
+    "tooManyItems": "A coleção tem mais itens do que o Carapace consegue guardar."
+  },
+  "notice": {
+    "theRequest": "a requisição",
+    "preRequestScript": "Script de pré-requisição não importado: {place}",
+    "testScript": "Script de testes não importado: {place}",
+    "fileBody": "Um corpo lido de um arquivo não é importado: {place}",
+    "filePart": "Um campo de arquivo não é importado: {place}",
+    "unsupportedAuth": "A autorização “{type}” não é importada: {place}",
+    "unsupportedBody": "O tipo de corpo “{type}” não é importado: {place}",
+    "insecureTls": "-k não é compatível: o certificado do servidor é sempre verificado.",
+    "dynamicVariable": "A variável dinâmica {name} permanece como texto: {place}",
+    "ignoredOption": "A opção {name} é ignorada.",
+    "ignoredHeader": "O cabeçalho {name} é definido pelo Carapace e ignorado: {place}",
+    "multipleUrls": "Apenas a primeira URL é importada.",
+    "tooDeep": "Pasta aninhada demais, ignorada: {place}",
+    "unsupportedMethod": "O método {method} não é compatível, requisição ignorada: {place}",
+    "invalidRequest": "Requisição inválida, ignorada: {place}",
+    "variableConflict": "A variável {name} existe aqui com outro tipo e permanece como está.",
+    "variableDuplicate": "A variável {name} está definida duas vezes: a primeira é usada.",
+    "variableDropped": "A variável {name} não é adicionada: há variáveis demais ou o valor é longo demais.",
+    "possibleSecret": "O corpo pode conter uma credencial. Verifique: {place}"
+  },
+  "source": {
+    "bearer": "Token Bearer",
+    "basicPassword": "Senha da autenticação Basic",
+    "header": "Cabeçalho {field}",
+    "query": "Parâmetro de consulta {field}",
+    "form": "Campo de formulário {field}",
+    "part": "Campo multipart {field}",
+    "cookie": "Cookie",
+    "variable": "Variável da coleção"
+  },
+  "credentials": {
+    "item": "{name}: {source}",
+    "title": "{count, plural, one {# credencial encontrada} other {# credenciais encontradas}}",
+    "note": "Elas não são escritas nas requisições. Cada uma vai para uma variável secreta que as requisições referenciam.",
+    "store": "Guardar estas credenciais no chaveiro",
+    "storeNote": "Sem isso, as variáveis secretas são criadas vazias e você as preenche."
+  },
+  "summary": "{list} serão criados em {place}.",
+  "noRequests": "Nenhuma requisição neste arquivo.",
+  "variables": {
+    "add": "Adicionar {list} a {scope}",
+    "existing": "{count, plural, one {# variável já existe aqui e é mantida.} other {# variáveis já existem aqui e são mantidas.}}"
+  },
+  "undefined": "Variáveis a definir antes de enviar: {names}",
+  "notices": {
+    "more": "e mais {count}",
+    "title": "Não importado ou a verificar"
+  },
+  "done": {
+    "text": "{list} criados em {place}.",
+    "title": "Importação concluída",
+    "tooLong": "Uma credencial é longa demais para o chaveiro do sistema e foi deixada vazia."
+  },
+  "failed": "Falha na importação",
+  "curl": {
+    "label": "Cole um comando curl",
+    "hint": "As aspas do Bash, do cmd do Windows e do PowerShell são lidas. Variáveis do shell não são expandidas."
+  },
+  "submit": "Importar",
+  "title": {
+    "curl": "Importar comando curl",
+    "postman": "Importar coleção do Postman"
+  },
+  "readFailed": "Não foi possível ler o arquivo.",
+  "menu": {
+    "curl": "Importar curl…",
+    "postman": "Importar coleção do Postman…",
+    "import": "Importar"
+  }
+}

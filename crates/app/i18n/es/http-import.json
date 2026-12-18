@@ -1,0 +1,85 @@
+{
+  "error": {
+    "empty": "Nada que importar.",
+    "tooLarge": "La entrada es demasiado grande.",
+    "notCurl": "Esto no empieza por curl.",
+    "noUrl": "El comando no tiene URL.",
+    "unbalancedQuote": "Falta cerrar unas comillas.",
+    "unsupportedMethod": "El método {method} no es compatible.",
+    "invalidRequest": "La solicitud no es válida: una URL o un valor es demasiado largo, o hay demasiadas cabeceras.",
+    "notJson": "El archivo no es un JSON válido.",
+    "notPostman": "El archivo no es una colección de Postman.",
+    "unsupportedVersion": "Solo se admiten colecciones de Postman en formato v2.0 y v2.1.",
+    "tooManyItems": "La colección tiene más elementos de los que Carapace puede guardar."
+  },
+  "notice": {
+    "theRequest": "la solicitud",
+    "preRequestScript": "Script previo a la solicitud no importado: {place}",
+    "testScript": "Script de pruebas no importado: {place}",
+    "fileBody": "Un cuerpo leído de un archivo no se importa: {place}",
+    "filePart": "Un campo de archivo no se importa: {place}",
+    "unsupportedAuth": "La autorización «{type}» no se importa: {place}",
+    "unsupportedBody": "El tipo de cuerpo «{type}» no se importa: {place}",
+    "insecureTls": "-k no es compatible: el certificado del servidor siempre se verifica.",
+    "dynamicVariable": "La variable dinámica {name} queda como texto: {place}",
+    "ignoredOption": "La opción {name} se ignora.",
+    "ignoredHeader": "La cabecera {name} la fija Carapace y se ignora: {place}",
+    "multipleUrls": "Solo se importa la primera URL.",
+    "tooDeep": "Carpeta demasiado anidada, omitida: {place}",
+    "unsupportedMethod": "El método {method} no es compatible, solicitud omitida: {place}",
+    "invalidRequest": "Solicitud no válida, omitida: {place}",
+    "variableConflict": "La variable {name} existe aquí con otro tipo y se deja como está.",
+    "variableDuplicate": "La variable {name} está definida dos veces: se usa la primera.",
+    "variableDropped": "La variable {name} no se añade: hay demasiadas variables o su valor es demasiado largo.",
+    "possibleSecret": "El cuerpo puede contener una credencial. Revísalo: {place}"
+  },
+  "source": {
+    "bearer": "Token Bearer",
+    "basicPassword": "Contraseña de autenticación Basic",
+    "header": "Cabecera {field}",
+    "query": "Parámetro de consulta {field}",
+    "form": "Campo de formulario {field}",
+    "part": "Campo multipart {field}",
+    "cookie": "Cookie",
+    "variable": "Variable de la colección"
+  },
+  "credentials": {
+    "item": "{name}: {source}",
+    "title": "{count, plural, one {# credencial encontrada} other {# credenciales encontradas}}",
+    "note": "No se escriben en las solicitudes. Cada una va a una variable secreta a la que se refieren las solicitudes.",
+    "store": "Guardar estas credenciales en el llavero",
+    "storeNote": "Sin esto, las variables secretas se crean vacías y las rellenas tú."
+  },
+  "summary": "Se crearán {list} en {place}.",
+  "noRequests": "No hay ninguna solicitud en este archivo.",
+  "variables": {
+    "add": "Añadir {list} a {scope}",
+    "existing": "{count, plural, one {# variable ya existe aquí y se conserva.} other {# variables ya existen aquí y se conservan.}}"
+  },
+  "undefined": "Variables por definir antes de enviar: {names}",
+  "notices": {
+    "more": "y {count} más",
+    "title": "No importado o por revisar"
+  },
+  "done": {
+    "text": "{list} creados en {place}.",
+    "title": "Importación terminada",
+    "tooLong": "Una credencial es demasiado larga para el llavero del sistema y se dejó vacía."
+  },
+  "failed": "Falló la importación",
+  "curl": {
+    "label": "Pega un comando curl",
+    "hint": "Se leen las comillas de Bash, Windows cmd y PowerShell. Las variables de shell no se expanden."
+  },
+  "submit": "Importar",
+  "title": {
+    "curl": "Importar comando curl",
+    "postman": "Importar colección de Postman"
+  },
+  "readFailed": "No se pudo leer el archivo.",
+  "menu": {
+    "curl": "Importar curl…",
+    "postman": "Importar colección de Postman…",
+    "import": "Importar"
+  }
+}

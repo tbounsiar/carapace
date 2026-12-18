@@ -7,6 +7,7 @@
 - Find in the terminal: Ctrl+Shift+F or Ctrl+Shift+R (Cmd+F on macOS), or **Find** in the terminal menu, opens a search bar over the scrollback. Enter or F3 goes to the older match, Shift+Enter or Shift+F3 to the newer one, Esc closes it. Matches on screen are highlighted.
 - Ctrl+= / Ctrl+- / Ctrl+0 (Cmd on macOS) change the font size of the current terminal. Ctrl+Shift+K (Cmd+K) clears the scrollback.
 - **New system terminal** in a host's sidebar menu opens the host in the operating system's terminal (Windows Terminal or PowerShell, Terminal.app, or a supported Linux terminal) running the installed `ssh`. Carapace passes the user, hostname, port and key path only; that `ssh` asks for passwords itself and uses `~/.ssh/known_hosts` and `~/.ssh/config`. See [Getting started](docs/getting-started.md#open-a-host-in-your-system-terminal).
+- Import requests from a curl command or a Postman collection (v2.0 and v2.1). **Import curl…** creates one request from a pasted command in bash, cmd or PowerShell quoting. **Import Postman collection…** creates a collection tree with its requests and can add the collection's variables to the project. Credentials are moved into secret variables and are stored in the keychain only after you confirm; scripts, file bodies and other unsupported parts are listed in the preview before anything is written. See [HTTP requests](docs/http-requests.md).
 
 ### Changes
 

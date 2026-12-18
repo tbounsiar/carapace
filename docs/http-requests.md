@@ -65,6 +65,30 @@ Responses stay in memory only. They are never written to `data.json` or logs, an
 
 HTTPS certificates are verified against the operating system's trust store. There is no option to accept an untrusted, expired or mismatched certificate. Carapace does not read the `HTTP_PROXY` or `HTTPS_PROXY` variables and does not add custom certificate authorities. Requests use HTTP/1.1.
 
+## Import from curl or Postman
+
+**Import curl…** and **Import Postman collection…** are in the **Import** menu of Home, a project and a collection page, and in the context menu of a collection. They create requests in that place. Nothing is written until you press **Import**.
+
+### curl
+
+Paste a command; the preview updates as you type. Quoting from bash, Windows cmd (`^`) and PowerShell (`` ` ``) is read. Shell variables such as `$TOKEN` are not expanded: they stay as text.
+
+Read: the method (`-X`, or POST when there is a body, HEAD with `-I`), the URL and its query, `-H`, `-d`, `--data-raw`, `--data-binary`, `--data-urlencode`, `--json`, `-G`, `-u`, `--oauth2-bearer`, `-F` text fields, `-b`, `-A`, `-e` and `-m`. A JSON body becomes a JSON body, `a=b&c=d` a form, `-F` a multipart body. `-L`, `--compressed` and the usual output options have no effect. `-k` is reported and not applied: certificates are always verified. A body or part that reads a file (`@file`), digest and NTLM authentication and curl options Carapace has no equivalent for are listed in the preview.
+
+### Postman
+
+Pick a collection file in format v2.0 or v2.1 (up to 8 MB). The collection becomes a collection, its folders become nested collections, and each request keeps its method, URL, query, headers, body (raw, JSON, urlencoded, form data text fields) and Basic or Bearer authentication, inherited from its folder or the collection when it sets none. `{{name}}` becomes `${name}`. A Postman environment file is also accepted and gives variables only.
+
+Listed in the preview, and not imported: pre-request and test scripts, file bodies and file fields, GraphQL bodies, other authentication types, dynamic variables such as `{{$guid}}` (kept as text), requests with a method Carapace does not send, and folders nested more than 16 levels deep.
+
+### Variables and credentials
+
+The variables of the collection (or of the environment file) can be added to the scope you import into: the project's, or the global ones at Home. A variable that already exists there is kept as it is.
+
+Credentials are never written in a request. A bearer token, a Basic password, a value in a sensitive header (`Authorization`, `Cookie`, `X-Api-Key`...), query parameter or form field, and every Postman variable that is secret by type, by name or by use, becomes a secret variable that the request refers to with `${name}`. The preview lists them by name and place, not by value. Without your confirmation the secret variables are created empty; with **Store these credentials in the keychain** their values go to the system keychain, as for any secret variable, and not to `data.json`.
+
+Only fields and variables with a sensitive name are recognised. A credential inside a raw or JSON body stays in the body, and the preview warns when the body mentions a password, token or secret. A collection variable with a neutral name keeps its value as a plain variable. Check both before you import.
+
 ## Import and export
 
 Exported files include requests, in data format version 2. They contain the `${name}` references, never secret values. When an import would send a secret variable to a new address, the import summary lists the request and the origin, as it does for hosts. Older versions of Carapace cannot read a file that contains requests.
