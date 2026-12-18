@@ -57,29 +57,27 @@ pub(super) fn slug(raw: &str) -> String {
 }
 
 /// Names whose values are credentials. A match turns a literal value into a secret variable.
+/// Separators and case do not matter: `Ocp-Apim-Subscription-Key`, `app_key`, `x_pwd`.
 pub(super) fn is_sensitive_name(name: &str) -> bool {
-    const PARTS: [&str; 13] = [
+    const ENDS: [&str; 5] = ["key", "pass", "pwd", "secret", "token"];
+    const HAS: [&str; 10] = [
+        "jwt",
+        "session",
+        "auth",
+        "credential",
         "password",
         "passwd",
-        "secret",
-        "token",
-        "apikey",
-        "authorization",
+        "passphrase",
         "cookie",
         "signature",
-        "credential",
-        "privatekey",
-        "sessionid",
-        "accesskey",
         "bearer",
     ];
-    const EXACT: [&str; 3] = ["key", "sig", "auth"];
     let flat: String = name
         .chars()
         .filter(|c| c.is_ascii_alphanumeric())
         .map(|c| c.to_ascii_lowercase())
         .collect();
-    EXACT.contains(&flat.as_str()) || PARTS.iter().any(|p| flat.contains(p))
+    flat == "sig" || ENDS.iter().any(|e| flat.ends_with(e)) || HAS.iter().any(|h| flat.contains(h))
 }
 
 /// A body text that looks like it holds a credential, for a warning only.

@@ -448,13 +448,14 @@ fn parse_options(tokens: &[String]) -> Opts {
             let mut j = 0;
             while j < flags.len() {
                 let f = flags[j];
-                let rest: String = flags[j + 1..].iter().collect();
+                // The rest of the cluster is the value of a flag that takes one (`-XPOST`); only
+                // those flags build it, so `-sssss...` is linear.
                 let arg = |i: &mut usize| {
-                    if rest.is_empty() {
+                    if j + 1 >= flags.len() {
                         *i += 1;
                         tokens.get(*i).cloned()
                     } else {
-                        Some(rest.clone())
+                        Some(flags[j + 1..].iter().collect::<String>())
                     }
                 };
                 match f {

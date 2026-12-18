@@ -63,6 +63,16 @@ fn method_of(name: &str) -> Option<HttpMethod> {
     })
 }
 
+/// Where `}}` closes a reference that opens at the start of `after`: looked for within the
+/// longest reference only, so a long text of `{{` costs a pass, not a pass per `{{`.
+fn close_at(after: &str) -> Option<usize> {
+    let mut cut = after.len().min(MAX_REF_CHARS + 2);
+    while !after.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    after[..cut].find("}}")
+}
+
 /// A Postman text as a template: `{{name}}` becomes `${name}`, every other `$` is doubled.
 /// Dynamic variables (`{{$guid}}`) stay as text and are reported.
 fn convert(w: &mut Walk, text: &str, place: &str) -> String {
@@ -71,7 +81,7 @@ fn convert(w: &mut Walk, text: &str, place: &str) -> String {
     while let Some(at) = rest.find("{{") {
         out.push_str(&literal(&rest[..at]));
         let after = &rest[at + 2..];
-        let end = after.find("}}").filter(|e| *e <= MAX_REF_CHARS);
+        let end = close_at(after);
         let Some(end) = end else {
             out.push_str(&literal("{{"));
             rest = after;
@@ -144,7 +154,7 @@ fn value_of(
         let mut rest = value;
         while let Some(at) = rest.find("{{") {
             let after = &rest[at + 2..];
-            let Some(end) = after.find("}}").filter(|e| *e <= MAX_REF_CHARS) else {
+            let Some(end) = close_at(after) else {
                 break;
             };
             if let Some(n) = sole_ref(&rest[at..at + 2 + end + 2]) {

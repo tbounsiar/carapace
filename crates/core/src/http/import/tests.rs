@@ -711,3 +711,84 @@ fn a_curl_import_applies_as_one_request() {
     let file = std::fs::read_to_string(w.dir.path().join("data.json")).unwrap();
     assert!(!file.contains("live-token-1"));
 }
+
+#[test]
+fn more_credential_names_are_recognised() {
+    for name in [
+        "Ocp-Apim-Subscription-Key",
+        "x-functions-key",
+        "app_key",
+        "auth_key",
+        "license_key",
+        "pwd",
+        "pass",
+        "passphrase",
+        "X-Jwt",
+        "session",
+        "X-Auth",
+        "client_secret",
+        "refresh_token",
+        "credentials",
+    ] {
+        assert!(names::is_sensitive_name(name), "{name}");
+    }
+    for name in [
+        "Accept",
+        "Content-Type",
+        "page",
+        "q",
+        "user",
+        "compass",
+        "X-Request-Id",
+    ] {
+        assert!(!names::is_sensitive_name(name), "{name}");
+    }
+    let imp = parse_curl(
+        "curl 'https://x.test/?license_key=L1' -H 'Ocp-Apim-Subscription-Key: S2' -H 'x-functions-key: F3'",
+        &[],
+    )
+    .unwrap();
+    let text = saved_text(&imp);
+    for secret in ["L1", "S2", "F3"] {
+        assert!(!text.contains(&format!("\"{secret}\"")), "{secret}");
+    }
+    assert_eq!(imp.variables.len(), 3);
+}
+
+#[test]
+fn five_thousand_siblings_with_one_name_are_placed_fast() {
+    let w = world();
+    let nodes: Vec<TreeNode> = (0..4000)
+        .map(|_| TreeNode::Request {
+            name: "same".into(),
+            definition: Default::default(),
+        })
+        .collect();
+    let start = std::time::Instant::now();
+    let created = w.store.add_tree(None, None, &nodes).unwrap();
+    assert!(start.elapsed() < std::time::Duration::from_secs(10));
+    assert_eq!(created.len(), 4000);
+    let mut names: Vec<&str> = created.iter().map(Node::name).collect();
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), 4000);
+}
+
+#[test]
+fn a_long_run_of_braces_is_read_in_linear_time() {
+    let text = "{{".repeat(MAX_POSTMAN_BYTES / 2 - 200);
+    let file = format!(
+        r#"{{"info":{{"name":"b"}},"item":[{{"name":"r","request":{{"method":"GET","url":"https://x.test/","body":{{"mode":"raw","raw":"{text}"}}}}}}]}}"#
+    );
+    let start = std::time::Instant::now();
+    let _ = parse_postman(file.as_bytes(), &[]);
+    assert!(start.elapsed() < std::time::Duration::from_secs(10));
+}
+
+#[test]
+fn a_long_cluster_of_flags_is_read_in_linear_time() {
+    let cmd = format!("curl https://x.test/ -{}", "s".repeat(200_000));
+    let start = std::time::Instant::now();
+    parse_curl(&cmd, &[]).unwrap();
+    assert!(start.elapsed() < std::time::Duration::from_secs(5));
+}

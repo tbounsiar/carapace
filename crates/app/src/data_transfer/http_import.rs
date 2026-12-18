@@ -3,6 +3,7 @@
 //! written before the user confirms.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use carapace_core::config::Variable;
 use carapace_core::error::CommandError;
@@ -19,7 +20,7 @@ use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, FontWeight, IntoElement, ParentElement as _,
-    Render, SharedString, Styled as _, Subscription, Window, div, px,
+    Render, SharedString, Styled as _, Subscription, Task, Window, div, px,
 };
 
 use super::{count_text, join, notify, notify_error, pick_open};
@@ -49,6 +50,8 @@ pub struct HttpImportView {
     add_variables: bool,
     store_credentials: bool,
     busy: bool,
+    /// The pending parse of the pasted command; replacing it cancels the previous one.
+    parse_task: Option<Task<()>>,
     _watch: Vec<Subscription>,
 }
 
@@ -252,10 +255,8 @@ impl HttpImportView {
                 cx.subscribe(&editor, |this, editor, event: &InputEvent, cx| {
                     if let InputEvent::Change = event {
                         let text = editor.read(cx).value().to_string();
-                        this.parsed = (!text.trim().is_empty())
-                            .then(|| import::parse_curl(&text, &this.existing).map(Arc::new));
                         this.store_credentials = false;
-                        cx.notify();
+                        this.reparse(text, cx);
                     }
                 }),
             );
@@ -277,8 +278,33 @@ impl HttpImportView {
             add_variables,
             store_credentials: false,
             busy: false,
+            parse_task: None,
             _watch: watch,
         }
+    }
+
+    /// Parses after a short pause, off the UI thread: a long command is not parsed per key.
+    fn reparse(&mut self, text: String, cx: &mut Context<Self>) {
+        if text.trim().is_empty() {
+            self.parse_task = None;
+            self.parsed = None;
+            cx.notify();
+            return;
+        }
+        let existing = self.existing.clone();
+        self.parse_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(250))
+                .await;
+            let parsed = cx
+                .background_executor()
+                .spawn(async move { import::parse_curl(&text, &existing).map(Arc::new) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.parsed = Some(parsed);
+                cx.notify();
+            });
+        }));
     }
 
     fn imported(&self) -> Option<&Arc<Imported>> {

@@ -642,20 +642,33 @@ impl TreeNode {
     }
 }
 
-/// `base`, then `base 2`, `base 3`... until `taken` is false; the name stays within 100 chars.
-fn free_tree_name(base: &str, taken: impl Fn(&str) -> bool) -> String {
-    if !taken(base) {
-        return base.to_owned();
-    }
-    for n in 2.. {
-        let suffix = format!(" {n}");
-        let keep = 100usize.saturating_sub(suffix.chars().count());
-        let candidate = format!("{}{suffix}", base.chars().take(keep).collect::<String>());
-        if !taken(&candidate) {
-            return candidate;
+/// Names already used under one parent, per kind, and where the suffix search resumes, so a
+/// thousand siblings with one name cost a thousand lookups, not a million.
+#[derive(Default)]
+struct Names {
+    taken: HashSet<String>,
+    next: HashMap<String, usize>,
+}
+
+impl Names {
+    /// `base`, then `base 2`, `base 3`...; the name stays within 100 chars.
+    fn claim(&mut self, base: &str) -> String {
+        let key = base.to_lowercase();
+        if self.taken.insert(key.clone()) {
+            return base.to_owned();
+        }
+        let mut n = self.next.get(&key).copied().unwrap_or(2);
+        loop {
+            let suffix = format!(" {n}");
+            let keep = 100usize.saturating_sub(suffix.chars().count());
+            let candidate = format!("{}{suffix}", base.chars().take(keep).collect::<String>());
+            n += 1;
+            if self.taken.insert(candidate.to_lowercase()) {
+                self.next.insert(key, n);
+                return candidate;
+            }
         }
     }
-    unreachable!("the counter never ends")
 }
 
 fn place_tree(
@@ -665,22 +678,23 @@ fn place_tree(
     nodes: &[TreeNode],
     out: &mut Vec<Node>,
 ) -> Result<(), ConfigError> {
-    let mut used: Vec<String> = Vec::new();
+    let mut collections = Names::default();
+    let mut requests = Names::default();
+    for n in &cfg.nodes {
+        if n.project_id() == project_id && n.parent_id() == parent_id {
+            match n {
+                Node::Collection(c) => collections.taken.insert(c.name.to_lowercase()),
+                Node::Request(r) => requests.taken.insert(r.name.to_lowercase()),
+                Node::Host(_) => false,
+            };
+        }
+    }
     for node in nodes {
-        let (raw, is_folder) = match node {
-            TreeNode::Folder { name, .. } => (name, true),
-            TreeNode::Request { name, .. } => (name, false),
+        let (raw, names) = match node {
+            TreeNode::Folder { name, .. } => (name, &mut collections),
+            TreeNode::Request { name, .. } => (name, &mut requests),
         };
-        let base = validate::name(raw)?;
-        let free = free_tree_name(&base, |candidate| {
-            used.iter().any(|u| same_name(u, candidate))
-                || if is_folder {
-                    collection_taken(cfg, project_id, parent_id, candidate, None)
-                } else {
-                    request_taken(cfg, project_id, parent_id, candidate, None)
-                }
-        });
-        used.push(free.clone());
+        let free = names.claim(&validate::name(raw)?);
         match node {
             TreeNode::Folder { children, .. } => {
                 let id = new_id();
