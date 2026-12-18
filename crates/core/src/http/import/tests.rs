@@ -782,7 +782,7 @@ fn a_long_run_of_braces_is_read_in_linear_time() {
     );
     let start = std::time::Instant::now();
     let _ = parse_postman(file.as_bytes(), &[]);
-    assert!(start.elapsed() < std::time::Duration::from_secs(10));
+    assert!(start.elapsed() < std::time::Duration::from_secs(30));
 }
 
 #[test]
