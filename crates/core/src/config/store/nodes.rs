@@ -609,5 +609,144 @@ impl ConfigStore {
     }
 }
 
+/// A collection or request to create under a location, ids and final names decided by the store.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TreeNode {
+    Folder {
+        name: String,
+        children: Vec<TreeNode>,
+    },
+    Request {
+        name: String,
+        definition: RequestDefinition,
+    },
+}
+
+impl TreeNode {
+    fn height(&self) -> usize {
+        match self {
+            TreeNode::Request { .. } => 0,
+            TreeNode::Folder { children, .. } => {
+                1 + children.iter().map(TreeNode::height).max().unwrap_or(0)
+            }
+        }
+    }
+
+    fn count(&self) -> usize {
+        match self {
+            TreeNode::Request { .. } => 1,
+            TreeNode::Folder { children, .. } => {
+                1 + children.iter().map(TreeNode::count).sum::<usize>()
+            }
+        }
+    }
+}
+
+/// `base`, then `base 2`, `base 3`... until `taken` is false; the name stays within 100 chars.
+fn free_tree_name(base: &str, taken: impl Fn(&str) -> bool) -> String {
+    if !taken(base) {
+        return base.to_owned();
+    }
+    for n in 2.. {
+        let suffix = format!(" {n}");
+        let keep = 100usize.saturating_sub(suffix.chars().count());
+        let candidate = format!("{}{suffix}", base.chars().take(keep).collect::<String>());
+        if !taken(&candidate) {
+            return candidate;
+        }
+    }
+    unreachable!("the counter never ends")
+}
+
+fn place_tree(
+    cfg: &mut ConfigFile,
+    project_id: Option<&str>,
+    parent_id: Option<&str>,
+    nodes: &[TreeNode],
+    out: &mut Vec<Node>,
+) -> Result<(), ConfigError> {
+    let mut used: Vec<String> = Vec::new();
+    for node in nodes {
+        let (raw, is_folder) = match node {
+            TreeNode::Folder { name, .. } => (name, true),
+            TreeNode::Request { name, .. } => (name, false),
+        };
+        let base = validate::name(raw)?;
+        let free = free_tree_name(&base, |candidate| {
+            used.iter().any(|u| same_name(u, candidate))
+                || if is_folder {
+                    collection_taken(cfg, project_id, parent_id, candidate, None)
+                } else {
+                    request_taken(cfg, project_id, parent_id, candidate, None)
+                }
+        });
+        used.push(free.clone());
+        match node {
+            TreeNode::Folder { children, .. } => {
+                let id = new_id();
+                cfg.nodes.push(Node::Collection(Collection {
+                    id: id.clone(),
+                    name: free,
+                    project_id: project_id.map(str::to_owned),
+                    parent_id: parent_id.map(str::to_owned),
+                }));
+                out.push(cfg.nodes.last().cloned().expect("just pushed"));
+                place_tree(cfg, project_id, Some(&id), children, out)?;
+            }
+            TreeNode::Request { definition, .. } => {
+                cfg.nodes.push(Node::Request(Request {
+                    id: new_id(),
+                    name: free,
+                    project_id: project_id.map(str::to_owned),
+                    parent_id: parent_id.map(str::to_owned),
+                    definition: definition.clone(),
+                }));
+                out.push(cfg.nodes.last().cloned().expect("just pushed"));
+            }
+        }
+    }
+    Ok(())
+}
+
+impl ConfigStore {
+    /// Creates `nodes` under the location in one write, or nothing. A name already used by a
+    /// sibling gets a ` 2`, ` 3`... suffix. Returns the created nodes, parents first.
+    pub fn add_tree(
+        &self,
+        project_id: Option<&str>,
+        parent_id: Option<&str>,
+        nodes: &[TreeNode],
+    ) -> Result<Vec<Node>, ConfigError> {
+        for node in nodes {
+            check_tree_definitions(node)?;
+        }
+        let height = nodes.iter().map(TreeNode::height).max().unwrap_or(0);
+        let total: usize = nodes.iter().map(TreeNode::count).sum();
+        self.mutate(|cfg| {
+            let depth = location_depth(cfg, project_id, parent_id)?;
+            if depth + height > MAX_DEPTH {
+                return Err(too_deep());
+            }
+            if cfg.nodes.len() + total > MAX_NODES {
+                return Err(ConfigError::InvalidInput(crate::text!(
+                    "errors.config.tooManyNodes",
+                    "the configuration holds at most {max} hosts and collections",
+                    max = MAX_NODES
+                )));
+            }
+            let mut out = Vec::with_capacity(total);
+            place_tree(cfg, project_id, parent_id, nodes, &mut out)?;
+            Ok(out)
+        })
+    }
+}
+
+fn check_tree_definitions(node: &TreeNode) -> Result<(), ConfigError> {
+    match node {
+        TreeNode::Request { definition, .. } => validate::request_definition(definition),
+        TreeNode::Folder { children, .. } => children.iter().try_for_each(check_tree_definitions),
+    }
+}
+
 #[cfg(test)]
 mod tests;
