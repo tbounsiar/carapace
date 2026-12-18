@@ -738,7 +738,7 @@ fn more_credential_names_are_recognised() {
         "page",
         "q",
         "user",
-        "compass",
+        "passage",
         "X-Request-Id",
     ] {
         assert!(!names::is_sensitive_name(name), "{name}");
