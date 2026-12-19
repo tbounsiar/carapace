@@ -427,13 +427,15 @@ fn views_serialize_in_camel_case() {
         },
         has_passphrase: true,
         warning: None,
+        used_by: 2,
     };
     assert_eq!(
         serde_json::to_value(&view).unwrap(),
         serde_json::json!({
             "id": "i", "name": "n", "path": "/k", "managed": true, "origin": "generated", "algorithm": "rsa",
             "bits": 4096, "publicKey": "ssh-rsa AAAA c", "fingerprint": "SHA256:x",
-            "comment": "c", "encrypted": false, "hasPassphrase": true, "warning": null
+            "comment": "c", "encrypted": false, "hasPassphrase": true, "warning": null,
+            "usedBy": 2
         })
     );
     assert_eq!(
@@ -831,4 +833,108 @@ async fn key_events_carry_the_type_and_folder_choice_only() {
 fn key_errors_keep_their_text_key() {
     let e = CommandError::from(crate::keys::KeyError::InvalidPassphrase);
     assert_eq!(e.key, Some("errors.keys.invalidPassphrase"));
+}
+
+fn key_host(w: &World, name: &str, key_path: &str) {
+    w.store
+        .create_host(
+            None,
+            None,
+            &crate::config::HostInput {
+                name: name.into(),
+                hostname: "example.com".into(),
+                port: "22".into(),
+                username: "deploy".into(),
+                auth: AuthMethod::Key {
+                    key_path: key_path.into(),
+                    passphrase: None,
+                },
+            },
+        )
+        .unwrap();
+}
+
+#[tokio::test]
+async fn unregistered_keys_of_the_keys_folder_and_hosts_are_found() {
+    let w = world();
+    assert!(found(&w.store).unwrap().is_empty());
+
+    let dir = keys_dir_of(&w.store);
+    fs::create_dir_all(&dir).unwrap();
+    let mut shop = ed25519(5);
+    shop.set_comment("shop");
+    let shop_text = shop.to_openssh(LineEnding::LF).unwrap();
+    fs::write(dir.join("shop-deploy"), shop_text.as_bytes()).unwrap();
+    fs::write(
+        dir.join("shop-deploy.pub"),
+        shop.public_key().to_openssh().unwrap(),
+    )
+    .unwrap();
+    fs::write(dir.join("known_hosts"), b"host ssh-ed25519 AAAA\n").unwrap();
+    fs::write(dir.join("notes"), b"not a key").unwrap();
+    let external = external_key(&w, "id_host", None);
+    key_host(&w, "web", &external);
+    key_host(&w, "db", "${keyPath}");
+    let managed = generate(
+        &w.store,
+        &w.secrets,
+        None,
+        request("M", "managed", None, false),
+    )
+    .await
+    .unwrap();
+
+    let mut keys = found(&w.store).unwrap();
+    keys.sort_by(|a, b| a.path.cmp(&b.path));
+    assert_eq!(keys.len(), 2, "{keys:?}");
+    let shop_found = keys
+        .iter()
+        .find(|k| k.path.ends_with("shop-deploy"))
+        .unwrap();
+    assert!(shop_found.in_keys_dir);
+    assert_eq!(shop_found.used_by, 0);
+    assert_eq!(shop_found.comment, "shop");
+    assert!(!shop_found.encrypted);
+    let host_found = keys.iter().find(|k| k.path.ends_with("id_host")).unwrap();
+    assert!(!host_found.in_keys_dir);
+    assert_eq!(host_found.used_by, 1);
+    assert!(
+        !keys
+            .iter()
+            .any(|k| k.fingerprint == managed.key.fingerprint)
+    );
+    // Only public facts leave the scan.
+    let json = serde_json::to_string(&keys).unwrap();
+    assert!(!json.contains("PRIVATE"));
+
+    let shop_path = shop_found.path.clone();
+    key_host(&w, "shop", &shop_path);
+    let v = import(
+        &w.store,
+        &w.secrets,
+        None,
+        "Shop".into(),
+        shop_path,
+        None,
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(v.used_by, 1);
+    let left = found(&w.store).unwrap();
+    assert_eq!(left.len(), 1);
+    assert!(left[0].path.ends_with("id_host"));
+}
+
+#[tokio::test]
+async fn the_list_counts_the_hosts_using_each_key() {
+    let w = world();
+    let k = generate(&w.store, &w.secrets, None, request("K", "k", None, false))
+        .await
+        .unwrap();
+    assert_eq!(k.used_by, 0);
+    key_host(&w, "a", &k.key.path);
+    key_host(&w, "b", &k.key.path);
+    key_host(&w, "c", "${k}");
+    assert_eq!(list(&w.store, &w.secrets).unwrap()[0].used_by, 2);
 }

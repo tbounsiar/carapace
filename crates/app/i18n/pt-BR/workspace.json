@@ -46,6 +46,9 @@
     "quitTitle": "Sair com alterações não salvas?",
     "quitUnsaved": "Não salvo no Carapace: {names}",
     "quitNotUploaded": "Não enviado do seu editor: {names}",
-    "quitYes": "Sair sem salvar"
+    "quitYes": "Sair sem salvar",
+    "quitTransfers": "{count, plural, one {# transferência ainda está} other {# transferências ainda estão}} em andamento. Sair {count, plural, one {a interrompe} other {as interrompe}}.",
+    "quitTransfersTitle": "Sair durante transferências?",
+    "quitTransfersYes": "Sair e interromper transferências"
   }
 }

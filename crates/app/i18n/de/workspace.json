@@ -46,6 +46,9 @@
     "quitTitle": "Mit nicht gespeicherten Änderungen beenden?",
     "quitUnsaved": "Nicht gespeichert in Carapace: {names}",
     "quitNotUploaded": "Nicht aus Ihrem Editor hochgeladen: {names}",
-    "quitYes": "Ohne Speichern beenden"
+    "quitYes": "Ohne Speichern beenden",
+    "quitTransfers": "{count, plural, one {# Übertragung läuft} other {# Übertragungen laufen}} noch. Beim Beenden {count, plural, one {wird sie} other {werden sie}} abgebrochen.",
+    "quitTransfersTitle": "Während Übertragungen beenden?",
+    "quitTransfersYes": "Beenden und Übertragungen abbrechen"
   }
 }

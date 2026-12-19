@@ -22,7 +22,8 @@
     "menu": {
       "copy": "复制公钥",
       "deploy": "部署到主机…",
-      "forget": "忘记密码短语"
+      "forget": "忘记密码短语",
+      "copyFingerprint": "复制指纹"
     },
     "loadError": "无法加载 SSH 密钥",
     "retry": "重试",
@@ -30,6 +31,17 @@
     "empty": {
       "title": "还没有 SSH 密钥",
       "text": "生成新的 Ed25519 密钥，或导入已有的私钥。"
+    },
+    "status": {
+      "unused": "未被任何主机使用",
+      "usedBy": "{count, plural, other {被 # 台主机使用}}"
+    },
+    "found": {
+      "title": "在此计算机上找到",
+      "text": "密钥文件夹中或主机使用的、尚未列出的私钥。导入后即可部署。",
+      "file": "文件",
+      "inKeysFolder": "在密钥文件夹中",
+      "importOne": "导入 {file}"
     }
   },
   "actions": {
@@ -52,7 +64,8 @@
     "deployedText": "已将密钥添加到 {host} 上的 authorized_keys",
     "nothingToDo": "无需操作",
     "presentText": "{host} 上已存在该密钥",
-    "hostNotUpdated": "主机未更新"
+    "hostNotUpdated": "主机未更新",
+    "fingerprintCopied": "指纹已复制"
   },
   "fields": {
     "name": "名称",

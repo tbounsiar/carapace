@@ -46,6 +46,9 @@
     "quitTitle": "¿Salir con cambios sin guardar?",
     "quitUnsaved": "Sin guardar en Carapace: {names}",
     "quitNotUploaded": "No subidos desde tu editor: {names}",
-    "quitYes": "Salir sin guardar"
+    "quitYes": "Salir sin guardar",
+    "quitTransfers": "{count, plural, one {# transferencia sigue} other {# transferencias siguen}} en curso. Salir {count, plural, one {la detiene} other {las detiene}}.",
+    "quitTransfersTitle": "¿Salir durante transferencias?",
+    "quitTransfersYes": "Salir y detener transferencias"
   }
 }

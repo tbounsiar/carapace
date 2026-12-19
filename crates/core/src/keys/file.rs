@@ -23,7 +23,7 @@ const MAX_PASSPHRASE_CHARS: usize = 1024;
 const MAX_COMMENT_CHARS: usize = 255;
 const MAX_FILE_NAME_CHARS: usize = 64;
 const RSA_BITS: usize = 4096;
-const RESERVED_NAMES: &[&str] = &[
+pub(super) const RESERVED_NAMES: &[&str] = &[
     "authorized_keys",
     "authorized_keys2",
     "config",

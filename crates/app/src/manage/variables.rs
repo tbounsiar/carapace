@@ -17,9 +17,9 @@ use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
 };
 use gpui_kit::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, Styled as _, Subscription, Task, Window, div,
-    prelude::FluentBuilder as _,
+    App, AppContext as _, Context, Entity, Global, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Subscription, Task, WeakEntity, Window,
+    div, prelude::FluentBuilder as _,
 };
 use secrecy::{ExposeSecret as _, SecretString};
 
@@ -37,6 +37,9 @@ struct Row {
     secret: Entity<InputState>,
     /// The name the row was loaded with, `None` for a new row.
     saved_name: Option<String>,
+    /// The kind and plain value the row was loaded with.
+    saved_kind: VariableKind,
+    saved_value: String,
     /// Whether the keychain holds a value for `saved_name`.
     has_value: bool,
     /// The value read from the keychain by the eye, while it shows, to send only a changed one.
@@ -87,8 +90,10 @@ pub struct VariablesEditor {
     loading: bool,
     saving: bool,
     error: Option<SharedString>,
-    /// Shown until the next edit.
+    /// Set by a save; "Saved" shows while nothing changed since.
     saved: bool,
+    /// How many rows were loaded, to tell a removed row.
+    loaded_rows: usize,
     task: Task<()>,
     /// The eye's read, apart from `task` so it never cancels a load or a save.
     read_task: Task<()>,
@@ -104,10 +109,12 @@ impl VariablesEditor {
             saving: false,
             error: None,
             saved: false,
+            loaded_rows: 0,
             task: Task::ready(()),
             read_task: Task::ready(()),
         };
         editor.load(window, cx);
+        OpenEditors::register(cx.entity().downgrade(), cx);
         editor
     }
 
@@ -141,6 +148,7 @@ impl VariablesEditor {
 
     fn set_rows(&mut self, views: &[VariableView], window: &mut Window, cx: &mut Context<Self>) {
         self.rows.clear();
+        self.loaded_rows = views.len();
         for v in views {
             let row = self.new_row(Some(v), window, cx);
             self.rows.push(row);
@@ -193,6 +201,8 @@ impl VariablesEditor {
             value,
             secret,
             saved_name: view.map(|v| v.name.clone()),
+            saved_kind: view.map_or(VariableKind::Plain, |v| v.kind),
+            saved_value: view.and_then(|v| v.value.clone()).unwrap_or_default(),
             has_value,
             loaded: None,
             _watch: watch,
@@ -286,6 +296,58 @@ impl VariablesEditor {
             row.kind = kind;
             self.saved = false;
             cx.notify();
+        }
+    }
+
+    /// Whether a row was added, removed or edited since the last load or save. A secret shown
+    /// with the eye and left as read is not a change.
+    pub fn is_dirty(&self, cx: &App) -> bool {
+        if self.loading {
+            return false;
+        }
+        self.rows.len() != self.loaded_rows
+            || self.rows.iter().any(|r| {
+                let typed = r.secret.read(cx).value();
+                let secret_changed = !typed.is_empty()
+                    && r.loaded
+                        .as_ref()
+                        .is_none_or(|l| l.expose_secret() != typed.as_ref());
+                r.saved_name.as_deref() != Some(r.name.read(cx).value().as_ref())
+                    || r.kind != r.saved_kind
+                    || (r.kind == VariableKind::Plain
+                        && r.value.read(cx).value().as_ref() != r.saved_value)
+                    || (r.kind == VariableKind::Secret && secret_changed)
+            })
+    }
+
+    /// What the unsaved-changes questions call this editor: "Global variables",
+    /// "Shop (Project variables)", "Shop (Dev)".
+    pub fn label(&self, cx: &App) -> String {
+        let model = AppModel::global(cx).read(cx);
+        let project = |id: &str| {
+            model
+                .project(id)
+                .map(|p| p.name.clone())
+                .unwrap_or_default()
+        };
+        match &self.scope {
+            VariableScope::Global => t("variables.page.globalTitle", "Global variables").into(),
+            VariableScope::Project { project_id } => format!(
+                "{} ({})",
+                project(project_id),
+                t("variables.page.projectSection", "Project variables")
+            ),
+            VariableScope::Environment {
+                project_id,
+                environment_id,
+            } => {
+                let env = model
+                    .project(project_id)
+                    .and_then(|p| p.environment(environment_id))
+                    .map(|e| e.name.clone())
+                    .unwrap_or_default();
+                format!("{} ({env})", project(project_id))
+            }
         }
     }
 
@@ -406,7 +468,14 @@ impl VariablesEditor {
         let danger = cx.theme().danger;
         let n = (index + 1).to_string();
         let value_input = match row.kind {
-            VariableKind::Plain => Input::new(&row.value).small().into_any_element(),
+            VariableKind::Plain => Input::new(&row.value)
+                .small()
+                .aria_label(index_label(
+                    "variables.editor.valueOf",
+                    "Value of variable {index}",
+                    &n,
+                ))
+                .into_any_element(),
             VariableKind::Secret => {
                 let masked = row.secret.read(cx).presentation().is_masked();
                 let eye = Button::new(("secret-eye", id))
@@ -428,6 +497,11 @@ impl VariablesEditor {
                     );
                 Input::new(&row.secret)
                     .small()
+                    .aria_label(index_label(
+                        "variables.editor.secretOf",
+                        "Secret value of variable {index}",
+                        &n,
+                    ))
                     .suffix(eye)
                     .into_any_element()
             }
@@ -472,7 +546,9 @@ impl VariablesEditor {
                 h_flex()
                     .gap_2()
                     .items_center()
-                    .child(div().w_48().child(Input::new(&row.name).small()))
+                    .child(div().w_48().child(Input::new(&row.name).small().aria_label(
+                        index_label("variables.editor.nameOf", "Name of variable {index}", &n),
+                    )))
                     .child(
                         div().w_48().flex_none().child(
                             RadioGroup::horizontal(("variable-kind", id))
@@ -520,6 +596,38 @@ impl VariablesEditor {
     }
 }
 
+/// An input's accessible name, e.g. "Name of variable 2".
+fn index_label(key: &'static str, english: &'static str, index: &str) -> SharedString {
+    tf(key, english, &[("index", index)])
+}
+
+/// Every variables editor alive, so quitting can ask about their unsaved changes.
+#[derive(Default)]
+pub struct OpenEditors(Vec<WeakEntity<VariablesEditor>>);
+
+impl Global for OpenEditors {}
+
+impl OpenEditors {
+    fn register(editor: WeakEntity<VariablesEditor>, cx: &mut App) {
+        let open = cx.default_global::<Self>();
+        open.0.retain(|e| e.upgrade().is_some());
+        open.0.push(editor);
+    }
+
+    /// The editors with unsaved changes.
+    pub fn dirty(cx: &App) -> Vec<Entity<VariablesEditor>> {
+        cx.try_global::<Self>()
+            .map(|open| {
+                open.0
+                    .iter()
+                    .filter_map(WeakEntity::upgrade)
+                    .filter(|e| e.read(cx).is_dirty(cx))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+}
+
 /// The variables of `scope` in a config view.
 fn views_of(
     view: edit::ConfigView,
@@ -553,6 +661,7 @@ impl Render for VariablesEditor {
         let (muted, danger, warning) = (theme.muted_foreground, theme.danger, theme.warning);
         let checks = self.checks(cx);
         let valid = checks.iter().all(RowCheck::is_ok);
+        let dirty = self.is_dirty(cx);
         let renamed = self.renamed_secrets(cx);
         let rows: Vec<_> = (0..self.rows.len())
             .map(|i| self.render_row(i, &checks[i], cx).into_any_element())
@@ -615,12 +724,12 @@ impl Render for VariablesEditor {
                             .primary()
                             .label(t("common.save", "Save"))
                             .loading(self.saving)
-                            .disabled(!valid || self.loading || self.saving)
+                            .disabled(!dirty || !valid || self.loading || self.saving)
                             .on_click(move |_, window, cx| {
                                 let _ = this.update(cx, |this, cx| this.save(window, cx));
                             }),
                     )
-                    .when(self.saved, |d| {
+                    .when(self.saved && !dirty, |d| {
                         d.child(
                             div()
                                 .text_sm()
@@ -768,6 +877,49 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(10));
             }
             panic!("timed out");
+        }
+
+        #[gpui_kit::test]
+        fn edits_are_unsaved_until_saved_and_listed_for_quit(cx: &mut TestAppContext) {
+            cx.executor().allow_parking();
+            let dir = tempfile::tempdir().unwrap();
+            let (backend, _memory) = Backend::for_tests(dir.path().to_path_buf());
+            cx.update(|cx| {
+                gpui_kit::init(cx);
+                cx.set_global(backend);
+                crate::model::init(cx);
+            });
+            let (editor, cx) = cx.add_window_view(|window, cx| {
+                VariablesEditor::new(VariableScope::Global, window, cx)
+            });
+            wait(cx, |cx| !editor.read_with(cx, |e, _| e.loading));
+            editor.read_with(cx, |e, cx| assert!(!e.is_dirty(cx)));
+            cx.update(|window, cx| {
+                editor.update(cx, |e, cx| {
+                    e.add(window, cx);
+                    let name = e.rows[0].name.clone();
+                    name.update(cx, |i, cx| i.set_value("region", window, cx));
+                })
+            });
+            editor.read_with(cx, |e, cx| assert!(e.is_dirty(cx)));
+            cx.read(|cx| {
+                let dirty = OpenEditors::dirty(cx);
+                assert_eq!(dirty.len(), 1);
+                assert_eq!(dirty[0].read(cx).label(cx), "Global variables");
+            });
+            cx.update(|window, cx| editor.update(cx, |e, cx| e.save(window, cx)));
+            wait(cx, |cx| editor.read_with(cx, |e, _| e.saved));
+            editor.read_with(cx, |e, cx| assert!(!e.is_dirty(cx), "saved"));
+            cx.read(|cx| assert!(OpenEditors::dirty(cx).is_empty()));
+
+            // An edit after the save is unsaved again; typing the saved value back is not.
+            let value = editor.read_with(cx, |e, _| e.rows[0].value.clone());
+            cx.update(|window, cx| value.update(cx, |i, cx| i.set_value("eu", window, cx)));
+            editor.read_with(cx, |e, cx| assert!(e.is_dirty(cx)));
+            cx.update(|window, cx| value.update(cx, |i, cx| i.set_value("", window, cx)));
+            editor.read_with(cx, |e, cx| assert!(!e.is_dirty(cx)));
+            cx.update(|_, cx| editor.update(cx, |e, cx| e.remove(e.rows[0].id, cx)));
+            editor.read_with(cx, |e, cx| assert!(e.is_dirty(cx), "a removed row"));
         }
 
         #[gpui_kit::test]

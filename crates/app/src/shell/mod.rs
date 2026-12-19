@@ -104,6 +104,8 @@ pub struct Shell {
     global_variables: Entity<crate::manage::GlobalVariablesPage>,
     edited_files: Entity<crate::external::EditedFilesPage>,
     project: Option<Entity<crate::manage::ProjectPage>>,
+    /// Pages of other projects left with unsaved variables, reused when they show again.
+    kept_projects: Vec<Entity<crate::manage::ProjectPage>>,
     collection: Option<Entity<home::HomePage>>,
     keys: Entity<crate::keys::KeysPage>,
     /// Takes the focus when Settings opens, so Escape reaches it.
@@ -130,6 +132,7 @@ impl Shell {
             global_variables: cx.new(|cx| crate::manage::GlobalVariablesPage::new(window, cx)),
             edited_files: cx.new(crate::external::EditedFilesPage::new),
             project: None,
+            kept_projects: Vec::new(),
             collection: None,
             keys: cx.new(crate::keys::KeysPage::new),
             settings_focus: cx.focus_handle(),
@@ -224,6 +227,21 @@ impl Shell {
             && page.read(cx).project_id() == id
         {
             return page.clone();
+        }
+        if let Some(old) = self.project.take()
+            && old.read(cx).is_dirty(cx)
+        {
+            self.kept_projects.push(old);
+        }
+        self.kept_projects.retain(|p| p.read(cx).is_dirty(cx));
+        if let Some(i) = self
+            .kept_projects
+            .iter()
+            .position(|p| p.read(cx).project_id() == id)
+        {
+            let page = self.kept_projects.remove(i);
+            self.project = Some(page.clone());
+            return page;
         }
         let hosts =
             cx.new(|cx| home::HomePage::new(home::Mode::ProjectHosts(id.clone()), window, cx));

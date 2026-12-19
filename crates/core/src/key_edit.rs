@@ -9,7 +9,8 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use crate::analytics::{Analytics, Event, GeneratedType, ImportedType};
-use crate::config::{ConfigStore, KeyAlgorithm, KeyEntry, KeyOrigin};
+use crate::config::model::AuthMethod;
+use crate::config::{ConfigFile, ConfigStore, Host, KeyAlgorithm, KeyEntry, KeyOrigin, Node};
 use crate::error::CommandError;
 use crate::keys::{self, Deployed, KeyError, KeyInfo, KeyLocation, KeyType};
 use crate::resolve::required;
@@ -17,6 +18,7 @@ use crate::secrets::{KeyPassKey, SecretStore, fits_keychain};
 use crate::sftp::SftpManager;
 use crate::ssh::SshManager;
 use crate::text::Text;
+use crate::vars;
 
 type Res<T> = Result<T, CommandError>;
 
@@ -29,6 +31,23 @@ pub struct KeyView {
     pub key: KeyEntry,
     pub has_passphrase: bool,
     pub warning: Option<Text>,
+    /// Hosts whose key path is this key's file (written as a plain path, not a variable).
+    pub used_by: usize,
+}
+
+/// A private key file that is not registered: in the managed keys folder, or the key path of
+/// a host. Only public facts; importing it registers it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FoundKey {
+    pub path: String,
+    pub algorithm: KeyAlgorithm,
+    pub bits: Option<u32>,
+    pub fingerprint: String,
+    pub comment: String,
+    pub encrypted: bool,
+    pub in_keys_dir: bool,
+    pub used_by: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -47,7 +66,48 @@ pub struct KeyLocationView {
     pub warning: Option<Text>,
 }
 
-fn view(secrets: &SecretStore, key: KeyEntry) -> KeyView {
+/// The literal key paths of the hosts, expanded, each with its canonical form when the file
+/// exists. A path holding a variable reference is left out: it is only known per environment.
+fn host_key_paths(cfg: &ConfigFile) -> Vec<Vec<PathBuf>> {
+    cfg.nodes
+        .iter()
+        .filter_map(|n| match n {
+            Node::Host(Host {
+                auth: AuthMethod::Key { key_path, .. },
+                ..
+            }) => Some(key_path),
+            _ => None,
+        })
+        .filter_map(|raw| {
+            let segments = vars::parse(raw).ok()?;
+            if vars::has_references(&segments) {
+                return None;
+            }
+            let expanded = crate::fsutil::expand_local(raw.trim())?;
+            let canonical = crate::fsutil::canonical(&expanded).ok();
+            Some(std::iter::once(expanded).chain(canonical).collect())
+        })
+        .collect()
+}
+
+fn used_by(hosts: &[Vec<PathBuf>], path: &str) -> usize {
+    hosts
+        .iter()
+        .filter(|forms| {
+            forms
+                .iter()
+                .filter_map(|p| p.to_str())
+                .any(|p| crate::config::same_path(p, path))
+        })
+        .count()
+}
+
+fn view_of(store: &ConfigStore, secrets: &SecretStore, key: KeyEntry) -> Res<KeyView> {
+    let hosts = host_key_paths(&store.snapshot()?);
+    Ok(view(secrets, &hosts, key))
+}
+
+fn view(secrets: &SecretStore, hosts: &[Vec<PathBuf>], key: KeyEntry) -> KeyView {
     let has_passphrase = KeyPassKey::new(&key.id)
         .and_then(|k| secrets.has_key_passphrase(&k))
         .unwrap_or_else(|_| {
@@ -60,6 +120,7 @@ fn view(secrets: &SecretStore, key: KeyEntry) -> KeyView {
     KeyView {
         warning: keys::permission_warning(&key.path),
         has_passphrase,
+        used_by: used_by(hosts, &key.path),
         key,
     }
 }
@@ -86,12 +147,59 @@ pub fn keys_dir(store: &ConfigStore) -> Res<String> {
 }
 
 pub fn list(store: &ConfigStore, secrets: &SecretStore) -> Res<Vec<KeyView>> {
-    Ok(store
-        .snapshot()?
+    let cfg = store.snapshot()?;
+    let hosts = host_key_paths(&cfg);
+    Ok(cfg
         .keys
         .into_iter()
-        .map(|k| view(secrets, k))
+        .map(|k| view(secrets, &hosts, k))
         .collect())
+}
+
+/// Private keys in the managed keys folder or used by a host that are not registered, so the
+/// user can import them. A file whose key is registered under another path is left out, and so
+/// is anything that does not parse as an OpenSSH private key. Reads each file once and keeps
+/// only its public facts; nothing is decrypted. Blocking.
+pub fn found(store: &ConfigStore) -> Res<Vec<FoundKey>> {
+    let cfg = store.snapshot()?;
+    let hosts = host_key_paths(&cfg);
+    let managed = keys_dir_of(store);
+    let managed_canonical = crate::fsutil::canonical(&managed).ok();
+    let mut candidates: Vec<PathBuf> = hosts.iter().filter_map(|f| f.first().cloned()).collect();
+    candidates.extend(keys::key_file_candidates(&managed));
+    candidates.truncate(keys::MAX_CANDIDATES);
+    let mut out: Vec<FoundKey> = Vec::new();
+    for candidate in candidates {
+        let Some(raw) = candidate.to_str() else {
+            continue;
+        };
+        let Ok((path, info)) = keys::inspect(raw, None) else {
+            continue;
+        };
+        let Some(text) = path.to_str().map(str::to_owned) else {
+            continue;
+        };
+        let registered = cfg
+            .keys
+            .iter()
+            .any(|k| k.fingerprint == info.fingerprint || crate::config::same_path(&k.path, &text));
+        if registered || out.iter().any(|f| crate::config::same_path(&f.path, &text)) {
+            continue;
+        }
+        out.push(FoundKey {
+            in_keys_dir: managed_canonical
+                .as_deref()
+                .is_some_and(|dir| path.parent() == Some(dir)),
+            used_by: used_by(&hosts, &text),
+            path: text,
+            algorithm: info.algorithm,
+            bits: info.bits,
+            fingerprint: info.fingerprint,
+            comment: info.comment,
+            encrypted: info.encrypted,
+        });
+    }
+    Ok(out)
 }
 
 /// Checked before any slow work, so a refused request costs nothing.
@@ -197,7 +305,7 @@ fn register(
         }
     }
     drop(lifecycle);
-    Ok(view(secrets, saved))
+    view_of(store, secrets, saved)
 }
 
 pub struct GenerateRequest {
@@ -362,7 +470,7 @@ pub fn rename(
     name: &str,
 ) -> Res<KeyView> {
     required("keyId", key_id)?;
-    Ok(view(secrets, store.rename_key(key_id, name)?))
+    view_of(store, secrets, store.rename_key(key_id, name)?)
 }
 
 fn find(store: &ConfigStore, key_id: &str) -> Res<KeyEntry> {

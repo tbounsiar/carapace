@@ -37,7 +37,8 @@ pub struct ProjectPage {
     requests: AnyView,
     section: Section,
     layer: Layer,
-    editor: Option<Entity<VariablesEditor>>,
+    /// One editor per layer shown, so switching layers keeps unsaved edits.
+    editors: Vec<Entity<VariablesEditor>>,
     model: Entity<AppModel>,
 }
 
@@ -51,16 +52,15 @@ impl ProjectPage {
         let model = AppModel::global(cx);
         cx.observe(&model, |this: &mut Self, model, cx| {
             // A deleted environment falls back to the project layer.
-            if let Some(env) = &this.layer {
-                let gone = model
-                    .read(cx)
-                    .project(&this.project_id)
-                    .is_none_or(|p| p.environments.iter().all(|e| &e.id != env));
-                if gone {
-                    this.layer = None;
-                    this.editor = None;
-                }
+            let project = model.read(cx).project(&this.project_id);
+            let exists = |env: &str| project.is_some_and(|p| p.environment(env).is_some());
+            if this.layer.as_deref().is_some_and(|env| !exists(env)) {
+                this.layer = None;
             }
+            this.editors.retain(|e| match e.read(cx).scope() {
+                VariableScope::Environment { environment_id, .. } => exists(environment_id),
+                _ => true,
+            });
             cx.notify();
         })
         .detach();
@@ -70,7 +70,7 @@ impl ProjectPage {
             requests,
             section: Section::Hosts,
             layer: None,
-            editor: None,
+            editors: Vec::new(),
             model,
         }
     }
@@ -82,11 +82,13 @@ impl ProjectPage {
     /// Shows the variables of `layer`.
     pub fn show_layer(&mut self, layer: Layer, cx: &mut Context<Self>) {
         self.section = Section::Variables;
-        if self.layer != layer {
-            self.layer = layer;
-            self.editor = None;
-        }
+        self.layer = layer;
         cx.notify();
+    }
+
+    /// Whether a variables layer of the page holds unsaved changes.
+    pub fn is_dirty(&self, cx: &gpui_kit::App) -> bool {
+        self.editors.iter().any(|e| e.read(cx).is_dirty(cx))
     }
 
     fn scope(&self) -> VariableScope {
@@ -103,13 +105,13 @@ impl ProjectPage {
 
     fn editor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<VariablesEditor> {
         let scope = self.scope();
-        if let Some(editor) = &self.editor
-            && *editor.read(cx).scope() == scope
-        {
+        if let Some(editor) = self.editors.iter().find(|e| *e.read(cx).scope() == scope) {
             return editor.clone();
         }
+        // Editors left without changes are read again from the file next time.
+        self.editors.retain(|e| e.read(cx).is_dirty(cx));
         let editor = cx.new(|cx| VariablesEditor::new(scope, window, cx));
-        self.editor = Some(editor.clone());
+        self.editors.push(editor.clone());
         editor
     }
 

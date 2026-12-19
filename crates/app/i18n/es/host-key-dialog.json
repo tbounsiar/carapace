@@ -2,6 +2,7 @@
   "host": "Host",
   "algorithm": "Algoritmo",
   "fingerprint": "Huella digital",
+  "copyFingerprint": "Copiar huella digital",
   "unknown": {
     "title": "Clave de host desconocida",
     "warning": "No se puede comprobar la autenticidad de {host}. Compara la huella digital con la que te haya dado el administrador del servidor antes de conectarte.",

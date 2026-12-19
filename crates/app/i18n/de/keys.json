@@ -22,7 +22,8 @@
     "menu": {
       "copy": "Öffentlichen Schlüssel kopieren",
       "deploy": "Auf Host verteilen…",
-      "forget": "Passphrase vergessen"
+      "forget": "Passphrase vergessen",
+      "copyFingerprint": "Fingerabdruck kopieren"
     },
     "loadError": "SSH-Schlüssel konnten nicht geladen werden",
     "retry": "Erneut versuchen",
@@ -30,6 +31,17 @@
     "empty": {
       "title": "Noch keine SSH-Schlüssel",
       "text": "Erzeugen Sie einen neuen Ed25519-Schlüssel oder importieren Sie einen vorhandenen privaten Schlüssel."
+    },
+    "status": {
+      "unused": "Von keinem Host verwendet",
+      "usedBy": "{count, plural, one {Von # Host verwendet} other {Von # Hosts verwendet}}"
+    },
+    "found": {
+      "title": "Auf diesem Computer gefunden",
+      "text": "Private Schlüssel im Schlüsselordner oder von einem Host verwendet, die nicht in der Liste stehen. Importieren Sie einen, um ihn zu verteilen.",
+      "file": "Datei",
+      "inKeysFolder": "Im Schlüsselordner",
+      "importOne": "{file} importieren"
     }
   },
   "actions": {
@@ -52,7 +64,8 @@
     "deployedText": "Schlüssel zu authorized_keys auf {host} hinzugefügt",
     "nothingToDo": "Nichts zu tun",
     "presentText": "Schlüssel bereits auf {host} vorhanden",
-    "hostNotUpdated": "Host nicht aktualisiert"
+    "hostNotUpdated": "Host nicht aktualisiert",
+    "fingerprintCopied": "Fingerabdruck kopiert"
   },
   "fields": {
     "name": "Name",

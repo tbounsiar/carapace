@@ -22,7 +22,8 @@
     "menu": {
       "copy": "Copiar la clave pública",
       "deploy": "Implementar en un host…",
-      "forget": "Olvidar la frase de contraseña"
+      "forget": "Olvidar la frase de contraseña",
+      "copyFingerprint": "Copiar huella"
     },
     "loadError": "No se pudieron cargar las claves SSH",
     "retry": "Reintentar",
@@ -30,6 +31,17 @@
     "empty": {
       "title": "Aún no hay claves SSH",
       "text": "Genera una nueva clave Ed25519 o importa una clave privada que ya tengas."
+    },
+    "status": {
+      "unused": "Ningún host la usa",
+      "usedBy": "{count, plural, one {La usa # host} other {La usan # hosts}}"
+    },
+    "found": {
+      "title": "Encontradas en este equipo",
+      "text": "Claves privadas de la carpeta de claves o usadas por un host que no están en la lista. Importe una para desplegarla.",
+      "file": "Archivo",
+      "inKeysFolder": "En la carpeta de claves",
+      "importOne": "Importar {file}"
     }
   },
   "actions": {
@@ -52,7 +64,8 @@
     "deployedText": "Clave agregada a authorized_keys en {host}",
     "nothingToDo": "No hay nada que hacer",
     "presentText": "La clave ya está presente en {host}",
-    "hostNotUpdated": "Host no actualizado"
+    "hostNotUpdated": "Host no actualizado",
+    "fingerprintCopied": "Huella copiada"
   },
   "fields": {
     "name": "Nombre",

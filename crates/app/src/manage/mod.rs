@@ -10,14 +10,14 @@
 mod confirm;
 pub mod environments;
 pub mod form_dialog;
-mod host_editor;
+pub mod host_editor;
 mod host_test;
 pub(crate) mod location;
 mod move_dialog;
 pub(crate) mod name_dialog;
 mod project_page;
 pub mod validate;
-mod variables;
+pub mod variables;
 
 use std::future::Future;
 
