@@ -40,6 +40,25 @@ fn server(answer: bool) -> u16 {
     port
 }
 
+/// Answers every request with `body` as `content_type`.
+fn fixed_server(content_type: &'static str, body: &'static str) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut s) = stream else { break };
+            let mut buf = [0u8; 8192];
+            let _ = s.read(&mut buf);
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = s.write_all(response.as_bytes());
+        }
+    });
+    port
+}
+
 fn wait(cx: &mut VisualTestContext, done: impl Fn(&mut VisualTestContext) -> bool) {
     for _ in 0..500 {
         cx.run_until_parked();
@@ -256,4 +275,68 @@ fn an_open_request_follows_its_move_to_another_project(cx: &mut TestAppContext) 
         crate::manage::location::path(model, node.project_id(), node.parent_id())
     });
     assert_eq!(place, "Shop / Storefront");
+}
+
+#[gpui_kit::test]
+fn an_xml_response_is_shown_indented_and_raw_on_demand(cx: &mut TestAppContext) {
+    const XML: &str = "<a><b>x</b><c/></a>";
+    let port = fixed_server("application/atom+xml", XML);
+    let (f, cx) = open(format!("http://127.0.0.1:{port}/"), cx);
+    cx.update(|window, cx| f.view.update(cx, |v, cx| v.send(window, cx)));
+    wait(cx, |cx| finished(&f.view, cx));
+    let pretty = "<a>\n  <b>x</b>\n  <c/>\n</a>";
+    wait(cx, |cx| {
+        f.view
+            .read_with(cx, |v, cx| v.response_body.read(cx).value() == pretty)
+    });
+    f.view.read_with(cx, |v, _| {
+        assert_eq!(v.shown_body().as_deref(), Some(pretty))
+    });
+    cx.update(|window, cx| f.view.update(cx, |v, cx| v.set_pretty(false, window, cx)));
+    f.view.read_with(cx, |v, cx| {
+        assert_eq!(v.shown_body().as_deref(), Some(XML));
+        assert_eq!(v.response_body.read(cx).value(), XML);
+    });
+}
+
+#[gpui_kit::test]
+fn a_text_body_formats_by_its_content_type(cx: &mut TestAppContext) {
+    use super::view::BodyKind;
+    use carapace_core::http::format::TextFormat;
+    let (f, cx) = open("https://a.example/".into(), cx);
+    let set = |cx: &mut VisualTestContext, content_type: &'static str, body: &'static str| {
+        cx.update(|window, cx| {
+            f.view.update(cx, |v, cx| {
+                v.set_body_kind(BodyKind::Raw, cx);
+                v.content_type
+                    .update(cx, |i, cx| i.set_value(content_type, window, cx));
+                v.body_text
+                    .update(cx, |e, cx| e.set_value(body, window, cx));
+            })
+        });
+    };
+    let format = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| f.view.update(cx, |v, cx| v.format_body(window, cx)));
+        f.view.read_with(cx, |v, cx| {
+            (v.body_text.read(cx).value().to_string(), v.format_failed)
+        })
+    };
+
+    set(cx, "text/xml", "<r id=\"${id}\"><n>${name}</n></r>");
+    assert_eq!(
+        format(cx),
+        ("<r id=\"${id}\">\n  <n>${name}</n>\n</r>".into(), None)
+    );
+
+    set(cx, "application/xml", "<r><n></r>");
+    assert_eq!(format(cx), ("<r><n></r>".into(), Some(TextFormat::Xml)));
+    // The next edit clears the warning.
+    set(cx, "application/xml", "<r/>");
+    f.view
+        .read_with(cx, |v, _| assert_eq!(v.format_failed, None));
+
+    set(cx, "application/x-www-form-urlencoded", "a=1&b=2");
+    assert_eq!(format(cx), ("a=1&b=2".into(), None));
+    set(cx, "", "{\"a\":1}");
+    assert_eq!(format(cx), ("{\n  \"a\": 1\n}".into(), None));
 }

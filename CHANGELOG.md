@@ -8,6 +8,7 @@
 - Ctrl+= / Ctrl+- / Ctrl+0 (Cmd on macOS) change the font size of the current terminal. Ctrl+Shift+K (Cmd+K) clears the scrollback.
 - **New system terminal** in a host's sidebar menu opens the host in the operating system's terminal (Windows Terminal or PowerShell, Terminal.app, or a supported Linux terminal) running the installed `ssh`. Carapace passes the user, hostname, port and key path only; that `ssh` asks for passwords itself and uses `~/.ssh/known_hosts` and `~/.ssh/config`. See [Getting started](docs/getting-started.md#open-a-host-in-your-system-terminal).
 - HTTP requests can be sent through a saved host of their project: pick it next to **Send** (**Direct** sends from this computer). The request goes over that host's SSH connection for the active environment as a forwarding channel, opened with the usual prompts when not connected; nothing listens on a local port, and HTTPS is still verified against the URL's host. The response shows `via <host> · <environment>`. Redirects are followed only to the same host and port. The server must allow TCP forwarding. See [HTTP requests](docs/http-requests.md#send-through-a-host).
+- HTTP responses are formatted by type, not only JSON: XML (SOAP, Atom, RSS, SVG), HTML, CSS and form bodies, picked from `Content-Type` or the first characters of the body. **Format** works on Text bodies in JSON, XML, HTML or CSS and keeps `${name}` references. Formatting only changes whitespace; a body that does not parse is shown as received. See [HTTP requests](docs/http-requests.md#responses).
 
 ### Changes
 

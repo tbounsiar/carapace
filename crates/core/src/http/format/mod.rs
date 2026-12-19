@@ -1,0 +1,229 @@
+//! Pretty-printing of HTTP bodies by format. A formatter only moves whitespace between
+//! tokens; anything it cannot parse, or that would change more than whitespace, comes back
+//! as `None` and is shown as received.
+
+mod json;
+mod markup;
+mod xml;
+
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
+
+pub use json::{format_json_template, json_error_line};
+
+/// Bodies over this size are shown as received, never reformatted.
+pub const PRETTY_CAP: usize = 1024 * 1024;
+/// A formatter still running after this gives up and the text stays as received.
+pub const PRETTY_TIMEOUT: Duration = Duration::from_secs(2);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextFormat {
+    Json,
+    Xml,
+    Html,
+    Css,
+    /// `application/x-www-form-urlencoded`: decoded for display, never written back.
+    Form,
+}
+
+impl TextFormat {
+    /// The name shown to the user; not translated.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Json => "JSON",
+            Self::Xml => "XML",
+            Self::Html => "HTML",
+            Self::Css => "CSS",
+            Self::Form => "form",
+        }
+    }
+
+    /// Whether a request body in this format can be formatted in place.
+    pub fn editable(self) -> bool {
+        self != Self::Form
+    }
+}
+
+/// The format of a body: its content type first, then the text itself.
+pub fn detect(content_type: Option<&str>, text: &str) -> Option<TextFormat> {
+    content_type
+        .and_then(from_content_type)
+        .or_else(|| sniff(text))
+}
+
+/// The format a content type names (`application/problem+json`, `image/svg+xml`...).
+/// YAML and JavaScript have none: no maintained formatter keeps their content intact.
+pub fn from_content_type(content_type: &str) -> Option<TextFormat> {
+    let essence = content_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    match essence.as_str() {
+        "application/json" | "text/json" => Some(TextFormat::Json),
+        "application/xml" | "text/xml" => Some(TextFormat::Xml),
+        "text/html" => Some(TextFormat::Html),
+        "text/css" => Some(TextFormat::Css),
+        "application/x-www-form-urlencoded" => Some(TextFormat::Form),
+        e if e.ends_with("+json") => Some(TextFormat::Json),
+        e if e.ends_with("+xml") => Some(TextFormat::Xml),
+        _ => None,
+    }
+}
+
+/// A format guessed from the first characters: JSON, HTML or XML. The formatter still has
+/// to parse the whole text, so a wrong guess shows the text as received.
+pub fn sniff(text: &str) -> Option<TextFormat> {
+    let start = text.trim_start_matches(['\u{feff}', ' ', '\t', '\r', '\n']);
+    if start.starts_with(['{', '[']) {
+        return Some(TextFormat::Json);
+    }
+    if !start.starts_with('<') {
+        return None;
+    }
+    let head: String = start
+        .chars()
+        .take(64)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    let html = head.starts_with("<!doctype html") || head.starts_with("<html");
+    Some(if html {
+        TextFormat::Html
+    } else {
+        TextFormat::Xml
+    })
+}
+
+/// `text` formatted for display, or `None` when it is blank, over [`PRETTY_CAP`], does not
+/// parse, or takes longer than [`PRETTY_TIMEOUT`].
+pub fn pretty(format: TextFormat, text: &str) -> Option<String> {
+    if text.len() > PRETTY_CAP || text.trim().is_empty() {
+        return None;
+    }
+    match format {
+        TextFormat::Json => json::pretty(text),
+        TextFormat::Xml => xml::pretty(text).filter(|out| only_whitespace_added(text, out, false)),
+        TextFormat::Form => form(text),
+        TextFormat::Html => guarded(text, markup::html, false),
+        TextFormat::Css => guarded(text, markup::css, true),
+    }
+}
+
+/// A request body formatted in place, `${name}` references kept as written. `None` when
+/// the format is display only or the text does not format.
+pub fn format_template(format: TextFormat, text: &str) -> Option<String> {
+    match format {
+        TextFormat::Json => format_json_template(text),
+        TextFormat::Form => None,
+        _ => {
+            let (marked, names) = mark_references(text);
+            let pretty = pretty(format, &marked)?;
+            unmark_references(&pretty, &names)
+        }
+    }
+}
+
+/// Third-party formatters run on their own thread: a slow one is abandoned after
+/// [`PRETTY_TIMEOUT`], and a panic in one only loses that result.
+fn guarded(text: &str, format: fn(&str) -> Option<String>, css: bool) -> Option<String> {
+    let (tx, rx) = mpsc::channel();
+    let owned = text.to_owned();
+    thread::Builder::new()
+        .name("pretty".into())
+        .spawn(move || {
+            let out = format(&owned).filter(|out| only_whitespace_added(&owned, out, css));
+            let _ = tx.send(out);
+        })
+        .ok()?;
+    rx.recv_timeout(PRETTY_TIMEOUT).ok().flatten()
+}
+
+/// One decoded `name = value` per line.
+fn form(text: &str) -> Option<String> {
+    let text = text.trim();
+    let lines: Vec<String> = url::form_urlencoded::parse(text.as_bytes())
+        .map(|(name, value)| format!("{name} = {value}"))
+        .collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// The same characters but whitespace, and every place where the input separated two
+/// characters with whitespace still separated: a formatter may add or reshape whitespace,
+/// never drop or move anything else. With `css`, a `;` may also close the last declaration
+/// of a block (`a{b:c}` -> `a { b: c; }`), which CSS reads the same.
+pub(crate) fn only_whitespace_added(input: &str, output: &str, css: bool) -> bool {
+    let mut out = output.chars().peekable();
+    let mut gap_in = false;
+    let mut first = true;
+    for c in input.chars() {
+        if c.is_whitespace() {
+            gap_in = true;
+            continue;
+        }
+        let mut gap_out = false;
+        while out.next_if(|o| o.is_whitespace()).is_some() {
+            gap_out = true;
+        }
+        let mut next = out.next();
+        if css && c == '}' && next == Some(';') {
+            while out.next_if(|o| o.is_whitespace()).is_some() {}
+            next = out.next();
+        }
+        if next != Some(c) || (gap_in && !first && !gap_out) {
+            return false;
+        }
+        gap_in = false;
+        first = false;
+    }
+    out.all(char::is_whitespace)
+}
+
+fn is_name_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-')
+}
+
+fn marker(i: usize) -> String {
+    format!("carapaceref{i}x")
+}
+
+/// Each `${name}` replaced by an identifier any of the formats accepts as a word.
+fn mark_references(text: &str) -> (String, Vec<String>) {
+    let mut out = String::with_capacity(text.len());
+    let mut names = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("${") {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 2..];
+        match after.find('}') {
+            Some(end) if end > 0 && after[..end].chars().all(is_name_char) => {
+                out.push_str(&marker(names.len()));
+                names.push(after[..end].to_owned());
+                rest = &after[end + 1..];
+            }
+            _ => {
+                out.push_str("${");
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    (out, names)
+}
+
+/// Puts each reference back; `None` when a marker is missing or was split.
+fn unmark_references(text: &str, names: &[String]) -> Option<String> {
+    let mut out = text.to_owned();
+    for (i, name) in names.iter().enumerate().rev() {
+        let m = marker(i);
+        if out.matches(&m).count() != 1 {
+            return None;
+        }
+        out = out.replacen(&m, &format!("${{{name}}}"), 1);
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests;

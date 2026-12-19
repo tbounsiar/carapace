@@ -19,7 +19,7 @@ The request bar holds the method, the URL, **Send** and **Save**. Below it, the 
 - **Ctrl+Enter** sends from anywhere in the tab. While a request is running, **Send** becomes **Cancel**.
 - **Ctrl+S** saves. Send uses the request as it is in the tab, saved or not. Closing a tab or quitting with unsaved changes asks first.
 - Query parameters typed in the URL appear in **Params**, and the other way round. Unchecked rows stay in the table but are not sent.
-- **Body** is None, Text (with its content type, `text/plain` by default), JSON, Form (`application/x-www-form-urlencoded`) or Multipart. Multipart carries text parts only; file parts are not supported yet. JSON is sent as typed, even when it does not parse.
+- **Body** is None, Text (with its content type, `text/plain` by default), JSON, Form (`application/x-www-form-urlencoded`) or Multipart. Multipart carries text parts only; file parts are not supported yet. JSON is sent as typed, even when it does not parse. **Format** re-indents a JSON body, and a Text body in JSON, XML, HTML or CSS (by its content type, or by its first characters when the content type is blank). `${name}` references stay as typed. A body that does not parse is left unchanged.
 - **Headers** lists the headers Carapace adds when you don't set them under **Automatic headers**: `Host`, `User-Agent: Carapace/<version>`, `Accept: */*`, `Content-Type` from the body, `Content-Length` and `Accept-Encoding: gzip, deflate`. A header you add with the same name replaces the automatic one.
 - **Settings** has **Follow redirects** (on by default, at most 10) and **Timeout** (30 seconds by default, 1 to 300). The timeout covers connecting, TLS and the whole response.
 
@@ -51,9 +51,21 @@ On a redirect to another origin (scheme, host or port), Carapace drops `Authoriz
 
 The response shows the status, the total time (including redirects), the size and the environment it was sent in. Its tabs are:
 
-- **Body**: JSON is shown formatted (**Pretty**) or as received (**Raw**). Ctrl+F searches. Bodies compressed with gzip or deflate are decoded.
+- **Body**: shown formatted (**Pretty**) or as received (**Raw**). Ctrl+F searches. Bodies compressed with gzip or deflate are decoded.
 - **Headers**: the response headers in received order.
 - **Request**: what was actually sent after resolving variables, with the secrets that were used and where, and the redirects followed.
+
+**Pretty** picks the format from the `Content-Type` header, or from the first characters of the body when the header names none of these:
+
+| Format | Content types | Shown as |
+|---|---|---|
+| JSON | `application/json`, `*+json` | indented with two spaces |
+| XML | `application/xml`, `text/xml`, `*+xml` (SOAP, Atom, RSS, SVG) | one element per line; elements that hold text are kept on one line as received |
+| HTML | `text/html` | indented; inline text and `<pre>` stay as received, scripts and styles are only re-indented |
+| CSS | `text/css` | one declaration per line |
+| Form | `application/x-www-form-urlencoded` | one decoded `name = value` per line |
+
+Formatting only changes whitespace (CSS may also get the optional `;` before a `}`). A body that does not parse, takes more than 2 seconds to format or is larger than 1 MB is shown as received. YAML, JavaScript and other types are always shown as received.
 
 The first 5 MB of a text body are shown. Carapace reads at most 50 MB of a response; past that, the download stops and the response says so. A body that is not text (an image, an archive) is not shown: save it instead.
 
