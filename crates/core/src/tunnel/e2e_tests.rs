@@ -134,6 +134,75 @@ async fn talks_to_a_service_on_the_server_through_a_tunnel() {
     std::net::TcpListener::bind(("127.0.0.1", port)).expect("port free");
 }
 
+async fn read_line(s: &mut TcpStream) -> Vec<u8> {
+    let mut line = Vec::new();
+    let mut byte = [0u8; 1];
+    while !line.ends_with(b"\n") {
+        tokio::time::timeout(Duration::from_secs(10), s.read_exact(&mut byte))
+            .await
+            .expect("line in time")
+            .unwrap();
+        line.push(byte[0]);
+    }
+    line
+}
+
+/// Bytes go both ways: the server only sends its key exchange init after it has read the client
+/// banner written through the tunnel. Stop then frees the port and the tunnel starts again.
+#[tokio::test(flavor = "multi_thread")]
+async fn bytes_round_trip_and_stop_frees_the_port() {
+    if !enabled() {
+        return;
+    }
+    let _shared = E2E_SERVER.read().await;
+    let dir = tempfile::tempdir().unwrap();
+    let ssh = connected(dir.path()).await;
+    let tunnels = Tunnels::default();
+    let port = free_port();
+    tunnels
+        .start(&ssh, forward("round-trip", port, 22))
+        .await
+        .unwrap();
+
+    let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let banner = read_line(&mut s).await;
+    assert!(banner.starts_with(b"SSH-2.0-OpenSSH"), "{banner:?}");
+    let hello = b"SSH-2.0-carapace-e2e\r\n";
+    s.write_all(hello).await.unwrap();
+    let mut kex = [0u8; 6];
+    tokio::time::timeout(Duration::from_secs(10), s.read_exact(&mut kex))
+        .await
+        .expect("key exchange init in time")
+        .unwrap();
+    // SSH_MSG_KEXINIT is message 20, after the 4-byte length and the padding length byte.
+    assert_eq!(kex[5], 20, "{kex:?}");
+    for _ in 0..250 {
+        let st = &tunnels.list()[0];
+        if st.bytes_out >= hello.len() as u64 && st.bytes_in >= (banner.len() + kex.len()) as u64 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let st = &tunnels.list()[0];
+    assert!(st.bytes_out >= hello.len() as u64, "{st:?}");
+    assert!(st.bytes_in >= (banner.len() + kex.len()) as u64, "{st:?}");
+    drop(s);
+
+    tunnels.stop(CONNECTION, "round-trip").await;
+    assert!(tunnels.list().is_empty());
+    drop(std::net::TcpListener::bind(("127.0.0.1", port)).expect("port free after stop"));
+
+    tunnels
+        .start(&ssh, forward("round-trip", port, 22))
+        .await
+        .unwrap();
+    let mut again = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    assert!(read_line(&mut again).await.starts_with(b"SSH-2.0-OpenSSH"));
+    drop(again);
+    tunnels.shutdown().await;
+    ssh.disconnect(CONNECTION).await.unwrap();
+}
+
 /// OpenSSH answers "connect failed" for a closed port on its side: the tunnel keeps listening
 /// and reports the fault.
 #[tokio::test(flavor = "multi_thread")]
