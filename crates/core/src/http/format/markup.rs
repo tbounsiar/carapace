@@ -65,3 +65,54 @@ pub(super) fn css(text: &str) -> Option<String> {
     };
     malva::format_text(text, malva::Syntax::Css, &options).ok()
 }
+
+/// Elements HTML never closes.
+const VOID: [&str; 14] = [
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source",
+    "track", "wbr",
+];
+
+/// A rough nesting depth of HTML: open tags minus close tags, void and self-closed tags
+/// left out. Unclosed `<p>` or `<li>` only make it larger.
+pub(super) fn html_depth(text: &str) -> usize {
+    let (mut depth, mut max) = (0usize, 0usize);
+    let mut rest = text;
+    while let Some(at) = rest.find('<') {
+        rest = &rest[at + 1..];
+        if let Some(after) = rest.strip_prefix('/') {
+            depth = depth.saturating_sub(1);
+            rest = after;
+            continue;
+        }
+        let name: String = rest
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
+            .collect::<String>()
+            .to_ascii_lowercase();
+        if name.is_empty() || VOID.contains(&name.as_str()) {
+            continue;
+        }
+        let self_closed = rest.find('>').is_some_and(|end| rest[..end].ends_with('/'));
+        if !self_closed {
+            depth += 1;
+            max = max.max(depth);
+        }
+    }
+    max
+}
+
+/// The deepest `{` nesting of CSS.
+pub(super) fn css_depth(text: &str) -> usize {
+    let (mut depth, mut max) = (0usize, 0usize);
+    for c in text.chars() {
+        match c {
+            '{' => {
+                depth += 1;
+                max = max.max(depth);
+            }
+            '}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    max
+}

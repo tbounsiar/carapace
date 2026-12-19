@@ -6,6 +6,7 @@ mod json;
 mod markup;
 mod xml;
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
@@ -16,6 +17,14 @@ pub use json::{format_json_template, json_error_line};
 pub const PRETTY_CAP: usize = 1024 * 1024;
 /// A formatter still running after this gives up and the text stays as received.
 pub const PRETTY_TIMEOUT: Duration = Duration::from_secs(2);
+/// HTML and CSS nested deeper than this are not formatted: both formatters recurse.
+const MAX_DEPTH: usize = 1000;
+/// Stack of a formatter thread, enough for [`MAX_DEPTH`] levels in a debug build. Reserved,
+/// not committed, until used.
+const FORMATTER_STACK: usize = 256 * 1024 * 1024;
+/// Formatter threads at once, abandoned ones included: an abandoned thread runs to its end.
+const MAX_FORMATTERS: usize = 4;
+static FORMATTERS: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextFormat {
@@ -106,8 +115,11 @@ pub fn pretty(format: TextFormat, text: &str) -> Option<String> {
         TextFormat::Json => json::pretty(text),
         TextFormat::Xml => xml::pretty(text).filter(|out| only_whitespace_added(text, out, false)),
         TextFormat::Form => form(text),
-        TextFormat::Html => guarded(text, markup::html, false),
-        TextFormat::Css => guarded(text, markup::css, true),
+        TextFormat::Html if markup::html_depth(text) <= MAX_DEPTH => {
+            guarded(text, markup::html, false)
+        }
+        TextFormat::Css if markup::css_depth(text) <= MAX_DEPTH => guarded(text, markup::css, true),
+        TextFormat::Html | TextFormat::Css => None,
     }
 }
 
@@ -125,18 +137,33 @@ pub fn format_template(format: TextFormat, text: &str) -> Option<String> {
     }
 }
 
-/// Third-party formatters run on their own thread: a slow one is abandoned after
-/// [`PRETTY_TIMEOUT`], and a panic in one only loses that result.
+/// Third-party formatters run on their own thread, with a large stack and a depth limit
+/// checked before: a slow one is abandoned after [`PRETTY_TIMEOUT`], and a panic in one only
+/// loses that result. While [`MAX_FORMATTERS`] are still running, the text stays as received.
 fn guarded(text: &str, format: fn(&str) -> Option<String>, css: bool) -> Option<String> {
+    if FORMATTERS.fetch_add(1, Ordering::SeqCst) >= MAX_FORMATTERS {
+        FORMATTERS.fetch_sub(1, Ordering::SeqCst);
+        return None;
+    }
+    struct Running;
+    impl Drop for Running {
+        fn drop(&mut self) {
+            FORMATTERS.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+    let running = Running;
     let (tx, rx) = mpsc::channel();
     let owned = text.to_owned();
-    thread::Builder::new()
+    let spawned = thread::Builder::new()
         .name("pretty".into())
+        .stack_size(FORMATTER_STACK)
         .spawn(move || {
+            let _running = running;
             let out = format(&owned).filter(|out| only_whitespace_added(&owned, out, css));
             let _ = tx.send(out);
-        })
-        .ok()?;
+        });
+    // On a failed spawn the closure, and `running` with it, is dropped.
+    spawned.ok()?;
     rx.recv_timeout(PRETTY_TIMEOUT).ok().flatten()
 }
 
@@ -149,35 +176,79 @@ fn form(text: &str) -> Option<String> {
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
-/// The same characters but whitespace, and every place where the input separated two
-/// characters with whitespace still separated: a formatter may add or reshape whitespace,
-/// never drop or move anything else. With `css`, a `;` may also close the last declaration
-/// of a block (`a{b:c}` -> `a { b: c; }`), which CSS reads the same.
+fn is_gap(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\r' | '\n' | '\x0c')
+}
+
+/// Characters a formatter may put whitespace next to.
+fn is_break(c: char) -> bool {
+    matches!(
+        c,
+        '{' | '}' | '(' | ')' | '[' | ']' | '<' | '>' | ':' | ';' | ',' | '/' | '+' | '~' | '!'
+    )
+}
+
+/// The same characters but ASCII whitespace, every place where the input separated two
+/// characters with whitespace still separated, and new whitespace only next to punctuation
+/// (never inside a word, a number or, for CSS, a string). With `css`, a `;` may also close
+/// the last declaration of a block (`a{b:c}` -> `a { b: c; }`), which CSS reads the same.
 pub(crate) fn only_whitespace_added(input: &str, output: &str, css: bool) -> bool {
     let mut out = output.chars().peekable();
     let mut gap_in = false;
-    let mut first = true;
+    let mut prev: Option<char> = None;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    let skip_gaps = |out: &mut std::iter::Peekable<std::str::Chars<'_>>| {
+        let mut gap = false;
+        while out.next_if(|o| is_gap(*o)).is_some() {
+            gap = true;
+        }
+        gap
+    };
     for c in input.chars() {
-        if c.is_whitespace() {
+        if let Some(q) = quote {
+            // Inside a CSS string: character for character.
+            if out.next() != Some(c) {
+                return false;
+            }
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == q {
+                quote = None;
+            }
+            prev = Some(c);
+            continue;
+        }
+        if is_gap(c) {
             gap_in = true;
             continue;
         }
-        let mut gap_out = false;
-        while out.next_if(|o| o.is_whitespace()).is_some() {
-            gap_out = true;
-        }
+        let mut gap_out = skip_gaps(&mut out);
         let mut next = out.next();
         if css && c == '}' && next == Some(';') {
-            while out.next_if(|o| o.is_whitespace()).is_some() {}
+            gap_out = skip_gaps(&mut out);
             next = out.next();
         }
-        if next != Some(c) || (gap_in && !first && !gap_out) {
+        if next != Some(c) {
             return false;
         }
+        if let Some(p) = prev {
+            if gap_in && !gap_out {
+                return false;
+            }
+            if gap_out && !gap_in && !(is_break(p) || is_break(c)) {
+                return false;
+            }
+        }
+        if css && (c == '"' || c == '\'') {
+            quote = Some(c);
+        }
+        prev = Some(c);
         gap_in = false;
-        first = false;
     }
-    out.all(char::is_whitespace)
+    out.all(is_gap)
 }
 
 fn is_name_char(c: char) -> bool {

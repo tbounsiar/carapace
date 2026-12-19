@@ -66,7 +66,7 @@ fn reindent(text: &str) -> String {
 }
 
 /// Replaces each `${name}` outside a JSON string with what `with` returns for its index and
-/// name, and gives the names in order. `$$` stays as written.
+/// name, and gives the names in order.
 fn swap_references(text: &str, with: impl Fn(usize, &str) -> String) -> (String, Vec<String>) {
     let mut out = String::with_capacity(text.len());
     let mut names = Vec::new();
@@ -123,7 +123,12 @@ pub fn format_json_template(text: &str) -> Option<String> {
     let (replaced, names) = swap_references(text, |i, _| marker(i));
     let mut pretty = pretty(&replaced)?;
     for (i, name) in names.iter().enumerate() {
-        pretty = pretty.replacen(&marker(i), &format!("${{{name}}}"), 1);
+        let m = marker(i);
+        // A body that already holds the marker text cannot be put back safely.
+        if pretty.matches(&m).count() != 1 {
+            return None;
+        }
+        pretty = pretty.replacen(&m, &format!("${{{name}}}"), 1);
     }
     Some(pretty)
 }

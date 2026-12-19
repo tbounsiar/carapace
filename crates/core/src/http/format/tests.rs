@@ -1,5 +1,14 @@
 use super::*;
 
+use std::sync::{Mutex, MutexGuard};
+
+/// Tests that run the HTML or CSS formatter take turns: in parallel they would hit
+/// `MAX_FORMATTERS`.
+fn turn() -> MutexGuard<'static, ()> {
+    static TURN: Mutex<()> = Mutex::new(());
+    TURN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 #[test]
 fn content_types_pick_the_format() {
     let f = |c: &str| from_content_type(c);
@@ -108,6 +117,7 @@ fn xml_templates_keep_their_references() {
 
 #[test]
 fn html_is_indented_without_changing_text() {
+    let _turn = turn();
     let text = "<!doctype html><html><head><title>T</title></head><body><div><p>Hello <b>you</b></p><ul><li>one</li><li>two</li></ul></div></body></html>";
     let out = pretty(TextFormat::Html, text).unwrap();
     assert!(out.lines().count() > 3, "{out}");
@@ -118,6 +128,7 @@ fn html_is_indented_without_changing_text() {
 
 #[test]
 fn html_keeps_scripts_pre_and_references() {
+    let _turn = turn();
     let text = "<html><body><pre>  a\n   b</pre><script>if(a){b()}</script><p class=\"${cls}\">${name}</p></body></html>";
     let out = format_template(TextFormat::Html, text).unwrap();
     assert!(out.contains("<pre>  a\n   b</pre>"), "{out}");
@@ -128,6 +139,7 @@ fn html_keeps_scripts_pre_and_references() {
 
 #[test]
 fn css_is_formatted_without_changing_tokens() {
+    let _turn = turn();
     let text = "a{color:#FFF;margin:0 auto}b,i{content:'x'}";
     let out = pretty(TextFormat::Css, text).unwrap();
     assert!(out.contains("#FFF"), "{out}");
@@ -139,6 +151,7 @@ fn css_is_formatted_without_changing_tokens() {
 
 #[test]
 fn css_templates_keep_their_references() {
+    let _turn = turn();
     let out = format_template(TextFormat::Css, "a{color:${color};width:10px}").unwrap();
     assert!(out.contains("color: ${color};"), "{out}");
 }
@@ -155,6 +168,7 @@ fn form_bodies_show_one_decoded_pair_per_line() {
 
 #[test]
 fn bodies_over_the_cap_are_left_alone() {
+    let _turn = turn();
     let big = format!("[{}0]", "0,".repeat(PRETTY_CAP / 2));
     assert!(big.len() > PRETTY_CAP);
     assert_eq!(pretty(TextFormat::Json, &big), None);
@@ -185,6 +199,7 @@ fn the_guard_refuses_anything_but_added_whitespace() {
 
 #[test]
 fn a_slow_or_failing_formatter_leaves_the_text_alone() {
+    let _turn = turn();
     fn slow(_: &str) -> Option<String> {
         std::thread::sleep(PRETTY_TIMEOUT + Duration::from_millis(500));
         Some("late".into())
@@ -198,10 +213,97 @@ fn a_slow_or_failing_formatter_leaves_the_text_alone() {
 
 #[test]
 fn invalid_html_is_left_alone() {
+    let _turn = turn();
     for text in ["<div", "<div></span>", "<a href=\"x>y</a>"] {
         assert_eq!(pretty(TextFormat::Html, text), None, "{text}");
     }
     // markup_fmt closes the comment; the guard refuses the added `-->`.
     assert!(markup::html("<!-- x").is_some());
     assert_eq!(pretty(TextFormat::Html, "<!-- x"), None);
+}
+
+#[test]
+fn the_guard_refuses_whitespace_inside_words_and_strings() {
+    assert!(!only_whitespace_added(".a.b{}", ".a .b {}", true));
+    assert!(!only_whitespace_added("a{b:1px}", "a { b: 1 px; }", true));
+    assert!(!only_whitespace_added(
+        "a{content:\"x;y\"}",
+        "a { content: \"x; y\"; }",
+        true
+    ));
+    assert!(!only_whitespace_added(
+        "a{content:\"x  y\"}",
+        "a { content: \"x y\"; }",
+        true
+    ));
+    assert!(!only_whitespace_added(
+        "a{content:\"}\"}",
+        "a { content: \";}\" }",
+        true
+    ));
+    assert!(only_whitespace_added(
+        "a{content:\"x  y\"}",
+        "a {\n  content: \"x  y\";\n}",
+        true
+    ));
+    assert!(only_whitespace_added(
+        "<a><b/></a>",
+        "<a>\n  <b/>\n</a>",
+        false
+    ));
+    // A no-break space is text, not whitespace a formatter may drop.
+    assert!(!only_whitespace_added(
+        "<p>a\u{a0}b</p>",
+        "<p>ab</p>",
+        false
+    ));
+    assert!(!only_whitespace_added(
+        "<p>a\u{a0}b</p>",
+        "<p>a b</p>",
+        false
+    ));
+}
+
+#[test]
+fn deep_nesting_is_left_alone_without_crashing() {
+    let _turn = turn();
+    let html = format!("{}x{}", "<div>".repeat(20_000), "</div>".repeat(20_000));
+    assert!(markup::html_depth(&html) > 1000);
+    assert_eq!(pretty(TextFormat::Html, &html), None);
+    let css = format!("{}color:red{}", "a{".repeat(20_000), "}".repeat(20_000));
+    assert_eq!(pretty(TextFormat::Css, &css), None);
+    let json = format!("{}{}", "[".repeat(20_000), "]".repeat(20_000));
+    assert_eq!(pretty(TextFormat::Json, &json), None);
+    let xml = format!("{}{}", "<a>".repeat(20_000), "</a>".repeat(20_000));
+    assert_eq!(pretty(TextFormat::Xml, &xml), None);
+    let xml = format!("{}{}", "<a>".repeat(500), "</a>".repeat(500));
+    assert!(pretty(TextFormat::Xml, &xml).is_some());
+    // Void and self-closed tags do not count.
+    assert_eq!(
+        markup::html_depth("<div><br><img src=x><x-a/><p>t</p></div>"),
+        2
+    );
+    let nested = format!("{}x{}", "<div>".repeat(300), "</div>".repeat(300));
+    assert!(pretty(TextFormat::Html, &nested).is_some());
+}
+
+#[test]
+fn a_json_body_holding_the_marker_text_is_left_alone() {
+    assert_eq!(
+        format_template(TextFormat::Json, "[\"__carapace_ref_0__\", ${x}]"),
+        None
+    );
+    assert_eq!(
+        format_template(TextFormat::Xml, "<a>carapaceref0x ${x}</a>"),
+        None
+    );
+}
+
+#[test]
+fn xml_space_preserve_keeps_the_element_whole() {
+    let text = "<r><code xml:space=\"preserve\">\n  <l/>\n    <l/></code><a><b/></a></r>";
+    assert_eq!(
+        pretty(TextFormat::Xml, text).unwrap(),
+        "<r>\n  <code xml:space=\"preserve\">\n  <l/>\n    <l/></code>\n  <a>\n    <b/>\n  </a>\n</r>"
+    );
 }

@@ -317,6 +317,7 @@ fn a_text_body_formats_by_its_content_type(cx: &mut TestAppContext) {
     };
     let format = |cx: &mut VisualTestContext| {
         cx.update(|window, cx| f.view.update(cx, |v, cx| v.format_body(window, cx)));
+        cx.run_until_parked();
         f.view.read_with(cx, |v, cx| {
             (v.body_text.read(cx).value().to_string(), v.format_failed)
         })

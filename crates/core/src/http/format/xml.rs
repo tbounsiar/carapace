@@ -1,10 +1,14 @@
 //! XML: one element per line, indented with two spaces. Tags, attributes, comments and
 //! text are copied from the source as written; only whitespace between elements changes.
-//! An element holding text (mixed content included) or nothing but whitespace is copied
-//! whole, since its whitespace may matter.
+//! An element holding text (mixed content included), nothing but whitespace, or marked
+//! `xml:space="preserve"` is copied whole, since its whitespace may matter.
 
 use quick_xml::Reader;
 use quick_xml::events::Event;
+
+use super::PRETTY_CAP;
+
+const MAX_OUTPUT: usize = 4 * PRETTY_CAP;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -33,6 +37,12 @@ fn is_xml_space(text: &str) -> bool {
     text.chars().all(|c| matches!(c, ' ' | '\t' | '\r' | '\n'))
 }
 
+/// `xml:space="preserve"` on the element: its whitespace is content.
+fn preserves_space(item: &Item, text: &str) -> bool {
+    let tag = &text[item.start..item.end];
+    tag.contains("xml:space=\"preserve\"") || tag.contains("xml:space='preserve'")
+}
+
 /// `None` when the text is not one well-formed XML document.
 pub(super) fn pretty(text: &str) -> Option<String> {
     let items = scan(text)?;
@@ -50,12 +60,16 @@ pub(super) fn pretty(text: &str) -> Option<String> {
             Kind::Close => depth = depth.saturating_sub(1),
             _ => {}
         }
+        // Deep nesting makes the indentation grow with the square of the depth.
+        if out.len() > MAX_OUTPUT {
+            return None;
+        }
         if !first {
             out.push('\n');
         }
         first = false;
         out.extend(std::iter::repeat_n("  ", depth));
-        if it.kind == Kind::Open && (it.has_text || !it.has_children) {
+        if it.kind == Kind::Open && (it.has_text || !it.has_children || preserves_space(it, text)) {
             out.push_str(&text[it.start..items[it.close].end]);
             i = it.close + 1;
             continue;

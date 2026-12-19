@@ -136,6 +136,7 @@ pub struct RequestView {
     pub(super) response_body: Entity<EditorState>,
     /// The format a Format click on the Text body could not parse; cleared on the next edit.
     pub(super) format_failed: Option<TextFormat>,
+    body_format_task: Task<()>,
     pub(super) saving: bool,
     pub(super) save_error: Option<SharedString>,
     pub(super) saved_once: bool,
@@ -323,6 +324,7 @@ impl RequestView {
             format_task: Task::ready(()),
             response_body,
             format_failed: None,
+            body_format_task: Task::ready(()),
             saving: false,
             save_error: None,
             saved_once: false,
@@ -528,15 +530,28 @@ impl RequestView {
             _ => return,
         };
         let text = self.body_text.read(cx).value().to_string();
-        match pretty::format_template(format, &text) {
-            Some(formatted) => {
-                self.body_text
-                    .update(cx, |editor, cx| editor.set_value(formatted, window, cx));
-                self.format_failed = None;
-            }
-            None => self.format_failed = Some(format),
-        }
-        cx.notify();
+        let source = text.clone();
+        let formatting = cx
+            .background_executor()
+            .spawn(async move { pretty::format_template(format, &source) });
+        self.body_format_task = cx.spawn_in(window, async move |this, cx| {
+            let formatted = formatting.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                // Typed over while it ran: the result no longer fits the text.
+                if this.body_text.read(cx).value() != text.as_str() {
+                    return;
+                }
+                match formatted {
+                    Some(formatted) => {
+                        this.body_text
+                            .update(cx, |editor, cx| editor.set_value(formatted, window, cx));
+                        this.format_failed = None;
+                    }
+                    None => this.format_failed = Some(format),
+                }
+                cx.notify();
+            });
+        });
     }
 
     /// The body text of the response as the code view shows it: formatted once Pretty is on
@@ -565,12 +580,14 @@ impl RequestView {
             return;
         }
         let Phase::Done(result) = &self.phase else {
+            self.format_task = Task::ready(());
             return;
         };
         let http::BodyView::Text {
             text, content_type, ..
         } = &result.body
         else {
+            self.format_task = Task::ready(());
             return;
         };
         if self
@@ -580,6 +597,7 @@ impl RequestView {
         {
             return;
         }
+        self.format_task = Task::ready(());
         let Some(format) = pretty::detect(content_type.as_deref(), text) else {
             return;
         };
