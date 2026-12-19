@@ -337,6 +337,7 @@ impl FilePane {
                 cx.emit(PaneEvent::PathChanged(path));
             }
             Err(e) if e.code == "not_connected" && self.side() == Side::Remote => {
+                self.notice = None;
                 cx.emit(PaneEvent::NotConnected);
             }
             Err(e) if load.fallback_home => {
@@ -348,6 +349,7 @@ impl FilePane {
                 self.load_home(Some(notice), cx);
             }
             Err(e) => {
+                self.notice = None;
                 self.error = Some(
                     format!(
                         "{}: {}",

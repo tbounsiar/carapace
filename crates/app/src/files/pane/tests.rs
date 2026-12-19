@@ -125,6 +125,22 @@ fn an_unlistable_start_falls_back_to_home(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_failed_navigation_replaces_the_start_notice(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("missing");
+    let (pane, visual) = open_pane(&missing, cx);
+    visual.read(|cx| assert!(pane.read(cx).notice().is_some()));
+    let gone = missing.to_str().unwrap().to_owned();
+    pane.update(visual, |p, cx| p.navigate(gone, cx));
+    visual.run_until_parked();
+    visual.read(|cx| {
+        let pane = pane.read(cx);
+        assert!(pane.error().is_some());
+        assert!(pane.notice().is_none(), "the old notice is not kept");
+    });
+}
+
+#[gpui_kit::test]
 fn a_listable_start_has_no_notice(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     tree(dir.path());
