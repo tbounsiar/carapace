@@ -1290,3 +1290,58 @@ mod environments;
 
 #[path = "plan_request_tests.rs"]
 mod requests;
+
+fn with_tunnel(mut n: Node, tunnel: u32, remote_host: &str, start_at_connect: bool) -> Node {
+    if let Node::Host(h) = &mut n {
+        h.tunnels.push(crate::config::Tunnel {
+            id: id(tunnel),
+            label: None,
+            local_port: 5432,
+            remote_host: remote_host.into(),
+            remote_port: "5432".into(),
+            start_at_connect,
+        });
+    }
+    n
+}
+
+#[test]
+fn imported_tunnels_that_are_new_or_changed_do_not_start_at_connect() {
+    let here = local(
+        vec![],
+        vec![],
+        vec![
+            with_tunnel(host(1, "db", None, None), 10, "db.internal", true),
+            with_tunnel(host(2, "same", None, None), 11, "db.internal", true),
+        ],
+    );
+    let theirs = local(
+        vec![],
+        vec![],
+        vec![
+            with_tunnel(host(1, "db", None, None), 10, "elsewhere.example", true),
+            with_tunnel(host(2, "same", None, None), 11, "db.internal", true),
+            with_tunnel(host(3, "new", None, None), 12, "db.internal", true),
+        ],
+    );
+    let out = run(
+        &here,
+        &file(FileScope::Home, &theirs, vec![]),
+        Strategy::Merge,
+    );
+    let db = h(&out.result, "db");
+    assert_eq!(db.tunnels[0].remote_host, "elsewhere.example");
+    assert!(!db.tunnels[0].start_at_connect, "changed");
+    assert!(
+        h(&out.result, "same").tunnels[0].start_at_connect,
+        "unchanged"
+    );
+    assert!(!h(&out.result, "new").tunnels[0].start_at_connect, "new");
+    let item = out
+        .plan
+        .items
+        .iter()
+        .find(|i| i.changes.iter().any(|c| c.field == Field::Tunnels))
+        .expect("the tunnel change is listed");
+    assert_eq!(item.action, Action::Update);
+}

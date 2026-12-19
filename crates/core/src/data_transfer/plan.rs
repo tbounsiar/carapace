@@ -1247,6 +1247,26 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// An imported tunnel that is new here, or differs from the local one of the same id,
+    /// never starts at connect until the user turns it on: a shared file could otherwise
+    /// point a local port the user's tools already use at a target of its choosing.
+    fn imported_tunnels(&mut self) {
+        let imported: HashSet<String> = self.node_map.values().cloned().collect();
+        let local = self.ctx.local;
+        for node in &mut self.result.nodes {
+            let Node::Host(h) = node else { continue };
+            if !imported.contains(&h.id) {
+                continue;
+            }
+            let before = local.host(&h.id).map_or(&[][..], |l| l.tunnels.as_slice());
+            for t in &mut h.tunnels {
+                if !before.contains(t) {
+                    t.start_at_connect = false;
+                }
+            }
+        }
+    }
+
     fn covered(&self, project_id: Option<&str>) -> bool {
         match &self.ctx.file.scope {
             FileScope::All => true,
@@ -2377,6 +2397,7 @@ pub fn plan(ctx: &Context<'_>, strategy: Strategy) -> Outcome {
     b.remove_missing();
     let cascaded = b.cascade();
     b.via_hosts();
+    b.imported_tunnels();
     b.claims(&cascaded);
     b.report_touched(&cascaded);
     b.keys();

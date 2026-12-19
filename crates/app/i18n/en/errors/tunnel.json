@@ -4,5 +4,6 @@
   "portInUse": "port {port} is already in use on this computer; free it or pick another local port",
   "portUsedByTunnel": "port {port} is already used by {tunnel} on {host}",
   "portPrivileged": "port {port} needs administrator rights; pick a port above 1023",
-  "bind": "could not listen on port {port} ({kind})"
+  "bind": "could not listen on port {port} ({kind})",
+  "cancelled": "the tunnel was stopped while starting"
 }

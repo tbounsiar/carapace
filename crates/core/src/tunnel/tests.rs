@@ -60,7 +60,7 @@ fn forward(tunnel: &str, local_port: u16, remote_port: u16) -> Forward {
         remote_host: "127.0.0.1".into(),
         remote_port,
         host_name: "web".into(),
-        tunnel_name: format!("localhost:{local_port}"),
+        tunnel_name: format!("127.0.0.1:{local_port}"),
     }
 }
 
@@ -202,7 +202,7 @@ async fn a_port_used_by_another_tunnel_names_it() {
         e,
         TunnelError::PortUsedByTunnel {
             port,
-            tunnel: format!("localhost:{port}"),
+            tunnel: format!("127.0.0.1:{port}"),
             host: "web".into()
         }
     );
@@ -492,4 +492,47 @@ fn a_file_with_a_bad_tunnel_is_refused() {
         .snapshot()
         .unwrap_err();
     assert!(matches!(e, crate::config::ConfigError::Corrupt));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_during_a_start_cancels_it() {
+    let w = world(73).await;
+    let port = free_port();
+    let tunnels = w.tunnels.clone();
+    // Either order is fine; what must never happen is a tunnel left running after the stop.
+    let start = {
+        let manager = &w.connected.manager;
+        let f = forward("t1", port, 9);
+        async move { tunnels.start(manager, f).await }
+    };
+    let stop = async {
+        tokio::task::yield_now().await;
+        w.tunnels.stop("conn-1", "t1").await;
+    };
+    let (started, ()) = tokio::join!(start, stop);
+    match started {
+        Err(TunnelError::Cancelled) => assert!(w.tunnels.list().is_empty()),
+        // The start finished before the stop ran: then the stop stopped it.
+        Ok(()) => assert!(w.tunnels.list().is_empty()),
+        Err(e) => panic!("{e:?}"),
+    }
+    std::net::TcpListener::bind(("127.0.0.1", port)).expect("port free");
+}
+
+#[test]
+fn a_saved_label_must_be_trimmed() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ConfigStore::new(dir.path().to_path_buf());
+    let host = store.create_host(None, None, &host_input("h")).unwrap();
+    let mut t = tunnel_input(2000, "localhost", "80");
+    t.label = Some("pg".into());
+    store.set_tunnels(&host.id, &[t]).unwrap();
+    let path = dir.path().join("data.json");
+    let raw = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, raw.replace("\"label\": \"pg\"", "\"label\": \"  \"")).unwrap();
+    assert!(
+        ConfigStore::new(dir.path().to_path_buf())
+            .snapshot()
+            .is_err()
+    );
 }

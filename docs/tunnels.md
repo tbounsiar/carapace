@@ -13,7 +13,7 @@ Click **Add tunnel** and fill in:
 - **Local port**: the port on this computer, 1 to 65535. It always listens on `127.0.0.1`, so only programs on this computer can use it. There is no option to listen on other addresses.
 - **Remote host**: the address as seen from the SSH server. `localhost` is the server itself. It may use `${var}` variables.
 - **Remote port**: a number or a `${var}` variable.
-- **Label**: optional, shown instead of `localhost:<port>`.
+- **Label**: optional, shown instead of `127.0.0.1:<port>`.
 - **Start when <host> connects**: starts the tunnel each time the host connects.
 
 Two tunnels of the same host cannot use the same local port.
@@ -21,6 +21,8 @@ Two tunnels of the same host cannot use the same local port.
 ## Start and stop
 
 **Start** runs the tunnel on the host's connection for the active environment. When the host is not connected, it connects first with the usual prompts (host key, password or passphrase). Variables are resolved at that moment; editing a running tunnel applies the next time it starts.
+
+Point your client at `127.0.0.1:<local port>` rather than `localhost`: some clients try the IPv6 address `::1` first, which the tunnel does not listen on.
 
 While it runs, the row shows **Listening**, the number of open connections and the bytes in each direction. Each client that connects to the local port gets its own forwarding channel (`direct-tcpip`) on the SSH connection; the server resolves the remote host and opens the TCP connection. A tunnel carries at most 64 clients at once; more wait until one closes.
 
@@ -38,4 +40,6 @@ A tunnel started under one environment keeps running there when you switch the a
 
 ## Data
 
-Tunnels are saved with their host in `data.json` and are part of export and import. They hold no secret.
+Tunnels are saved with their host in `data.json` and are part of export and import. They hold no secret. An imported tunnel that is new, or differs from the one you had, comes in with **Start when <host> connects** off.
+
+As with `ssh -L`, any program or user on this computer can connect to the local port while the tunnel runs and reach the target through your SSH session.

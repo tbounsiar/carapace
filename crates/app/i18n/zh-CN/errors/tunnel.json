@@ -4,5 +4,6 @@
   "portInUse": "本机端口 {port} 已被占用；请释放它或选择其他本地端口",
   "portUsedByTunnel": "端口 {port} 已被 {host} 上的 {tunnel} 使用",
   "portPrivileged": "端口 {port} 需要管理员权限；请选择 1023 以上的端口",
-  "bind": "无法监听端口 {port}（{kind}）"
+  "bind": "无法监听端口 {port}（{kind}）",
+  "cancelled": "隧道在启动时被停止"
 }

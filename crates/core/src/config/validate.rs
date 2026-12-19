@@ -319,7 +319,19 @@ pub fn saved_tunnels(host: &crate::config::model::Host) -> Result<(), ConfigErro
             start_at_connect: t.start_at_connect,
         })
         .collect();
-    tunnels(&inputs)?;
+    let checked = tunnels(&inputs)?;
+    // A stored label must already be in edited form: trimmed and not blank.
+    if checked
+        .iter()
+        .zip(&host.tunnels)
+        .any(|(c, t)| c.label != t.label)
+    {
+        return Err(invalid(text!(
+            "errors.config.tunnelLabel",
+            "a tunnel label must be 1 to {max} characters without control characters",
+            max = MAX_TUNNEL_LABEL_CHARS
+        )));
+    }
     let mut ids = HashSet::new();
     if let Some(t) = host.tunnels.iter().find(|t| !ids.insert(t.id.as_str())) {
         return Err(invalid(text!(

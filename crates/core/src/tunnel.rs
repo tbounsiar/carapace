@@ -46,11 +46,12 @@ pub struct Forward {
     pub tunnel_name: String,
 }
 
-/// The name a tunnel is shown under when it has no label.
+/// The name a tunnel is shown under when it has no label. Not `localhost`: clients may try
+/// `::1` first, which the tunnel does not listen on and another program could.
 pub fn display_name(t: &Tunnel) -> String {
     t.label
         .clone()
-        .unwrap_or_else(|| format!("localhost:{}", t.local_port))
+        .unwrap_or_else(|| format!("127.0.0.1:{}", t.local_port))
 }
 
 /// Resolves the saved tunnel `tunnel_id` of `host_id` under `environment_id` with the host's
@@ -124,6 +125,8 @@ pub enum TunnelError {
         port: u16,
         kind: &'static str,
     },
+    /// A stop for this tunnel arrived while it was starting.
+    Cancelled,
 }
 
 impl TunnelError {
@@ -134,6 +137,7 @@ impl TunnelError {
             Self::PortInUse { .. } | Self::PortUsedByTunnel { .. } => "port_in_use",
             Self::PortPrivileged { .. } => "permission_denied",
             Self::Bind { .. } => "io",
+            Self::Cancelled => "cancelled",
         }
     }
 }
@@ -176,6 +180,10 @@ impl Localized for TunnelError {
                 "errors.tunnel.portPrivileged",
                 "port {port} needs administrator rights; pick a port above 1023",
                 port = *port
+            ),
+            Self::Cancelled => crate::text!(
+                "errors.tunnel.cancelled",
+                "the tunnel was stopped while starting"
             ),
             Self::Bind { port, kind } => crate::text!(
                 "errors.tunnel.bind",
@@ -265,6 +273,8 @@ struct Running {
 #[derive(Default)]
 struct Inner {
     entries: HashMap<Key, Entry>,
+    /// Starts waiting for their session: token and host id.
+    pending: HashMap<Key, (u64, String)>,
     serial: u64,
 }
 
@@ -329,6 +339,32 @@ impl Tunnels {
     /// Starts `forward` on the live connection it names. The listener is bound before this
     /// returns, so a port in use fails here.
     pub async fn start(&self, ssh: &SshManager, forward: Forward) -> Result<(), TunnelError> {
+        let k = key(&forward.connection_id, &forward.tunnel_id);
+        // Registered before the first await, so a stop issued while this start waits cancels it.
+        let token = {
+            let mut inner = self.lock();
+            inner.serial += 1;
+            let token = inner.serial;
+            inner
+                .pending
+                .insert(k.clone(), (token, forward.host_id.clone()));
+            token
+        };
+        let result = self.start_pending(ssh, forward, &k, token).await;
+        let mut inner = self.lock();
+        if inner.pending.get(&k).is_some_and(|(t, _)| *t == token) {
+            inner.pending.remove(&k);
+        }
+        result
+    }
+
+    async fn start_pending(
+        &self,
+        ssh: &SshManager,
+        forward: Forward,
+        k: &Key,
+        token: u64,
+    ) -> Result<(), TunnelError> {
         let session = ssh
             .session(&forward.connection_id)
             .await
@@ -336,39 +372,33 @@ impl Tunnels {
             .ok_or_else(|| TunnelError::NotConnected {
                 host: forward.host_name.clone(),
             })?;
-        let k = key(&forward.connection_id, &forward.tunnel_id);
+        // Checks, bind and insert under one lock (the bind does not await), so a stop or
+        // another start cannot slip in between.
+        let mut inner = self.lock();
+        if !inner.pending.get(k).is_some_and(|(t, _)| *t == token) {
+            return Err(TunnelError::Cancelled);
+        }
+        if inner.entries.get(k).is_some_and(|e| e.running.is_some()) {
+            return Err(TunnelError::AlreadyRunning);
+        }
+        if let Some(other) = inner
+            .entries
+            .values()
+            .find(|e| e.running.is_some() && e.forward.local_port == forward.local_port)
         {
-            let inner = self.lock();
-            if inner.entries.get(&k).is_some_and(|e| e.running.is_some()) {
-                return Err(TunnelError::AlreadyRunning);
-            }
-            if let Some(other) = inner
-                .entries
-                .values()
-                .find(|e| e.running.is_some() && e.forward.local_port == forward.local_port)
-            {
-                return Err(TunnelError::PortUsedByTunnel {
-                    port: forward.local_port,
-                    tunnel: other.forward.tunnel_name.clone(),
-                    host: other.forward.host_name.clone(),
-                });
-            }
+            return Err(TunnelError::PortUsedByTunnel {
+                port: forward.local_port,
+                tunnel: other.forward.tunnel_name.clone(),
+                host: other.forward.host_name.clone(),
+            });
         }
         let listener = bind(forward.local_port)?;
         let stats = Arc::new(Stats::default());
         let (stop, stop_rx) = watch::channel(false);
-        let mut inner = self.lock();
-        // Another start of the same tunnel or port may have won while binding; the bind
-        // itself refuses a second listener on the port, so only the same tunnel is left.
-        if inner.entries.get(&k).is_some_and(|e| e.running.is_some()) {
-            return Err(TunnelError::AlreadyRunning);
-        }
-        inner.serial += 1;
-        let serial = inner.serial;
         let task = tokio::spawn(accept_loop(Loop {
             tunnels: self.clone(),
             key: k.clone(),
-            serial,
+            serial: token,
             listener,
             session,
             target: (forward.remote_host.clone(), forward.remote_port),
@@ -381,13 +411,13 @@ impl Tunnels {
             forward.local_port
         );
         inner.entries.insert(
-            k,
+            k.clone(),
             Entry {
                 forward,
                 stats,
                 running: Some(Running { stop, task }),
                 ended: None,
-                serial,
+                serial: token,
             },
         );
         drop(inner);
@@ -398,7 +428,12 @@ impl Tunnels {
     /// Stops the tunnel and waits until its port is free and its clients are closed. Also
     /// forgets an ended tunnel's status. Unknown tunnels are a no-op.
     pub async fn stop(&self, connection_id: &str, tunnel_id: &str) {
-        let removed = self.lock().entries.remove(&key(connection_id, tunnel_id));
+        let k = key(connection_id, tunnel_id);
+        let removed = {
+            let mut inner = self.lock();
+            inner.pending.remove(&k);
+            inner.entries.remove(&k)
+        };
         if let Some(e) = removed {
             finish(e).await;
             self.bump();
@@ -409,6 +444,9 @@ impl Tunnels {
     pub async fn stop_where(&self, pick: impl Fn(&str, &str) -> bool) {
         let removed: Vec<Entry> = {
             let mut inner = self.lock();
+            inner
+                .pending
+                .retain(|(conn, _), (_, host)| !pick(conn, host));
             let keys: Vec<Key> = inner
                 .entries
                 .iter()
@@ -530,11 +568,19 @@ fn exclusive(socket: &socket2::Socket) -> io::Result<()> {
     }
 }
 
-/// Unix refuses a second listener on a port by default (no `SO_REUSEPORT` here); a socket in
-/// TIME_WAIT still blocks a restart without `SO_REUSEADDR`.
-#[cfg(not(windows))]
+/// Linux refuses a second listener on a port even with `SO_REUSEADDR`, which lets a restart
+/// bind while connections of the previous run are in TIME_WAIT.
+#[cfg(target_os = "linux")]
 fn exclusive(socket: &socket2::Socket) -> io::Result<()> {
     socket.set_reuse_address(true)
+}
+
+/// BSD semantics (macOS): with `SO_REUSEADDR`, `127.0.0.1:port` would bind while another
+/// program listens on `0.0.0.0:port` and take its local clients. Without it the bind fails,
+/// also for a short while after a stop that left connections in TIME_WAIT.
+#[cfg(all(unix, not(target_os = "linux")))]
+fn exclusive(_socket: &socket2::Socket) -> io::Result<()> {
+    Ok(())
 }
 
 fn bind_error(port: u16, e: &io::Error) -> TunnelError {
@@ -580,6 +626,8 @@ async fn accept_loop(mut l: Loop) {
     let limit = Arc::new(Semaphore::new(MAX_OPEN));
     let mut clients: JoinSet<Result<(), Refused>> = JoinSet::new();
     let mut session_end = l.session.ended.clone();
+    // A free client slot, taken before accepting: past `MAX_OPEN` clients wait in the backlog.
+    let mut slot = None;
     let exit = loop {
         if ended(&l.session) {
             break Exit::Ended(Ended::ConnectionClosed);
@@ -596,9 +644,13 @@ async fn accept_loop(mut l: Loop) {
                     break Exit::Ended(Ended::Refused);
                 }
             }
-            accepted = l.listener.accept(), if limit.available_permits() > 0 => match accepted {
+            permit = limit.clone().acquire_owned(), if slot.is_none() => match permit {
+                Ok(p) => slot = Some(p),
+                Err(_) => break Exit::Stopped,
+            },
+            accepted = l.listener.accept(), if slot.is_some() => match accepted {
                 Ok((socket, _)) => {
-                    let Ok(permit) = limit.clone().try_acquire_owned() else { continue };
+                    let Some(permit) = slot.take() else { continue };
                     let _ = socket.set_nodelay(true);
                     clients.spawn(client(Client {
                         socket,
@@ -607,7 +659,7 @@ async fn accept_loop(mut l: Loop) {
                         stats: l.stats.clone(),
                         tunnels: l.tunnels.clone(),
                         connection_id: l.key.0.clone(),
-                        _permit: permit,
+                        permit: Arc::new(permit),
                     }));
                 }
                 Err(e) => {
@@ -642,7 +694,9 @@ struct Client {
     stats: Arc<Stats>,
     tunnels: Tunnels,
     connection_id: String,
-    _permit: tokio::sync::OwnedSemaphorePermit,
+    /// Shared with the channel open, which may outlive the client: an open the server never
+    /// answers keeps its slot, so stalled opens stay bounded by `MAX_OPEN`.
+    permit: Arc<tokio::sync::OwnedSemaphorePermit>,
 }
 
 struct OpenGuard<'a>(&'a Stats, &'a Tunnels);
@@ -672,7 +726,9 @@ async fn client(c: Client) -> Result<(), Refused> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     let handle = c.session.handle.clone();
     let (host, port) = c.target.clone();
+    let slot = c.permit.clone();
     tokio::spawn(async move {
+        let _slot = slot;
         let opened = handle
             .channel_open_direct_tcpip(host, u32::from(port), ORIGINATOR.0, ORIGINATOR.1)
             .await;
