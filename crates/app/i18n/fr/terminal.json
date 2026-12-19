@@ -29,7 +29,10 @@
     "copyFailed": "Échec de la copie",
     "copyFailedText": "Le presse-papiers n’est pas disponible.",
     "pasteFailed": "Échec du collage",
-    "pasteFailedText": "Impossible de lire le presse-papiers. Essayez Maj+Inser."
+    "pasteFailedText": "Impossible de lire le presse-papiers. Essayez Maj+Inser.",
+    "zoomIn": "Zoom avant",
+    "zoomOut": "Zoom arrière",
+    "zoomReset": "Réinitialiser le zoom"
   },
   "search": {
     "placeholder": "Rechercher dans le terminal",

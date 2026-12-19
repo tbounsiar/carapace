@@ -873,6 +873,10 @@ impl TabItem for TerminalView {
             host_id: Some(self.host_id.clone()),
         }
     }
+
+    fn focus_target(&self, _: &App) -> Option<FocusHandle> {
+        Some(self.focus.clone())
+    }
 }
 
 impl Focusable for TerminalView {
@@ -898,7 +902,8 @@ impl Render for TerminalView {
             .relative()
             .flex_1()
             .min_h_0()
-            .px_1()
+            .px_2()
+            .pt_1()
             .child(element)
             .children(self.render_overlay(cx));
         // A program reading the mouse owns the right click, as in the previous app.
@@ -925,6 +930,13 @@ impl Render for TerminalView {
                     .menu(
                         t("terminal.menu.clear", "Clear scrollback"),
                         Box::new(ClearScrollback),
+                    )
+                    .separator()
+                    .menu(t("terminal.menu.zoomIn", "Zoom in"), Box::new(ZoomIn))
+                    .menu(t("terminal.menu.zoomOut", "Zoom out"), Box::new(ZoomOut))
+                    .menu(
+                        t("terminal.menu.zoomReset", "Reset zoom"),
+                        Box::new(ZoomReset),
                     )
             })
             .into_any_element()

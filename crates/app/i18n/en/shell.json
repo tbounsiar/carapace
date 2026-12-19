@@ -36,5 +36,9 @@
     "dark": "Dark",
     "colors": "Colors…"
   },
-  "windowFailed": "Carapace cannot open its window.\n\n{reason}"
+  "windowFailed": "Carapace cannot open its window.\n\n{reason}",
+  "tabStrip": {
+    "newTerminalOn": "New terminal on {host}",
+    "newTerminalNoHost": "New terminal: switch to a tab of a host first"
+  }
 }

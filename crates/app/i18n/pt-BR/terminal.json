@@ -29,7 +29,10 @@
     "copyFailed": "Falha ao copiar",
     "copyFailedText": "A área de transferência não está disponível.",
     "pasteFailed": "Falha ao colar",
-    "pasteFailedText": "Não foi possível ler a área de transferência. Tente Shift+Insert."
+    "pasteFailedText": "Não foi possível ler a área de transferência. Tente Shift+Insert.",
+    "zoomIn": "Aumentar zoom",
+    "zoomOut": "Diminuir zoom",
+    "zoomReset": "Redefinir zoom"
   },
   "search": {
     "placeholder": "Localizar no terminal",
