@@ -423,6 +423,7 @@ impl HostMenu {
     fn build(&self, menu: PopupMenu) -> PopupMenu {
         let terminal = self.host_id.clone();
         let files = self.host_id.clone();
+        let tunnels = self.host_id.clone();
         let host = self.host_id.clone();
         let env = self.environment_id.clone();
         let mut menu = menu
@@ -441,6 +442,13 @@ impl HostMenu {
                 PopupMenuItem::new(t("sidebar.menu.openFiles", "Browse files"))
                     .icon(IconName::FolderOpen)
                     .on_click(move |_, window, cx| crate::files::open(files.clone(), window, cx)),
+            )
+            .item(
+                PopupMenuItem::new(t("tunnels.title", "Tunnels"))
+                    .icon(IconName::ArrowRightLeft)
+                    .on_click(move |_, window, cx| {
+                        crate::tunnels::open(tunnels.clone(), window, cx)
+                    }),
             );
         menu = if self.connected {
             menu.item(

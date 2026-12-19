@@ -88,6 +88,7 @@ fn kind_icon(key: &str) -> IconName {
         Some("edit") => IconName::FilePen,
         Some("request") => IconName::Globe,
         Some("host-editor") => IconName::Server,
+        Some("tunnels") => IconName::ArrowRightLeft,
         _ => IconName::File,
     }
 }

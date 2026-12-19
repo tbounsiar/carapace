@@ -566,11 +566,21 @@ fn edit_items(menu: PopupMenu, node: &Node) -> PopupMenu {
                     .on_click(move |_, window, cx| rename_collection(id.clone(), window, cx)),
             )
         }
-        Node::Host(_) => menu.item(
-            PopupMenuItem::new(t("projectTree.actions.editHost", "Edit host"))
-                .icon(IconName::Pencil)
-                .on_click(move |_, window, cx| edit_host(id.clone(), window, cx)),
-        ),
+        Node::Host(_) => {
+            let tunnels = id.clone();
+            menu.item(
+                PopupMenuItem::new(t("tunnels.title", "Tunnels"))
+                    .icon(IconName::ArrowRightLeft)
+                    .on_click(move |_, window, cx| {
+                        crate::tunnels::open(tunnels.clone(), window, cx)
+                    }),
+            )
+            .item(
+                PopupMenuItem::new(t("projectTree.actions.editHost", "Edit host"))
+                    .icon(IconName::Pencil)
+                    .on_click(move |_, window, cx| edit_host(id.clone(), window, cx)),
+            )
+        }
         Node::Request(_) => menu,
     }
 }

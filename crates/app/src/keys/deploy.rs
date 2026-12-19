@@ -358,6 +358,7 @@ mod tests {
             port: "22".into(),
             username: "u".into(),
             auth: AuthMethod::Agent,
+            tunnels: Vec::new(),
         });
         let nodes = vec![
             collection("c1", "Backend", None),

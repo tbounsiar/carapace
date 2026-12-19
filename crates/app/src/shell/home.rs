@@ -65,6 +65,9 @@ impl HomePage {
         if let Some(connections) = Connections::global(cx) {
             cx.observe(&connections, |_, _, cx| cx.notify()).detach();
         }
+        if let Some(running) = crate::tunnels::Running::global(cx) {
+            cx.observe(&running, |_, _, cx| cx.notify()).detach();
+        }
         let placeholder = match mode {
             Mode::ProjectHosts(_) => t("dashboard.toolbar.search", "Search hosts"),
             Mode::ProjectRequests(_) => t("dashboard.toolbar.searchRequests", "Search requests"),

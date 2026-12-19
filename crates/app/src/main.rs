@@ -20,6 +20,7 @@ mod shell;
 mod system_terminal;
 mod terminal;
 mod theme;
+mod tunnels;
 mod ui;
 mod updates;
 
@@ -57,6 +58,7 @@ fn main() {
             terminal::init(cx);
             files::init(cx);
             http::init(cx);
+            tunnels::init(cx);
             editor::init(cx);
             external::init(cx);
             updates::init(cx);

@@ -533,6 +533,7 @@ impl HostEditor {
             port: input.port,
             username: input.username,
             auth: AuthMethod::Agent,
+            tunnels: Vec::new(),
         };
         match AppModel::global(cx).read(cx).address(&host) {
             Address::Resolved {

@@ -203,6 +203,7 @@ pub fn delete_project(project_id: String, window: &mut Window, cx: &mut App) {
         )
         .to_string()
     };
+    content.push_str(&crate::tunnels::delete_line(&ids, cx));
     content.push_str(&tab_line(&ids, cx));
     content.push_str(&edited_line(&ids, cx));
     confirm_then(

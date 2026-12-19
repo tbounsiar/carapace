@@ -1,0 +1,65 @@
+{
+  "title": "Túneis",
+  "add": "Adicionar túnel",
+  "edit": "Editar túnel",
+  "connectsFirst": "Iniciar um túnel conecta primeiro.",
+  "columns": {
+    "tunnel": "Túnel",
+    "status": "Status",
+    "atConnect": "Ao conectar",
+    "actions": "Ações"
+  },
+  "state": {
+    "stopped": "Parado",
+    "starting": "Iniciando…",
+    "listening": "Escutando",
+    "failed": "Falhou"
+  },
+  "activity": "{open} abertas · {in} recebidos · {out} enviados",
+  "closed": "Parado quando a conexão foi fechada.",
+  "refused": "{host} não permite encaminhamento de portas.",
+  "unreachable": "Última conexão falhou: {host} não conseguiu alcançar {target}.",
+  "notConnected": "Não iniciado: {host} não está conectado.",
+  "resolvesIn": "Resolve para {address} em {env}",
+  "start": "Iniciar",
+  "stop": "Parar",
+  "menu": {
+    "edit": "Editar…",
+    "duplicate": "Duplicar",
+    "delete": "Excluir…",
+    "actionsFor": "Ações de {name}"
+  },
+  "startWhen": "Iniciar quando {host} conectar",
+  "otherEnv": "{count, plural, one {# túnel ativo em {env}.} other {# túneis ativos em {env}.}}",
+  "stopThem": "Pará-los",
+  "count": "{count, plural, one {# túnel} other {# túneis}}",
+  "empty": {
+    "title": "Nenhum túnel ainda",
+    "text": "Encaminhe uma porta local para um serviço acessível a partir de {host}, como um banco de dados no servidor."
+  },
+  "fields": {
+    "localPort": "Porta local",
+    "localPortHint": "Escuta apenas em 127.0.0.1.",
+    "remoteHost": "Host remoto",
+    "remoteHostHint": "Visto a partir de {host}. localhost é o próprio servidor.",
+    "remotePort": "Porta remota",
+    "label": "Rótulo",
+    "labelPlaceholder": "Postgres"
+  },
+  "runningNote": "Em execução. As alterações valem na próxima vez que ele iniciar.",
+  "errors": {
+    "localPort": "Digite uma porta de 1 a 65535.",
+    "portTaken": "Outro túnel de {host} usa a porta {port}.",
+    "remotePort": "Digite um número de porta ou uma variável como ${db_port}."
+  },
+  "notSaved": "Túnel não salvo",
+  "notDeleted": "Túnel não excluído",
+  "deleteTitle": "Excluir o túnel {name}?",
+  "deleteRunning": "Ele é parado primeiro e suas conexões abertas são fechadas.",
+  "copyLabel": "{name} cópia",
+  "notStarted": {
+    "title": "Túneis não iniciados",
+    "text": "{count, plural, one {# túnel de {host} não iniciou.} other {# túneis de {host} não iniciaram.}} Veja a aba Túneis."
+  },
+  "hostDeleteLine": "{count, plural, one {# túnel ativo será parado.} other {# túneis ativos serão parados.}}"
+}

@@ -1,0 +1,541 @@
+//! SSH tunnels: saved local forwards of a host, run on the connection of its active environment.
+//! [`Running`] mirrors the core's tunnel list for the views and adds what only the app knows (a
+//! start under way, a start that failed). Edits go through [`edit`], which rewrites the host's
+//! whole list from the saved one.
+
+mod form;
+pub mod state;
+mod tab;
+
+use std::collections::{HashMap, HashSet};
+
+use carapace_core::config::{ConfigError, Tunnel, TunnelInput};
+use carapace_core::error::CommandError;
+use carapace_core::ssh::{ConnectionInfo, connection_id};
+use carapace_core::tunnel::{self, State, Status};
+use gpui_kit::component::WindowExt as _;
+use gpui_kit::component::notification::Notification;
+use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Task, Window};
+
+use crate::backend::BackendExt;
+use crate::i18n::{error_text, t, tf};
+use crate::model::AppModel;
+pub use form::{open_add, open_duplicate, open_edit};
+use state::{Pending, Row};
+pub use tab::open;
+
+type Key = (String, String);
+
+pub struct Running {
+    statuses: Vec<Status>,
+    pending: HashMap<Key, Pending>,
+    /// Start flows under way; replaced by the next start of the same row, dropped by a stop.
+    starts: HashMap<Key, Task<()>>,
+    _watch: Task<()>,
+}
+
+struct GlobalRunning(Entity<Running>);
+
+impl Global for GlobalRunning {}
+
+pub fn init(cx: &mut App) {
+    let running = cx.new(|cx| {
+        let mut running = Running::empty();
+        running.follow(cx);
+        running
+    });
+    cx.set_global(GlobalRunning(running));
+    cx.on_app_quit(|cx| {
+        let tunnels = cx.backend().tunnels.clone();
+        let done = cx.backend().spawn(async move { tunnels.shutdown().await });
+        async move {
+            done.await;
+        }
+    })
+    .detach();
+}
+
+impl Running {
+    fn empty() -> Self {
+        Self {
+            statuses: Vec::new(),
+            pending: HashMap::new(),
+            starts: HashMap::new(),
+            _watch: Task::ready(()),
+        }
+    }
+
+    pub fn global(cx: &App) -> Option<Entity<Running>> {
+        cx.try_global::<GlobalRunning>().map(|g| g.0.clone())
+    }
+
+    /// Re-reads the core's list whenever it changes (not on byte counts: see [`Self::refresh`]).
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        let mut changes = cx.backend().tunnels.subscribe();
+        self.refresh(cx);
+        self._watch = cx.spawn(async move |this, cx| {
+            while changes.changed().await.is_ok() {
+                if this.update(cx, |r, cx| r.refresh(cx)).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        let statuses = cx.backend().tunnels.list();
+        if statuses != self.statuses {
+            self.statuses = statuses;
+            cx.notify();
+        }
+    }
+
+    pub fn row(&self, connection_id: &str, tunnel_id: &str) -> Row {
+        let status = self
+            .statuses
+            .iter()
+            .find(|s| s.connection_id == connection_id && s.tunnel_id == tunnel_id);
+        let pending = self
+            .pending
+            .get(&(connection_id.to_owned(), tunnel_id.to_owned()));
+        Row::of(status, pending)
+    }
+
+    /// The tunnels listening on a connection.
+    pub fn listening_on(&self, connection_id: &str) -> usize {
+        self.statuses
+            .iter()
+            .filter(|s| s.connection_id == connection_id && s.state == State::Listening)
+            .count()
+    }
+
+    /// Listening tunnels of `host_id` on connections other than `except`: (connection id, count),
+    /// sorted by connection id.
+    pub fn elsewhere(&self, host_id: &str, except: &str) -> Vec<(String, usize)> {
+        let mut out: Vec<(String, usize)> = Vec::new();
+        for s in &self.statuses {
+            if s.host_id != host_id || s.connection_id == except || s.state != State::Listening {
+                continue;
+            }
+            match out.iter_mut().find(|(c, _)| *c == s.connection_id) {
+                Some((_, n)) => *n += 1,
+                None => out.push((s.connection_id.clone(), 1)),
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// Listening tunnels of any of these hosts, every connection.
+    pub fn listening_of(&self, hosts: &HashSet<String>) -> usize {
+        self.statuses
+            .iter()
+            .filter(|s| hosts.contains(&s.host_id) && s.state == State::Listening)
+            .count()
+    }
+
+    /// The connections holding an instance of the tunnel, listening or ended.
+    pub fn instances(&self, host_id: &str, tunnel_id: &str) -> Vec<String> {
+        self.statuses
+            .iter()
+            .filter(|s| s.host_id == host_id && s.tunnel_id == tunnel_id)
+            .map(|s| s.connection_id.clone())
+            .collect()
+    }
+
+    fn set_pending(&mut self, key: Key, pending: Option<Pending>, cx: &mut Context<Self>) {
+        match pending {
+            Some(p) => self.pending.insert(key, p),
+            None => self.pending.remove(&key),
+        };
+        cx.notify();
+    }
+
+    fn starting(&self, key: &Key) -> bool {
+        self.pending.get(key) == Some(&Pending::Starting)
+    }
+}
+
+/// The text a failed start leaves on its row.
+fn start_failure(err: &CommandError) -> SharedString {
+    match crate::connect::prompts::missing_names(err) {
+        Some(names) => tf(
+            "projectTree.hostDialog.missing",
+            "Missing: {names}",
+            &[("names", &names.join(", "))],
+        ),
+        None => error_text(err),
+    }
+}
+
+fn not_connected(host_id: &str, cx: &App) -> SharedString {
+    let name = AppModel::global(cx)
+        .read(cx)
+        .host(host_id)
+        .map(|h| h.name.clone())
+        .unwrap_or_default();
+    tf(
+        "tunnels.notConnected",
+        "Not started: {host} is not connected.",
+        &[("host", &name)],
+    )
+}
+
+/// Resolves and starts one tunnel on the core runtime. `Ok(())` also for a start cancelled by a
+/// stop that ran meanwhile: the row then shows Stopped.
+fn run_start(
+    host_id: String,
+    environment_id: Option<String>,
+    tunnel_id: String,
+    cx: &App,
+) -> impl std::future::Future<Output = Result<(), CommandError>> + use<> {
+    let backend = cx.backend();
+    let (store, ssh, tunnels) = (
+        backend.store.clone(),
+        backend.ssh.clone(),
+        backend.tunnels.clone(),
+    );
+    let run = backend.spawn(async move {
+        let forward = tunnel::resolve(&store, &host_id, environment_id.as_deref(), &tunnel_id)?;
+        match tunnels.start(&ssh, forward).await {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                let err = CommandError::from(e);
+                if err.code == "cancelled" {
+                    Ok(())
+                } else {
+                    Err(err)
+                }
+            }
+        }
+    });
+    async move {
+        run.await
+            .unwrap_or_else(|| Err(CommandError::new("cancelled", "the app is quitting")))
+    }
+}
+
+/// Starts a tunnel under the host's active environment, connecting first through the usual
+/// connect flow (prompts, notifications) when needed.
+pub fn start(host_id: String, tunnel_id: String, window: &mut Window, cx: &mut App) {
+    let Some(running) = Running::global(cx) else {
+        return;
+    };
+    let environment = AppModel::global(cx).read(cx).active_environment(&host_id);
+    let key = (
+        connection_id(&host_id, environment.as_deref()),
+        tunnel_id.clone(),
+    );
+    if running.read(cx).starting(&key) {
+        return;
+    }
+    running.update(cx, |r, cx| {
+        r.set_pending(key.clone(), Some(Pending::Starting), cx)
+    });
+    // Returns at once when connected.
+    let connecting = crate::connect::connect(host_id.clone(), environment.clone(), window, cx);
+    let task_key = key.clone();
+    running.update(cx, |r, cx| {
+        let task = cx.spawn(async move |this, cx| {
+            let outcome = match connecting.await {
+                Ok(_) => {
+                    let run =
+                        cx.update(|cx| run_start(host_id.clone(), environment, tunnel_id, cx));
+                    run.await.map_err(|e| start_failure(&e))
+                }
+                // The connect flow has told the user why.
+                Err(_) => Err(cx.update(|cx| not_connected(&host_id, cx))),
+            };
+            let _ = this.update(cx, |r, cx| {
+                r.set_pending(key, outcome.err().map(Pending::Failed), cx);
+                r.refresh(cx);
+            });
+        });
+        r.starts.insert(task_key, task);
+    });
+}
+
+/// Stops one running tunnel; also clears a failure shown on its row.
+pub fn stop(connection_id: String, tunnel_id: String, cx: &mut App) {
+    if let Some(running) = Running::global(cx) {
+        running.update(cx, |r, cx| {
+            let key = (connection_id.clone(), tunnel_id.clone());
+            r.starts.remove(&key);
+            r.set_pending(key, None, cx);
+        });
+    }
+    let tunnels = cx.backend().tunnels.clone();
+    drop(
+        cx.backend()
+            .spawn(async move { tunnels.stop(&connection_id, &tunnel_id).await }),
+    );
+}
+
+/// Stops every tunnel of `host_id` running on `connection`.
+pub fn stop_on(host_id: String, connection: String, cx: &mut App) {
+    let tunnels = cx.backend().tunnels.clone();
+    drop(cx.backend().spawn(async move {
+        tunnels
+            .stop_where(move |c, h| c == connection && h == host_id)
+            .await
+    }));
+}
+
+/// After a connection the user opened: starts the host's "start at connect" tunnels on it.
+/// Failures show on their rows and in one notification; successes stay silent.
+pub fn start_at_connect(info: &ConnectionInfo, cx: &mut App) {
+    let Some(running) = Running::global(cx) else {
+        return;
+    };
+    let model = AppModel::global(cx);
+    let Some(host) = model.read(cx).host(&info.host_id).cloned() else {
+        return;
+    };
+    let ids: Vec<String> = host
+        .tunnels
+        .iter()
+        .filter(|t| t.start_at_connect)
+        .map(|t| t.id.clone())
+        .filter(|id| !running.read(cx).row(&info.connection_id, id).running())
+        .collect();
+    if ids.is_empty() {
+        return;
+    }
+    let mut runs = Vec::new();
+    for id in &ids {
+        let key = (info.connection_id.clone(), id.clone());
+        running.update(cx, |r, cx| r.set_pending(key, Some(Pending::Starting), cx));
+        runs.push(run_start(
+            info.host_id.clone(),
+            info.environment_id.clone(),
+            id.clone(),
+            cx,
+        ));
+    }
+    let connection = info.connection_id.clone();
+    let task_key = (connection.clone(), String::new());
+    running.update(cx, |r, cx| {
+        let task = cx.spawn(async move |this, cx| {
+            let results = futures::future::join_all(runs).await;
+            let failed = results.iter().filter(|r| r.is_err()).count();
+            let _ = this.update(cx, |r, cx| {
+                for (id, result) in ids.into_iter().zip(results) {
+                    let pending = result.err().map(|e| Pending::Failed(start_failure(&e)));
+                    r.set_pending((connection.clone(), id), pending, cx);
+                }
+                r.refresh(cx);
+            });
+            if failed > 0 {
+                cx.update(|cx| {
+                    let note = Notification::warning(tf(
+                        "tunnels.notStarted.text",
+                        "{count, plural, one {# tunnel of {host} did not start.} other {# tunnels of {host} did not start.}} See its Tunnels tab.",
+                        &[("count", &failed.to_string()), ("host", &host.name)],
+                    ))
+                    .title(t("tunnels.notStarted.title", "Tunnels not started"));
+                    push(note, cx);
+                });
+            }
+        });
+        r.starts.insert(task_key, task);
+    });
+}
+
+fn push(note: Notification, cx: &mut App) {
+    if let Some(window) = cx
+        .active_window()
+        .or_else(|| cx.windows().into_iter().next())
+    {
+        let _ = window.update(cx, |_, window, cx| window.push_notification(note, cx));
+    }
+}
+
+pub fn input_of(t: &Tunnel) -> TunnelInput {
+    TunnelInput {
+        id: Some(t.id.clone()),
+        label: t.label.clone(),
+        local_port: t.local_port,
+        remote_host: t.remote_host.clone(),
+        remote_port: t.remote_port.clone(),
+        start_at_connect: t.start_at_connect,
+    }
+}
+
+/// Rewrites the saved tunnels of `host_id` with `change` applied to the list as saved now, then
+/// reloads the model.
+pub fn edit(
+    host_id: String,
+    change: impl FnOnce(&mut Vec<TunnelInput>) + Send + 'static,
+    then: impl FnOnce(Result<(), CommandError>, &mut App) + 'static,
+    cx: &mut App,
+) {
+    let store = cx.backend().store.clone();
+    crate::manage::call(
+        async move {
+            let config = store.snapshot()?;
+            let host = config.host(&host_id).ok_or(ConfigError::NotFound("host"))?;
+            let mut list: Vec<TunnelInput> = host.tunnels.iter().map(input_of).collect();
+            change(&mut list);
+            store.set_tunnels(&host_id, &list)?;
+            Ok(())
+        },
+        then,
+        cx,
+    );
+}
+
+/// Turns "Start at connect" on or off.
+pub fn set_at_connect(host_id: String, tunnel_id: String, on: bool, cx: &mut App) {
+    edit(
+        host_id,
+        move |list| {
+            if let Some(t) = list
+                .iter_mut()
+                .find(|t| t.id.as_deref() == Some(&tunnel_id))
+            {
+                t.start_at_connect = on;
+            }
+        },
+        |result, cx| {
+            if let Err(e) = result {
+                crate::manage::notify_error(t("tunnels.notSaved", "Tunnel not saved"), &e, cx);
+            }
+        },
+        cx,
+    );
+}
+
+/// Asks, then stops the tunnel's running instances and deletes it.
+pub fn delete(host_id: String, tunnel_id: String, window: &mut Window, cx: &mut App) {
+    let model = AppModel::global(cx);
+    let Some(saved) = model
+        .read(cx)
+        .host(&host_id)
+        .and_then(|h| h.tunnels.iter().find(|t| t.id == tunnel_id))
+        .cloned()
+    else {
+        return;
+    };
+    let running = Running::global(cx)
+        .map(|r| {
+            r.read(cx)
+                .instances(&host_id, &tunnel_id)
+                .iter()
+                .any(|c| r.read(cx).row(c, &tunnel_id).running())
+        })
+        .unwrap_or(false);
+    let title = tf(
+        "tunnels.deleteTitle",
+        "Delete tunnel {name}?",
+        &[("name", &tunnel::display_name(&saved))],
+    );
+    let note = running.then(|| {
+        t(
+            "tunnels.deleteRunning",
+            "It is stopped first and its open connections close.",
+        )
+    });
+    window.open_alert_dialog(cx, move |alert, _, _| {
+        let (host_id, tunnel_id) = (host_id.clone(), tunnel_id.clone());
+        let alert = alert
+            .title(title.clone())
+            .show_cancel(true)
+            .cancel_text(t("common.cancel", "Cancel"))
+            .ok_text(t("common.delete", "Delete"))
+            .ok_variant(gpui_kit::component::button::ButtonVariant::Danger)
+            .button_props(
+                gpui_kit::component::dialog::DialogButtonProps::default().on_ok(move |_, _, cx| {
+                    remove(host_id.clone(), tunnel_id.clone(), cx);
+                    true
+                }),
+            );
+        match &note {
+            Some(note) => alert.description(note.clone()),
+            None => alert,
+        }
+    });
+}
+
+fn remove(host_id: String, tunnel_id: String, cx: &mut App) {
+    if let Some(running) = Running::global(cx) {
+        running.update(cx, |r, cx| {
+            r.pending.retain(|(_, id), _| *id != tunnel_id);
+            r.starts.retain(|(_, id), _| *id != tunnel_id);
+            cx.notify();
+        });
+    }
+    let backend = cx.backend();
+    let (store, tunnels) = (backend.store.clone(), backend.tunnels.clone());
+    crate::manage::call(
+        async move {
+            // Every instance, listening or ended, under any environment.
+            let (host, id) = (host_id.clone(), tunnel_id.clone());
+            for s in tunnels.list() {
+                if s.host_id == host && s.tunnel_id == id {
+                    tunnels.stop(&s.connection_id, &s.tunnel_id).await;
+                }
+            }
+            let config = store.snapshot()?;
+            let saved = config.host(&host_id).ok_or(ConfigError::NotFound("host"))?;
+            let list: Vec<TunnelInput> = saved
+                .tunnels
+                .iter()
+                .filter(|t| t.id != tunnel_id)
+                .map(input_of)
+                .collect();
+            store.set_tunnels(&host_id, &list)?;
+            Ok(())
+        },
+        |result, cx| {
+            if let Err(e) = result {
+                crate::manage::notify_error(t("tunnels.notDeleted", "Tunnel not deleted"), &e, cx);
+            }
+        },
+        cx,
+    );
+}
+
+/// "· 2 tunnels" for the dashboard card while tunnels of the active environment listen.
+pub fn card_details(host_id: &str, cx: &App) -> Option<SharedString> {
+    let environment = AppModel::global(cx).read(cx).active_environment(host_id);
+    let n = Running::global(cx)?
+        .read(cx)
+        .listening_on(&connection_id(host_id, environment.as_deref()));
+    (n > 0).then(|| {
+        tf(
+            "tunnels.count",
+            "{count, plural, one {# tunnel} other {# tunnels}}",
+            &[("count", &n.to_string())],
+        )
+    })
+}
+
+/// The line the host delete confirmation adds when tunnels of these hosts run.
+pub fn delete_line(hosts: &HashSet<String>, cx: &App) -> String {
+    let n = Running::global(cx).map_or(0, |r| r.read(cx).listening_of(hosts));
+    if n == 0 {
+        return String::new();
+    }
+    format!(
+        " {}",
+        tf(
+            "tunnels.hostDeleteLine",
+            "{count, plural, one {# running tunnel will stop.} other {# running tunnels will stop.}}",
+            &[("count", &n.to_string())],
+        )
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn init_for_tests(cx: &mut App) -> Entity<Running> {
+    let running = cx.new(|cx| {
+        let mut running = Running::empty();
+        running.follow(cx);
+        running
+    });
+    cx.set_global(GlobalRunning(running.clone()));
+    running
+}
+
+#[cfg(test)]
+mod tests;

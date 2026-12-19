@@ -278,6 +278,7 @@ mod tests {
             auth: AuthMethod::Password {
                 password: Some("${missing_secret}".into()),
             },
+            tunnels: Vec::new(),
         }
     }
 
