@@ -1265,6 +1265,26 @@ impl<'a> Builder<'a> {
                 }
             }
         }
+        // An unchanged tunnel whose `${var}` target the imported variables move elsewhere.
+        let result = &self.result;
+        let moved: Vec<(String, String)> = result
+            .nodes
+            .iter()
+            .filter_map(Node::as_host)
+            .flat_map(|h| {
+                h.tunnels
+                    .iter()
+                    .filter(|t| t.start_at_connect && target_moved(local, result, h, t))
+                    .map(|t| (h.id.clone(), t.id.clone()))
+            })
+            .collect();
+        for (host, tunnel) in moved {
+            if let Some(Node::Host(h)) = self.result.nodes.iter_mut().find(|n| n.id() == host)
+                && let Some(t) = h.tunnels.iter_mut().find(|t| t.id == tunnel)
+            {
+                t.start_at_connect = false;
+            }
+        }
     }
 
     fn covered(&self, project_id: Option<&str>) -> bool {
@@ -2386,6 +2406,34 @@ fn group(item: &PlanItem) -> u8 {
         (Action::Skip, Reason::KeyFileMissing | Reason::KeyFileMismatch) => 5,
         (Action::Skip, _) => 4,
     }
+}
+
+/// Whether `t` of `host` resolves to another target with the variables of `after` than with
+/// those of `before`, under no environment or any environment of the host's project. An
+/// environment that exists on one side only compares against no environment layer: changed.
+fn target_moved(
+    before: &ConfigFile,
+    after: &ConfigFile,
+    host: &Host,
+    t: &crate::config::Tunnel,
+) -> bool {
+    use crate::vars::{Layers, resolve_forward};
+    fn project<'a>(cfg: &'a ConfigFile, id: Option<&str>) -> Option<&'a Project> {
+        id.and_then(|id| cfg.projects.iter().find(|p| p.id == id))
+    }
+    let id = host.project_id.as_deref();
+    let (old_project, new_project) = (project(before, id), project(after, id));
+    let mut envs: Vec<Option<&str>> = vec![None];
+    for p in [old_project, new_project].into_iter().flatten() {
+        envs.extend(p.environments.iter().map(|e| Some(e.id.as_str())));
+    }
+    envs.iter().any(|env| {
+        let at = |cfg: &ConfigFile, p: Option<&Project>| {
+            let e = p.and_then(|p| env.and_then(|id| p.environments.iter().find(|e| e.id == id)));
+            resolve_forward(t, Layers::of(cfg, p, e)).ok()
+        };
+        at(before, old_project) != at(after, new_project)
+    })
 }
 
 /// The result of importing `ctx.file` with `strategy` into `ctx.local`, and how it reads.

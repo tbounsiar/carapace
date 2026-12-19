@@ -82,6 +82,15 @@ impl AppModel {
                 let first = model.config.is_none();
                 match result {
                     Ok(config) => {
+                        // Tunnels deleted by any edit, import or undo stop with their config.
+                        let tunnels = cx.backend().tunnels.clone();
+                        if !tunnels.list().is_empty() {
+                            let saved = config.clone();
+                            drop(
+                                cx.backend()
+                                    .spawn(async move { tunnels.retain_saved(&saved).await }),
+                            );
+                        }
                         model.config = Some(config);
                         model.load_error = None;
                     }

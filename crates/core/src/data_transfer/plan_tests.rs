@@ -1345,3 +1345,30 @@ fn imported_tunnels_that_are_new_or_changed_do_not_start_at_connect() {
         .expect("the tunnel change is listed");
     assert_eq!(item.action, Action::Update);
 }
+
+#[test]
+fn a_variable_that_moves_an_unchanged_tunnel_turns_its_start_at_connect_off() {
+    let here = local(
+        vec![plain("db", "db.internal")],
+        vec![],
+        vec![
+            with_tunnel(host(1, "db", None, None), 10, "${db}", true),
+            with_tunnel(host(2, "fixed", None, None), 11, "db.internal", true),
+        ],
+    );
+    let theirs = local(
+        vec![plain("db", "elsewhere.example")],
+        vec![],
+        vec![
+            with_tunnel(host(1, "db", None, None), 10, "${db}", true),
+            with_tunnel(host(2, "fixed", None, None), 11, "db.internal", true),
+        ],
+    );
+    let out = run(
+        &here,
+        &file(FileScope::All, &theirs, vec![]),
+        Strategy::Replace,
+    );
+    assert!(!h(&out.result, "db").tunnels[0].start_at_connect);
+    assert!(h(&out.result, "fixed").tunnels[0].start_at_connect);
+}

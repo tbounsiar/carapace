@@ -340,22 +340,50 @@ impl Tunnels {
     /// returns, so a port in use fails here.
     pub async fn start(&self, ssh: &SshManager, forward: Forward) -> Result<(), TunnelError> {
         let k = key(&forward.connection_id, &forward.tunnel_id);
-        // Registered before the first await, so a stop issued while this start waits cancels it.
-        let token = {
-            let mut inner = self.lock();
-            inner.serial += 1;
-            let token = inner.serial;
-            inner
-                .pending
-                .insert(k.clone(), (token, forward.host_id.clone()));
-            token
-        };
+        let token = self.register(&k, &forward.host_id);
         let result = self.start_pending(ssh, forward, &k, token).await;
-        let mut inner = self.lock();
-        if inner.pending.get(&k).is_some_and(|(t, _)| *t == token) {
-            inner.pending.remove(&k);
-        }
+        self.unregister(&k, token);
         result
+    }
+
+    /// Resolves the saved tunnel and starts it. The start is registered before the store is
+    /// read, so a deletion is never missed: written before the read, the tunnel is not found;
+    /// written after it, [`Tunnels::retain_saved`] cancels the start.
+    pub async fn start_saved(
+        &self,
+        store: &ConfigStore,
+        ssh: &SshManager,
+        host_id: &str,
+        environment_id: Option<&str>,
+        tunnel_id: &str,
+    ) -> Result<(), CommandError> {
+        let k = key(&connection_id(host_id, environment_id), tunnel_id);
+        let token = self.register(&k, host_id);
+        let result = match resolve(store, host_id, environment_id, tunnel_id) {
+            Ok(forward) => self
+                .start_pending(ssh, forward, &k, token)
+                .await
+                .map_err(CommandError::from),
+            Err(e) => Err(e),
+        };
+        self.unregister(&k, token);
+        result
+    }
+
+    /// Registered before the first await, so a stop issued while a start waits cancels it.
+    fn register(&self, k: &Key, host_id: &str) -> u64 {
+        let mut inner = self.lock();
+        inner.serial += 1;
+        let token = inner.serial;
+        inner.pending.insert(k.clone(), (token, host_id.to_owned()));
+        token
+    }
+
+    fn unregister(&self, k: &Key, token: u64) {
+        let mut inner = self.lock();
+        if inner.pending.get(k).is_some_and(|(t, _)| *t == token) {
+            inner.pending.remove(k);
+        }
     }
 
     async fn start_pending(
@@ -440,17 +468,23 @@ impl Tunnels {
         }
     }
 
-    /// Stops every tunnel matching `pick` (by connection id and host id).
-    pub async fn stop_where(&self, pick: impl Fn(&str, &str) -> bool) {
+    /// Stops every tunnel, running or starting, matching `pick(connection id, host id, tunnel id)`.
+    pub async fn stop_where(&self, pick: impl Fn(&str, &str, &str) -> bool) {
         let removed: Vec<Entry> = {
             let mut inner = self.lock();
             inner
                 .pending
-                .retain(|(conn, _), (_, host)| !pick(conn, host));
+                .retain(|(conn, tunnel), (_, host)| !pick(conn, host, tunnel));
             let keys: Vec<Key> = inner
                 .entries
                 .iter()
-                .filter(|(_, e)| pick(&e.forward.connection_id, &e.forward.host_id))
+                .filter(|(_, e)| {
+                    pick(
+                        &e.forward.connection_id,
+                        &e.forward.host_id,
+                        &e.forward.tunnel_id,
+                    )
+                })
                 .map(|(k, _)| k.clone())
                 .collect();
             keys.iter()
@@ -468,7 +502,19 @@ impl Tunnels {
 
     /// Stops everything, at app exit.
     pub async fn shutdown(&self) {
-        self.stop_where(|_, _| true).await;
+        self.stop_where(|_, _, _| true).await;
+    }
+
+    /// Stops every tunnel, running or starting, that `config` no longer holds (deleted, or its
+    /// host deleted, by an edit, an import or an undo). A tunnel that is still saved keeps
+    /// running with the target it started with.
+    pub async fn retain_saved(&self, config: &crate::config::ConfigFile) {
+        self.stop_where(|_, host, tunnel| {
+            !config
+                .host(host)
+                .is_some_and(|h| h.tunnels.iter().any(|t| t.id == tunnel))
+        })
+        .await;
     }
 
     /// Called by the accept loop when it ends on its own.

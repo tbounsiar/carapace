@@ -31,6 +31,8 @@ pub struct Running {
     pending: HashMap<Key, Pending>,
     /// Start flows under way; replaced by the next start of the same row, dropped by a stop.
     starts: HashMap<Key, Task<()>>,
+    /// Numbers start-at-connect batches, so a later batch never drops an earlier one's task.
+    batches: u64,
     _watch: Task<()>,
 }
 
@@ -61,6 +63,7 @@ impl Running {
             statuses: Vec::new(),
             pending: HashMap::new(),
             starts: HashMap::new(),
+            batches: 0,
             _watch: Task::ready(()),
         }
     }
@@ -196,17 +199,18 @@ fn run_start(
         backend.tunnels.clone(),
     );
     let run = backend.spawn(async move {
-        let forward = tunnel::resolve(&store, &host_id, environment_id.as_deref(), &tunnel_id)?;
-        match tunnels.start(&ssh, forward).await {
-            Ok(()) => Ok(()),
-            Err(e) => {
-                let err = CommandError::from(e);
-                if err.code == "cancelled" {
-                    Ok(())
-                } else {
-                    Err(err)
-                }
-            }
+        match tunnels
+            .start_saved(
+                &store,
+                &ssh,
+                &host_id,
+                environment_id.as_deref(),
+                &tunnel_id,
+            )
+            .await
+        {
+            Err(err) if err.code != "cancelled" => Err(err),
+            _ => Ok(()),
         }
     });
     async move {
@@ -276,7 +280,7 @@ pub fn stop_on(host_id: String, connection: String, cx: &mut App) {
     let tunnels = cx.backend().tunnels.clone();
     drop(cx.backend().spawn(async move {
         tunnels
-            .stop_where(move |c, h| c == connection && h == host_id)
+            .stop_where(move |c, h, _| c == connection && h == host_id)
             .await
     }));
 }
@@ -296,7 +300,12 @@ pub fn start_at_connect(info: &ConnectionInfo, cx: &mut App) {
         .iter()
         .filter(|t| t.start_at_connect)
         .map(|t| t.id.clone())
-        .filter(|id| !running.read(cx).row(&info.connection_id, id).running())
+        .filter(|id| {
+            let r = running.read(cx);
+            // A manual Start that opened this connection is already starting the row.
+            !r.row(&info.connection_id, id).running()
+                && !r.starting(&(info.connection_id.clone(), id.clone()))
+        })
         .collect();
     if ids.is_empty() {
         return;
@@ -313,8 +322,9 @@ pub fn start_at_connect(info: &ConnectionInfo, cx: &mut App) {
         ));
     }
     let connection = info.connection_id.clone();
-    let task_key = (connection.clone(), String::new());
     running.update(cx, |r, cx| {
+        r.batches += 1;
+        let task_key = (connection.clone(), format!("#batch-{}", r.batches));
         let task = cx.spawn(async move |this, cx| {
             let results = futures::future::join_all(runs).await;
             let failed = results.iter().filter(|r| r.is_err()).count();
@@ -468,13 +478,6 @@ fn remove(host_id: String, tunnel_id: String, cx: &mut App) {
     let (store, tunnels) = (backend.store.clone(), backend.tunnels.clone());
     crate::manage::call(
         async move {
-            // Every instance, listening or ended, under any environment.
-            let (host, id) = (host_id.clone(), tunnel_id.clone());
-            for s in tunnels.list() {
-                if s.host_id == host && s.tunnel_id == id {
-                    tunnels.stop(&s.connection_id, &s.tunnel_id).await;
-                }
-            }
             let config = store.snapshot()?;
             let saved = config.host(&host_id).ok_or(ConfigError::NotFound("host"))?;
             let list: Vec<TunnelInput> = saved
@@ -484,6 +487,8 @@ fn remove(host_id: String, tunnel_id: String, cx: &mut App) {
                 .map(input_of)
                 .collect();
             store.set_tunnels(&host_id, &list)?;
+            // Every instance, listening, ended or still starting, under any environment.
+            tunnels.retain_saved(&store.snapshot()?).await;
             Ok(())
         },
         |result, cx| {

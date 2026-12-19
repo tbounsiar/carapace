@@ -327,7 +327,7 @@ async fn stop_where_picks_by_host() {
     let mut other = forward("t2", b, 9);
     other.host_id = "host-2".into();
     w.tunnels.start(&w.connected.manager, other).await.unwrap();
-    w.tunnels.stop_where(|_, host| host == "host-1").await;
+    w.tunnels.stop_where(|_, host, _| host == "host-1").await;
     let left = w.tunnels.list();
     assert_eq!(left.len(), 1);
     assert_eq!(left[0].tunnel_id, "t2");
@@ -535,4 +535,56 @@ fn a_saved_label_must_be_trimmed() {
             .snapshot()
             .is_err()
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn retain_saved_stops_tunnels_the_config_no_longer_holds() {
+    let w = world(74).await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = ConfigStore::new(dir.path().to_path_buf());
+    let host = store.create_host(None, None, &host_input("web")).unwrap();
+    let host = store
+        .set_tunnels(&host.id, &[tunnel_input(free_port(), "127.0.0.1", "9")])
+        .unwrap();
+    let saved = host.tunnels[0].clone();
+    let mut kept = forward(&saved.id, saved.local_port, 9);
+    kept.host_id = host.id.clone();
+    let gone = forward("not-saved", free_port(), 9);
+    w.tunnels.start(&w.connected.manager, kept).await.unwrap();
+    w.tunnels.start(&w.connected.manager, gone).await.unwrap();
+    w.tunnels.retain_saved(&store.snapshot().unwrap()).await;
+    let left = w.tunnels.list();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].tunnel_id, saved.id);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn start_saved_refuses_a_deleted_tunnel() {
+    let w = world(75).await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = ConfigStore::new(dir.path().to_path_buf());
+    let host = store.create_host(None, None, &host_input("web")).unwrap();
+    let e = w
+        .tunnels
+        .start_saved(&store, &w.connected.manager, &host.id, None, "nope")
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, "not_found");
+    // Not connected: the host's connection id is not the test server's.
+    let host = store
+        .set_tunnels(&host.id, &[tunnel_input(free_port(), "127.0.0.1", "9")])
+        .unwrap();
+    let e = w
+        .tunnels
+        .start_saved(
+            &store,
+            &w.connected.manager,
+            &host.id,
+            None,
+            &host.tunnels[0].id,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, "not_connected");
+    assert!(w.tunnels.list().is_empty());
 }
