@@ -82,6 +82,8 @@ pub const OWN_AREAS: &[&str] = &[
     "text",
     "theme",
     "transfer",
+    "tunnel",
+    "tunnels",
     "ui",
     "updates",
     "vars",

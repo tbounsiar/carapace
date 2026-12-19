@@ -7,7 +7,8 @@ pub use request::{
     Value, request_references, resolve_request,
 };
 pub use resolve::{
-    Layers, Level, Resolution, ResolveError, ResolvedAuth, ResolvedHost, SecretRef, resolve_host,
+    Layers, Level, Resolution, ResolveError, ResolvedAuth, ResolvedHost, SecretRef,
+    resolve_forward, resolve_host,
 };
 pub use template::{
     MAX_NAME_CHARS, MAX_TEMPLATE_CHARS, Segment, TemplateError, has_references, is_valid_name,

@@ -120,6 +120,8 @@ pub enum Field {
     Url,
     /// Query, headers, body, auth or settings of a request; `from` and `to` are empty.
     Definition,
+    /// The saved tunnels of a host; `from` and `to` are empty.
+    Tunnels,
 }
 
 /// Plain data only: names, raw templates, plain values, kinds.
@@ -1478,6 +1480,13 @@ impl<'a> Builder<'a> {
                     field: Field::Auth,
                     from: auth_view(&a.auth),
                     to: auth_view(&b.auth),
+                });
+            }
+            if a.tunnels != b.tunnels {
+                out.push(Change {
+                    field: Field::Tunnels,
+                    from: String::new().into(),
+                    to: String::new().into(),
                 });
             }
         }

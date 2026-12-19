@@ -50,6 +50,40 @@ pub struct Host {
     pub port: Template,
     pub username: Template,
     pub auth: AuthMethod,
+    /// Saved local port forwards. Absent in files written before tunnels existed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tunnels: Vec<Tunnel>,
+}
+
+/// A local port forward: `127.0.0.1:local_port` on this computer to `remote_host:remote_port`
+/// as seen from the SSH server. The bind address is fixed on purpose. `id` is unique within
+/// its host only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Tunnel {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    pub local_port: u16,
+    pub remote_host: Template,
+    pub remote_port: Template,
+    #[serde(default)]
+    pub start_at_connect: bool,
+}
+
+/// A tunnel as edited: `id` keeps a saved tunnel's id, `None` makes a new one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TunnelInput {
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub label: Option<String>,
+    pub local_port: u16,
+    pub remote_host: Template,
+    pub remote_port: Template,
+    #[serde(default)]
+    pub start_at_connect: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

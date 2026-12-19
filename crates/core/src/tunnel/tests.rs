@@ -1,0 +1,495 @@
+use std::time::Duration;
+
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+
+use super::*;
+use crate::config::model::AuthMethod;
+use crate::config::{
+    EnvironmentKind, HostInput, TunnelInput, Variable, VariableKind, VariableScope,
+};
+use crate::ssh::test_server::{Connected, TestServer, manager_for, start_server};
+
+/// A port nothing listens on right now.
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+/// A TCP server on 127.0.0.1 that echoes what it reads.
+async fn echo_server() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let (mut r, mut w) = s.split();
+                let _ = tokio::io::copy(&mut r, &mut w).await;
+            });
+        }
+    });
+    port
+}
+
+struct World {
+    server: TestServer,
+    connected: Connected,
+    tunnels: Tunnels,
+}
+
+async fn world(seed: u8) -> World {
+    let server = start_server(seed).await;
+    let connected = manager_for(&server, "conn-1");
+    connected.connect().await.unwrap();
+    World {
+        server,
+        connected,
+        tunnels: Tunnels::default(),
+    }
+}
+
+fn forward(tunnel: &str, local_port: u16, remote_port: u16) -> Forward {
+    Forward {
+        connection_id: "conn-1".into(),
+        host_id: "host-1".into(),
+        tunnel_id: tunnel.into(),
+        local_port,
+        remote_host: "127.0.0.1".into(),
+        remote_port,
+        host_name: "web".into(),
+        tunnel_name: format!("localhost:{local_port}"),
+    }
+}
+
+async fn wait_until(what: &str, mut f: impl FnMut() -> bool) {
+    for _ in 0..200 {
+        if f() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("timed out waiting for {what}");
+}
+
+async fn round_trip(port: u16, payload: &[u8]) -> Vec<u8> {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    s.write_all(payload).await.unwrap();
+    let mut got = vec![0u8; payload.len()];
+    tokio::time::timeout(Duration::from_secs(10), s.read_exact(&mut got))
+        .await
+        .unwrap()
+        .unwrap();
+    got
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn carries_bytes_both_ways_and_counts_them() {
+    let w = world(61).await;
+    let target = echo_server().await;
+    let port = free_port();
+    w.tunnels
+        .start(&w.connected.manager, forward("t1", port, target))
+        .await
+        .unwrap();
+    assert_eq!(round_trip(port, b"hello tunnel").await, b"hello tunnel");
+    let status = w.tunnels.list();
+    assert_eq!(status.len(), 1);
+    assert_eq!(status[0].state, State::Listening);
+    assert_eq!(status[0].bytes_out, 12);
+    assert_eq!(status[0].bytes_in, 12);
+    assert_eq!(status[0].target, format!("127.0.0.1:{target}"));
+    assert_eq!(
+        w.server.forwards(),
+        vec![format!("127.0.0.1:{target}")],
+        "one channel per client"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn several_clients_at_once() {
+    let w = world(62).await;
+    let target = echo_server().await;
+    let port = free_port();
+    w.tunnels
+        .start(&w.connected.manager, forward("t1", port, target))
+        .await
+        .unwrap();
+    let mut joins = Vec::new();
+    for i in 0..8u8 {
+        joins.push(tokio::spawn(async move {
+            let payload = vec![i; 50_000];
+            assert_eq!(round_trip(port, &payload).await, payload);
+        }));
+    }
+    for j in joins {
+        j.await.unwrap();
+    }
+    assert_eq!(w.tunnels.list()[0].bytes_out, 400_000);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_frees_the_port_and_closes_clients() {
+    let w = world(63).await;
+    let target = echo_server().await;
+    let port = free_port();
+    w.tunnels
+        .start(&w.connected.manager, forward("t1", port, target))
+        .await
+        .unwrap();
+    let mut held = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    held.write_all(b"x").await.unwrap();
+    let mut one = [0u8; 1];
+    held.read_exact(&mut one).await.unwrap();
+    wait_until("one open client", || w.tunnels.list()[0].open == 1).await;
+    w.tunnels.stop("conn-1", "t1").await;
+    assert!(w.tunnels.list().is_empty());
+    let mut rest = Vec::new();
+    let read = tokio::time::timeout(Duration::from_secs(5), held.read_to_end(&mut rest)).await;
+    assert!(read.is_ok(), "the client socket is closed by the stop");
+    std::net::TcpListener::bind(("127.0.0.1", port)).expect("port free after stop");
+    // A restart on the same port works at once.
+    w.tunnels
+        .start(&w.connected.manager, forward("t1", port, target))
+        .await
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_port_taken_outside_the_app_is_refused() {
+    let w = world(64).await;
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = taken.local_addr().unwrap().port();
+    let e = w
+        .tunnels
+        .start(&w.connected.manager, forward("t1", port, 9))
+        .await
+        .unwrap_err();
+    assert_eq!(e, TunnelError::PortInUse { port });
+    assert_eq!(CommandError::from(e).code, "port_in_use");
+    assert!(w.tunnels.list().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_port_another_program_listens_on_for_every_address_is_refused() {
+    let w = world(65).await;
+    let taken = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
+    let port = taken.local_addr().unwrap().port();
+    let e = w
+        .tunnels
+        .start(&w.connected.manager, forward("t1", port, 9))
+        .await
+        .unwrap_err();
+    assert_eq!(e, TunnelError::PortInUse { port });
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_port_used_by_another_tunnel_names_it() {
+    let w = world(66).await;
+    let port = free_port();
+    w.tunnels
+        .start(&w.connected.manager, forward("t1", port, 9))
+        .await
+        .unwrap();
+    let e = w
+        .tunnels
+        .start(&w.connected.manager, forward("t2", port, 9))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        e,
+        TunnelError::PortUsedByTunnel {
+            port,
+            tunnel: format!("localhost:{port}"),
+            host: "web".into()
+        }
+    );
+    let again = w
+        .tunnels
+        .start(&w.connected.manager, forward("t1", port, 9))
+        .await
+        .unwrap_err();
+    assert_eq!(again, TunnelError::AlreadyRunning);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn not_connected_is_refused_before_binding() {
+    let w = world(67).await;
+    let mut f = forward("t1", free_port(), 9);
+    f.connection_id = "other".into();
+    let e = w.tunnels.start(&w.connected.manager, f).await.unwrap_err();
+    assert_eq!(e, TunnelError::NotConnected { host: "web".into() });
+    assert_eq!(CommandError::from(e).code, "not_connected");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_refusing_forwarding_ends_the_tunnel() {
+    let w = world(68).await;
+    w.server
+        .refuse_forwarding(Some(russh::ChannelOpenFailure::AdministrativelyProhibited));
+    let port = free_port();
+    w.tunnels
+        .start(&w.connected.manager, forward("t1", port, 9))
+        .await
+        .unwrap();
+    let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let mut rest = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_secs(5), s.read_to_end(&mut rest)).await;
+    wait_until("refused", || {
+        w.tunnels.list()[0].state == State::Ended(Ended::Refused)
+    })
+    .await;
+    std::net::TcpListener::bind(("127.0.0.1", port)).expect("port free after a refusal");
+    // Ended tunnels keep their status until started again or stopped.
+    w.server.refuse_forwarding(None);
+    w.tunnels
+        .start(&w.connected.manager, forward("t1", port, 9))
+        .await
+        .unwrap();
+    assert_eq!(w.tunnels.list()[0].state, State::Listening);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unreachable_target_keeps_listening_with_a_fault() {
+    let w = world(69).await;
+    w.server
+        .refuse_forwarding(Some(russh::ChannelOpenFailure::ConnectFailed));
+    let target = echo_server().await;
+    let port = free_port();
+    w.tunnels
+        .start(&w.connected.manager, forward("t1", port, target))
+        .await
+        .unwrap();
+    let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let mut rest = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_secs(5), s.read_to_end(&mut rest)).await;
+    wait_until("fault", || {
+        w.tunnels.list()[0].fault == Some(Fault::Unreachable)
+    })
+    .await;
+    assert_eq!(w.tunnels.list()[0].state, State::Listening);
+    w.server.refuse_forwarding(None);
+    assert_eq!(round_trip(port, b"ok").await, b"ok");
+    wait_until("fault cleared", || w.tunnels.list()[0].fault.is_none()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_closed_connection_ends_its_tunnels() {
+    let w = world(70).await;
+    let target = echo_server().await;
+    let port = free_port();
+    w.tunnels
+        .start(&w.connected.manager, forward("t1", port, target))
+        .await
+        .unwrap();
+    let mut changes = w.tunnels.subscribe();
+    changes.mark_unchanged();
+    w.connected.manager.disconnect("conn-1").await.unwrap();
+    wait_until("ended", || {
+        w.tunnels
+            .list()
+            .first()
+            .is_some_and(|s| s.state == State::Ended(Ended::ConnectionClosed))
+    })
+    .await;
+    assert!(changes.has_changed().unwrap());
+    std::net::TcpListener::bind(("127.0.0.1", port))
+        .expect("port free after the connection closed");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_drop_ends_its_tunnels() {
+    let w = world(71).await;
+    let port = free_port();
+    w.tunnels
+        .start(&w.connected.manager, forward("t1", port, 9))
+        .await
+        .unwrap();
+    // The test server only tracks clients that opened a session channel.
+    let _session = w.connected.manager.open_channel("conn-1").await.unwrap();
+    w.server.drop_clients().await;
+    wait_until("ended", || {
+        w.tunnels.list()[0].state == State::Ended(Ended::ConnectionClosed)
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_where_picks_by_host() {
+    let w = world(72).await;
+    let (a, b) = (free_port(), free_port());
+    w.tunnels
+        .start(&w.connected.manager, forward("t1", a, 9))
+        .await
+        .unwrap();
+    let mut other = forward("t2", b, 9);
+    other.host_id = "host-2".into();
+    w.tunnels.start(&w.connected.manager, other).await.unwrap();
+    w.tunnels.stop_where(|_, host| host == "host-1").await;
+    let left = w.tunnels.list();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].tunnel_id, "t2");
+    w.tunnels.shutdown().await;
+    assert!(w.tunnels.list().is_empty());
+}
+
+fn host_input(name: &str) -> HostInput {
+    HostInput {
+        name: name.into(),
+        hostname: "example.com".into(),
+        port: "22".into(),
+        username: "me".into(),
+        auth: AuthMethod::Agent,
+    }
+}
+
+fn tunnel_input(local_port: u16, remote_host: &str, remote_port: &str) -> TunnelInput {
+    TunnelInput {
+        id: None,
+        label: None,
+        local_port,
+        remote_host: remote_host.into(),
+        remote_port: remote_port.into(),
+        start_at_connect: false,
+    }
+}
+
+#[test]
+fn resolves_with_the_environment_layer() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ConfigStore::new(dir.path().to_path_buf());
+    let project = store.create_project("Shop").unwrap();
+    let env = store
+        .create_environment(&project.id, "staging", EnvironmentKind::Staging)
+        .unwrap();
+    let plain = |name: &str, value: &str| Variable {
+        name: name.into(),
+        kind: VariableKind::Plain,
+        value: Some(value.into()),
+    };
+    let project_scope = VariableScope::Project {
+        project_id: project.id.clone(),
+    };
+    store
+        .set_variables(&project_scope, &[plain("db", "db.internal")])
+        .unwrap();
+    let env_scope = VariableScope::Environment {
+        project_id: project.id.clone(),
+        environment_id: env.id.clone(),
+    };
+    store
+        .set_variables(&env_scope, &[plain("db_port", "6432")])
+        .unwrap();
+    let host = store
+        .create_host(Some(&project.id), None, &host_input("db-1"))
+        .unwrap();
+    let mut labelled = tunnel_input(15432, "${db}", "${db_port}");
+    labelled.label = Some("  Postgres ".into());
+    labelled.start_at_connect = true;
+    let host = store
+        .set_tunnels(
+            &host.id,
+            &[labelled, tunnel_input(18080, "localhost", "8080")],
+        )
+        .unwrap();
+    let id = host.tunnels[0].id.clone();
+    assert_eq!(host.tunnels[0].label.as_deref(), Some("Postgres"));
+
+    let f = resolve(&store, &host.id, Some(&env.id), &id).unwrap();
+    assert_eq!(
+        (f.remote_host.as_str(), f.remote_port, f.local_port),
+        ("db.internal", 6432, 15432)
+    );
+    assert_eq!(f.connection_id, connection_id(&host.id, Some(&env.id)));
+    assert_eq!(f.tunnel_name, "Postgres");
+
+    let missing = resolve(&store, &host.id, None, &id).unwrap_err();
+    assert_eq!(missing.code, "missing_variables");
+    let gone = resolve(&store, &host.id, None, "nope").unwrap_err();
+    assert_eq!(gone.code, "not_found");
+    assert_eq!(autostart(&store, &host.id), vec![id]);
+}
+
+#[test]
+fn set_tunnels_keeps_ids_and_checks_ports() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ConfigStore::new(dir.path().to_path_buf());
+    let host = store.create_host(None, None, &host_input("h")).unwrap();
+    let saved = store
+        .set_tunnels(&host.id, &[tunnel_input(2000, "localhost", "80")])
+        .unwrap();
+    let id = saved.tunnels[0].id.clone();
+    let mut kept = tunnel_input(2001, "localhost", "81");
+    kept.id = Some(id.clone());
+    let mut foreign = tunnel_input(2002, "localhost", "82");
+    let foreign_id = uuid::Uuid::new_v4().to_string();
+    foreign.id = Some(foreign_id.clone());
+    let after = store.set_tunnels(&host.id, &[kept, foreign]).unwrap();
+    assert_eq!(after.tunnels[0].id, id, "an existing id is kept");
+    assert_ne!(
+        after.tunnels[1].id, foreign_id,
+        "an id the host does not have is replaced"
+    );
+    let dup = store
+        .set_tunnels(
+            &host.id,
+            &[
+                tunnel_input(3000, "localhost", "80"),
+                tunnel_input(3000, "localhost", "81"),
+            ],
+        )
+        .unwrap_err();
+    assert!(matches!(dup, crate::config::ConfigError::InvalidInput(_)));
+    for bad in [
+        tunnel_input(0, "localhost", "80"),
+        tunnel_input(3000, "bad host", "80"),
+        tunnel_input(3000, "localhost", "70000"),
+        tunnel_input(3000, "${unclosed", "80"),
+    ] {
+        assert!(store.set_tunnels(&host.id, &[bad]).is_err());
+    }
+    let mut long = tunnel_input(3000, "localhost", "80");
+    long.label = Some("x".repeat(65));
+    assert!(store.set_tunnels(&host.id, &[long]).is_err());
+    let many: Vec<_> = (0..33)
+        .map(|i| tunnel_input(4000 + i, "localhost", "80"))
+        .collect();
+    assert!(store.set_tunnels(&host.id, &many).is_err());
+    // Reloaded from disk unchanged.
+    let reread = ConfigStore::new(dir.path().to_path_buf())
+        .snapshot()
+        .unwrap();
+    assert_eq!(reread.host(&host.id).unwrap().tunnels, after.tunnels);
+}
+
+#[test]
+fn hosts_without_tunnels_write_no_field() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ConfigStore::new(dir.path().to_path_buf());
+    store.create_host(None, None, &host_input("h")).unwrap();
+    let raw = std::fs::read_to_string(dir.path().join("data.json")).unwrap();
+    assert!(!raw.contains("tunnels"));
+}
+
+#[test]
+fn a_file_with_a_bad_tunnel_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ConfigStore::new(dir.path().to_path_buf());
+    let host = store.create_host(None, None, &host_input("h")).unwrap();
+    store
+        .set_tunnels(&host.id, &[tunnel_input(2000, "localhost", "80")])
+        .unwrap();
+    let path = dir.path().join("data.json");
+    let raw = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(
+        &path,
+        raw.replace("\"localPort\": 2000", "\"localPort\": 0"),
+    )
+    .unwrap();
+    let e = ConfigStore::new(dir.path().to_path_buf())
+        .snapshot()
+        .unwrap_err();
+    assert!(matches!(e, crate::config::ConfigError::Corrupt));
+}

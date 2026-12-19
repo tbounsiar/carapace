@@ -4,7 +4,7 @@ use std::path::{Component, Path, Prefix};
 use uuid::Uuid;
 
 use super::model::{
-    AuthMethod, ConfigFile, HostInput, Node, Project, Template, Variable, VariableKind,
+    AuthMethod, ConfigFile, HostInput, Node, Project, Template, TunnelInput, Variable, VariableKind,
 };
 use super::store::ConfigError;
 use crate::text;
@@ -221,6 +221,114 @@ pub fn host(input: &HostInput) -> Result<ValidHost, ConfigError> {
         username: input.username.clone(),
         auth: input.auth.clone(),
     })
+}
+
+/// At most this many saved tunnels per host.
+pub const MAX_TUNNELS: usize = 32;
+pub const MAX_TUNNEL_LABEL_CHARS: usize = 64;
+
+/// A tunnel's label: trimmed, empty is none.
+fn tunnel_label(raw: Option<&str>) -> Result<Option<String>, ConfigError> {
+    let Some(label) = raw.map(str::trim).filter(|l| !l.is_empty()) else {
+        return Ok(None);
+    };
+    if label.chars().count() > MAX_TUNNEL_LABEL_CHARS || label.chars().any(char::is_control) {
+        return Err(invalid(text!(
+            "errors.config.tunnelLabel",
+            "a tunnel label must be 1 to {max} characters without control characters",
+            max = MAX_TUNNEL_LABEL_CHARS
+        )));
+    }
+    Ok(Some(label.to_owned()))
+}
+
+fn tunnel_count(n: usize) -> Result<(), ConfigError> {
+    if n > MAX_TUNNELS {
+        return Err(invalid(text!(
+            "errors.config.tooManyTunnels",
+            "a host holds at most {max} tunnels",
+            max = MAX_TUNNELS
+        )));
+    }
+    Ok(())
+}
+
+fn local_port(port: u16) -> Result<(), ConfigError> {
+    if port == 0 {
+        return Err(invalid(text!(
+            "errors.config.portRange",
+            "port must be between {min} and {max}",
+            min = 1,
+            max = 65535
+        )));
+    }
+    Ok(())
+}
+
+fn tunnel_ports_unique(ports: impl Iterator<Item = u16>) -> Result<(), ConfigError> {
+    let mut seen = HashSet::new();
+    for port in ports {
+        if !seen.insert(port) {
+            return Err(invalid(text!(
+                "errors.config.tunnelPortTwice",
+                "local port {port} is used by two tunnels of this host",
+                port = port
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The tunnels of a host as edited, with their labels trimmed. Ids are assigned by the store.
+pub fn tunnels(input: &[TunnelInput]) -> Result<Vec<TunnelInput>, ConfigError> {
+    tunnel_count(input.len())?;
+    let mut out = Vec::with_capacity(input.len());
+    for t in input {
+        local_port(t.local_port)?;
+        plain_field(&t.remote_host, "remote host", hostname)?;
+        plain_field(&t.remote_port, "remote port", |v| port(v).map(|_| ()))?;
+        if let Some(id) = &t.id
+            && !is_canonical_id(id)
+        {
+            return Err(invalid(text!(
+                "errors.config.structureIdNotCanonical",
+                "an id is not a canonical UUID"
+            )));
+        }
+        out.push(TunnelInput {
+            label: tunnel_label(t.label.as_deref())?,
+            ..t.clone()
+        });
+    }
+    tunnel_ports_unique(out.iter().map(|t| t.local_port))?;
+    Ok(out)
+}
+
+/// The saved tunnels of a loaded or imported host: the same rules as an edit, and ids canonical
+/// and unique within the host.
+pub fn saved_tunnels(host: &crate::config::model::Host) -> Result<(), ConfigError> {
+    let inputs: Vec<TunnelInput> = host
+        .tunnels
+        .iter()
+        .map(|t| TunnelInput {
+            id: Some(t.id.clone()),
+            label: t.label.clone(),
+            local_port: t.local_port,
+            remote_host: t.remote_host.clone(),
+            remote_port: t.remote_port.clone(),
+            start_at_connect: t.start_at_connect,
+        })
+        .collect();
+    tunnels(&inputs)?;
+    let mut ids = HashSet::new();
+    if let Some(t) = host.tunnels.iter().find(|t| !ids.insert(t.id.as_str())) {
+        return Err(invalid(text!(
+            "errors.config.structureIdTwice",
+            "id {id} is used twice",
+            id = t.id.as_str()
+        )));
+    }
+    Ok(())
 }
 
 /// Limits of a stored request definition.
@@ -515,6 +623,9 @@ pub(crate) fn structure(cfg: &ConfigFile) -> Result<(), Text> {
     let projects: HashSet<&str> = cfg.projects.iter().map(|p| p.id.as_str()).collect();
     for n in &cfg.nodes {
         add(n.id())?;
+        if let Some(h) = n.as_host() {
+            saved_tunnels(h).map_err(|e| crate::text::Localized::text(&e))?;
+        }
     }
     let by_id: HashMap<&str, &Node> = cfg.nodes.iter().map(|n| (n.id(), n)).collect();
     let invalid_parent = |id: &str| {

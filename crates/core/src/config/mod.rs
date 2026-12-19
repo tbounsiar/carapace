@@ -13,7 +13,7 @@ pub use migrate::{LegacyProject, MigrationPlan};
 pub use model::{
     AnalyticsSettings, Category, CategoryChoice, CategoryChoices, ConfigFile, Consent, EditorMode,
     Environment, EnvironmentKind, ExternalEditor, Host, HostInput, KeyAlgorithm, KeyEntry,
-    KeyOrigin, Node, Project, Variable, VariableKind, VariableScope,
+    KeyOrigin, Node, Project, Tunnel, TunnelInput, Variable, VariableKind, VariableScope,
 };
 #[cfg(test)]
 pub use settings::UpdateSettings;

@@ -727,6 +727,9 @@ fn check_nodes(file: &DataFile, out: &mut Messages) {
                 if let Err(e) = validate::host(&input) {
                     out.push(item_error(who, e));
                 }
+                if let Err(e) = validate::saved_tunnels(h) {
+                    out.push(item_error(who, e));
+                }
             }
             Node::Request(r) => {
                 let key = (r.project_id.as_deref(), r.parent_id.as_deref());
