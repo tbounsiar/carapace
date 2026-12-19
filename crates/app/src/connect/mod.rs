@@ -47,6 +47,7 @@ pub fn connect(
 ) -> Task<Result<ConnectionInfo, CommandError>> {
     let connections = Connections::global(cx);
     let id = connection_id(&host_id, environment_id.as_deref());
+    let began = std::time::Instant::now();
     if let Some(c) = &connections {
         c.update(cx, |c, cx| {
             c.update_registry(cx, |r| r.start(&host_id, environment_id.as_deref()))
@@ -81,7 +82,7 @@ pub fn connect(
             });
             if fresh {
                 let info = info.clone();
-                let _ = cx.update(|_, cx| crate::tunnels::start_at_connect(&info, cx));
+                let _ = cx.update(|_, cx| crate::tunnels::start_at_connect(&info, began, cx));
             }
         }
         result

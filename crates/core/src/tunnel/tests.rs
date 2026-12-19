@@ -566,7 +566,7 @@ async fn start_saved_refuses_a_deleted_tunnel() {
     let host = store.create_host(None, None, &host_input("web")).unwrap();
     let e = w
         .tunnels
-        .start_saved(&store, &w.connected.manager, &host.id, None, "nope")
+        .start_saved(&store, &w.connected.manager, &host.id, None, "nope", None)
         .await
         .unwrap_err();
     assert_eq!(e.code, "not_found");
@@ -582,9 +582,41 @@ async fn start_saved_refuses_a_deleted_tunnel() {
             &host.id,
             None,
             &host.tunnels[0].id,
+            None,
         )
         .await
         .unwrap_err();
     assert_eq!(e.code, "not_connected");
     assert!(w.tunnels.list().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_called_after_the_start_was_asked_cancels_it_even_when_it_runs_first() {
+    let server = start_server(76).await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = ConfigStore::new(dir.path().to_path_buf());
+    let host = store.create_host(None, None, &host_input("web")).unwrap();
+    let host = store
+        .set_tunnels(&host.id, &[tunnel_input(free_port(), "127.0.0.1", "9")])
+        .unwrap();
+    let connected = manager_for(&server, &host.id);
+    connected.connect().await.unwrap();
+    let tunnels = Tunnels::default();
+    let id = host.tunnels[0].id.clone();
+    let since = tunnels.epoch(&host.id, &id);
+    // The stop runs to completion before the start even begins.
+    tunnels.stop(&host.id, &id).await;
+    let e = tunnels
+        .start_saved(&store, &connected.manager, &host.id, None, &id, Some(since))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, "cancelled");
+    assert!(tunnels.is_idle());
+    // A start asked after the stop runs.
+    let since = tunnels.epoch(&host.id, &id);
+    tunnels
+        .start_saved(&store, &connected.manager, &host.id, None, &id, Some(since))
+        .await
+        .unwrap();
+    assert!(!tunnels.is_idle());
 }

@@ -246,7 +246,7 @@ fn at_connect_and_delete_rewrite_the_saved_list(cx: &mut TestAppContext) {
 fn a_tunnel_does_not_start_without_its_connection(cx: &mut TestAppContext) {
     let (f, cx) = setup(cx);
     let tunnel = host(cx, &f.host_id).tunnels[0].id.clone();
-    let run = cx.update(|_, cx| super::run_start(f.host_id.clone(), None, tunnel, cx));
+    let run = cx.update(|_, cx| super::run_start(f.host_id.clone(), None, tunnel, None, cx));
     let task = cx.spawn(async move |_| run.await);
     wait(cx, |_| true);
     let result = cx.foreground_executor().block_test(task);
@@ -303,4 +303,14 @@ fn the_tab_renders_its_rows_and_its_empty_state(cx: &mut TestAppContext) {
         assert!(window.try_find("tunnels-add").is_none());
     })
     .unwrap();
+}
+
+#[test]
+fn a_row_stopped_while_the_connect_ran_is_not_started_at_connect() {
+    let began = std::time::Instant::now();
+    assert!(!super::stopped_during(None, began));
+    let before = began - std::time::Duration::from_secs(1);
+    assert!(!super::stopped_during(Some(&before), began));
+    let after = began + std::time::Duration::from_millis(1);
+    assert!(super::stopped_during(Some(&after), began));
 }

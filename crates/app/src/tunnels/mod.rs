@@ -31,6 +31,9 @@ pub struct Running {
     pending: HashMap<Key, Pending>,
     /// Start flows under way; replaced by the next start of the same row, dropped by a stop.
     starts: HashMap<Key, Task<()>>,
+    /// When the user last stopped each row: a connect that began before that does not start
+    /// the row at connect.
+    stopped_at: HashMap<Key, std::time::Instant>,
     /// Numbers start-at-connect batches, so a later batch never drops an earlier one's task.
     batches: u64,
     _watch: Task<()>,
@@ -63,6 +66,7 @@ impl Running {
             statuses: Vec::new(),
             pending: HashMap::new(),
             starts: HashMap::new(),
+            stopped_at: HashMap::new(),
             batches: 0,
             _watch: Task::ready(()),
         }
@@ -159,6 +163,11 @@ impl Running {
     }
 }
 
+/// Whether the user stopped a row after a connect that began at `began`.
+fn stopped_during(stopped: Option<&std::time::Instant>, began: std::time::Instant) -> bool {
+    stopped.is_some_and(|at| *at >= began)
+}
+
 /// The text a failed start leaves on its row.
 fn start_failure(err: &CommandError) -> SharedString {
     match crate::connect::prompts::missing_names(err) {
@@ -190,6 +199,7 @@ fn run_start(
     host_id: String,
     environment_id: Option<String>,
     tunnel_id: String,
+    since: Option<u64>,
     cx: &App,
 ) -> impl std::future::Future<Output = Result<(), CommandError>> + use<> {
     let backend = cx.backend();
@@ -206,6 +216,7 @@ fn run_start(
                 &host_id,
                 environment_id.as_deref(),
                 &tunnel_id,
+                since,
             )
             .await
         {
@@ -233,6 +244,8 @@ pub fn start(host_id: String, tunnel_id: String, window: &mut Window, cx: &mut A
     if running.read(cx).starting(&key) {
         return;
     }
+    // Taken now: a Stop clicked after this, even if its task runs first, cancels the start.
+    let since = Some(cx.backend().tunnels.epoch(&key.0, &key.1));
     running.update(cx, |r, cx| {
         r.set_pending(key.clone(), Some(Pending::Starting), cx)
     });
@@ -243,8 +256,8 @@ pub fn start(host_id: String, tunnel_id: String, window: &mut Window, cx: &mut A
         let task = cx.spawn(async move |this, cx| {
             let outcome = match connecting.await {
                 Ok(_) => {
-                    let run =
-                        cx.update(|cx| run_start(host_id.clone(), environment, tunnel_id, cx));
+                    let run = cx
+                        .update(|cx| run_start(host_id.clone(), environment, tunnel_id, since, cx));
                     run.await.map_err(|e| start_failure(&e))
                 }
                 // The connect flow has told the user why.
@@ -265,14 +278,13 @@ pub fn stop(connection_id: String, tunnel_id: String, cx: &mut App) {
         running.update(cx, |r, cx| {
             let key = (connection_id.clone(), tunnel_id.clone());
             r.starts.remove(&key);
+            r.stopped_at.insert(key.clone(), std::time::Instant::now());
             r.set_pending(key, None, cx);
         });
     }
-    let tunnels = cx.backend().tunnels.clone();
-    drop(
-        cx.backend()
-            .spawn(async move { tunnels.stop(&connection_id, &tunnel_id).await }),
-    );
+    // Called here, not in the task: the call itself cancels starts asked before it.
+    let stopping = cx.backend().tunnels.stop(&connection_id, &tunnel_id);
+    drop(cx.backend().spawn(stopping));
 }
 
 /// Stops every tunnel of `host_id` running on `connection`.
@@ -287,7 +299,7 @@ pub fn stop_on(host_id: String, connection: String, cx: &mut App) {
 
 /// After a connection the user opened: starts the host's "start at connect" tunnels on it.
 /// Failures show on their rows and in one notification; successes stay silent.
-pub fn start_at_connect(info: &ConnectionInfo, cx: &mut App) {
+pub fn start_at_connect(info: &ConnectionInfo, began: std::time::Instant, cx: &mut App) {
     let Some(running) = Running::global(cx) else {
         return;
     };
@@ -302,9 +314,12 @@ pub fn start_at_connect(info: &ConnectionInfo, cx: &mut App) {
         .map(|t| t.id.clone())
         .filter(|id| {
             let r = running.read(cx);
-            // A manual Start that opened this connection is already starting the row.
+            let key = (info.connection_id.clone(), id.clone());
+            // A manual Start that opened this connection is already starting the row, and a
+            // row the user stopped while this connect ran stays stopped.
             !r.row(&info.connection_id, id).running()
-                && !r.starting(&(info.connection_id.clone(), id.clone()))
+                && !r.starting(&key)
+                && !stopped_during(r.stopped_at.get(&key), began)
         })
         .collect();
     if ids.is_empty() {
@@ -314,10 +329,12 @@ pub fn start_at_connect(info: &ConnectionInfo, cx: &mut App) {
     for id in &ids {
         let key = (info.connection_id.clone(), id.clone());
         running.update(cx, |r, cx| r.set_pending(key, Some(Pending::Starting), cx));
+        let since = Some(cx.backend().tunnels.epoch(&info.connection_id, id));
         runs.push(run_start(
             info.host_id.clone(),
             info.environment_id.clone(),
             id.clone(),
+            since,
             cx,
         ));
     }
@@ -375,7 +392,7 @@ pub fn input_of(t: &Tunnel) -> TunnelInput {
 /// reloads the model.
 pub fn edit(
     host_id: String,
-    change: impl FnOnce(&mut Vec<TunnelInput>) + Send + 'static,
+    change: impl FnOnce(&mut Vec<TunnelInput>) -> Result<(), ConfigError> + Send + 'static,
     then: impl FnOnce(Result<(), CommandError>, &mut App) + 'static,
     cx: &mut App,
 ) {
@@ -385,7 +402,7 @@ pub fn edit(
             let config = store.snapshot()?;
             let host = config.host(&host_id).ok_or(ConfigError::NotFound("host"))?;
             let mut list: Vec<TunnelInput> = host.tunnels.iter().map(input_of).collect();
-            change(&mut list);
+            change(&mut list)?;
             store.set_tunnels(&host_id, &list)?;
             Ok(())
         },
@@ -405,6 +422,7 @@ pub fn set_at_connect(host_id: String, tunnel_id: String, on: bool, cx: &mut App
             {
                 t.start_at_connect = on;
             }
+            Ok(())
         },
         |result, cx| {
             if let Err(e) = result {

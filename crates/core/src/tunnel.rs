@@ -275,6 +275,8 @@ struct Inner {
     entries: HashMap<Key, Entry>,
     /// Starts waiting for their session: token and host id.
     pending: HashMap<Key, (u64, String)>,
+    /// Bumped by every `stop` of a key, when `stop` is called (not when it runs).
+    epochs: HashMap<Key, u64>,
     serial: u64,
 }
 
@@ -341,14 +343,16 @@ impl Tunnels {
     pub async fn start(&self, ssh: &SshManager, forward: Forward) -> Result<(), TunnelError> {
         let k = key(&forward.connection_id, &forward.tunnel_id);
         let token = self.register(&k, &forward.host_id);
-        let result = self.start_pending(ssh, forward, &k, token).await;
+        let result = self.start_pending(ssh, forward, &k, token, None).await;
         self.unregister(&k, token);
         result
     }
 
     /// Resolves the saved tunnel and starts it. The start is registered before the store is
     /// read, so a deletion is never missed: written before the read, the tunnel is not found;
-    /// written after it, [`Tunnels::retain_saved`] cancels the start.
+    /// written after it, [`Tunnels::retain_saved`] cancels the start. `since` is the key's
+    /// [`Tunnels::epoch`] when the user asked to start: a `stop` called after that cancels the
+    /// start even when it ran first.
     pub async fn start_saved(
         &self,
         store: &ConfigStore,
@@ -356,12 +360,13 @@ impl Tunnels {
         host_id: &str,
         environment_id: Option<&str>,
         tunnel_id: &str,
+        since: Option<u64>,
     ) -> Result<(), CommandError> {
         let k = key(&connection_id(host_id, environment_id), tunnel_id);
         let token = self.register(&k, host_id);
         let result = match resolve(store, host_id, environment_id, tunnel_id) {
             Ok(forward) => self
-                .start_pending(ssh, forward, &k, token)
+                .start_pending(ssh, forward, &k, token, since)
                 .await
                 .map_err(CommandError::from),
             Err(e) => Err(e),
@@ -392,6 +397,7 @@ impl Tunnels {
         forward: Forward,
         k: &Key,
         token: u64,
+        since: Option<u64>,
     ) -> Result<(), TunnelError> {
         let session = ssh
             .session(&forward.connection_id)
@@ -403,7 +409,8 @@ impl Tunnels {
         // Checks, bind and insert under one lock (the bind does not await), so a stop or
         // another start cannot slip in between.
         let mut inner = self.lock();
-        if !inner.pending.get(k).is_some_and(|(t, _)| *t == token) {
+        let stopped_since = since.is_some_and(|e| inner.epochs.get(k).copied().unwrap_or(0) != e);
+        if stopped_since || !inner.pending.get(k).is_some_and(|(t, _)| *t == token) {
             return Err(TunnelError::Cancelled);
         }
         if inner.entries.get(k).is_some_and(|e| e.running.is_some()) {
@@ -453,18 +460,40 @@ impl Tunnels {
         Ok(())
     }
 
-    /// Stops the tunnel and waits until its port is free and its clients are closed. Also
-    /// forgets an ended tunnel's status. Unknown tunnels are a no-op.
-    pub async fn stop(&self, connection_id: &str, tunnel_id: &str) {
+    /// The key's stop count, for [`Tunnels::start_saved`].
+    pub fn epoch(&self, connection_id: &str, tunnel_id: &str) -> u64 {
         let k = key(connection_id, tunnel_id);
-        let removed = {
-            let mut inner = self.lock();
-            inner.pending.remove(&k);
-            inner.entries.remove(&k)
-        };
-        if let Some(e) = removed {
-            finish(e).await;
-            self.bump();
+        self.lock().epochs.get(&k).copied().unwrap_or(0)
+    }
+
+    /// Whether nothing runs, ended or is starting.
+    pub fn is_idle(&self) -> bool {
+        let inner = self.lock();
+        inner.entries.is_empty() && inner.pending.is_empty()
+    }
+
+    /// Stops the tunnel and waits until its port is free and its clients are closed. Also
+    /// forgets an ended tunnel's status. Unknown tunnels are a no-op. The key's epoch is bumped
+    /// by the call itself, before the returned future runs, so a start the user asked for
+    /// earlier is cancelled whichever task runs first.
+    pub fn stop(
+        &self,
+        connection_id: &str,
+        tunnel_id: &str,
+    ) -> impl std::future::Future<Output = ()> + Send + 'static {
+        let k = key(connection_id, tunnel_id);
+        *self.lock().epochs.entry(k.clone()).or_default() += 1;
+        let this = self.clone();
+        async move {
+            let removed = {
+                let mut inner = this.lock();
+                inner.pending.remove(&k);
+                inner.entries.remove(&k)
+            };
+            if let Some(e) = removed {
+                finish(e).await;
+                this.bump();
+            }
         }
     }
 

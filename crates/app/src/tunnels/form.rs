@@ -4,7 +4,7 @@
 
 use std::rc::Rc;
 
-use carapace_core::config::{Tunnel, TunnelInput};
+use carapace_core::config::{ConfigError, Tunnel, TunnelInput};
 use carapace_core::tunnel;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::checkbox::Checkbox;
@@ -232,18 +232,24 @@ impl TunnelForm {
         let form = cx.entity();
         super::edit(
             self.host_id.clone(),
-            move |list| match mode {
-                Mode::Edit(id) => {
-                    if let Some(at) = list.iter().position(|t| t.id.as_deref() == Some(&id)) {
+            move |list| {
+                match mode {
+                    Mode::Edit(id) => {
+                        // Deleted meanwhile (another window, an import): say so, save nothing.
+                        let at = list
+                            .iter()
+                            .position(|t| t.id.as_deref() == Some(&id))
+                            .ok_or(ConfigError::NotFound("tunnel"))?;
                         list[at] = input;
                     }
+                    Mode::Add { after } => {
+                        let at = after
+                            .and_then(|id| list.iter().position(|t| t.id.as_deref() == Some(&id)))
+                            .map_or(list.len(), |i| i + 1);
+                        list.insert(at, input);
+                    }
                 }
-                Mode::Add { after } => {
-                    let at = after
-                        .and_then(|id| list.iter().position(|t| t.id.as_deref() == Some(&id)))
-                        .map_or(list.len(), |i| i + 1);
-                    list.insert(at, input);
-                }
+                Ok(())
             },
             move |result, cx| match result {
                 Ok(()) => closer.close(cx),
