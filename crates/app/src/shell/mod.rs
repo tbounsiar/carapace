@@ -2,6 +2,7 @@
 
 mod contents;
 mod home;
+mod host_menu;
 mod scope_picker;
 mod sidebar;
 mod tab_strip;

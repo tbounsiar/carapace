@@ -30,7 +30,8 @@
     },
     "renameWarning": "Renommer une variable secrète supprime sa valeur enregistrée : {names}. Saisissez à nouveau la valeur ou gardez l’ancien nom.",
     "add": "Ajouter une variable",
-    "saveFailed": "Variables non enregistrées"
+    "saveFailed": "Variables non enregistrées",
+    "saved": "Enregistré"
   },
   "validation": {
     "nameRequired": "Le nom est obligatoire",

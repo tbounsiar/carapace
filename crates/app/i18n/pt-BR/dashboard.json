@@ -38,5 +38,6 @@
     "emptyHint": "Adicione um host, uma requisição ou uma coleção.",
     "onlyCollections": "Aqui só há coleções",
     "actions": "Ações da coleção"
-  }
+  },
+  "loadFailed": "Não foi possível ler a configuração"
 }

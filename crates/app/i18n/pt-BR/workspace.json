@@ -20,8 +20,6 @@
     "label": "Abas abertas",
     "close": "Fechar {title}",
     "newTerminal": "Novo terminal",
-    "newOn": "Novo terminal em {host} (Ctrl+Shift+T)",
-    "newHere": "Novo terminal neste host (Ctrl+Shift+T)",
     "selectFirst": "Selecione uma aba primeiro",
     "more": "Mais ({count})",
     "hidden": "Abas ocultas"
@@ -47,5 +45,6 @@
     "quitUnsaved": "Não salvo no Carapace: {names}",
     "quitNotUploaded": "Não enviado do seu editor: {names}",
     "quitYes": "Sair sem salvar"
-  }
+  },
+  "closeTab": "Fechar aba"
 }
