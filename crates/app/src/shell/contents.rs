@@ -19,6 +19,11 @@ use crate::manage;
 use crate::model::{Address, AppModel};
 use crate::ui::{DotStatus, HostCard, RequestCard};
 
+/// Cards share a row: each is at least this wide and grows to fill it, up to the max, so wide
+/// windows show more of an address than a fixed width would.
+pub const CARD_MIN_WIDTH: f32 = 280.;
+pub const CARD_MAX_WIDTH: f32 = 420.;
+
 /// Which cards show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Show {
@@ -190,7 +195,9 @@ fn host_card(host: &Host, cx: &App) -> AnyElement {
         host.name.clone(),
         address(host, cx),
     )
-    .w(px(300.))
+    .flex_1()
+    .min_w(px(CARD_MIN_WIDTH))
+    .max_w(px(CARD_MAX_WIDTH))
     .status(status.dot, status.word.clone())
     .details(auth_label(&host.auth))
     .menu(
@@ -199,7 +206,14 @@ fn host_card(host: &Host, cx: &App) -> AnyElement {
             "Actions for {name}",
             &[("name", &host.name)],
         ),
-        move |menu, window, cx| manage::node_menu(menu, &node, window, cx),
+        {
+            let id = host.id.clone();
+            move |menu, window, cx| {
+                let model = AppModel::global(cx);
+                let actions = super::host_menu::HostMenu::of(model.read(cx), &id, cx);
+                manage::node_menu(actions.build(menu).separator(), &node, window, cx)
+            }
+        },
     );
     let id = host.id.clone();
     if connected {
@@ -295,7 +309,13 @@ pub fn sections(
                     .requests
                     .iter()
                     .filter(|r| filter.request(r))
-                    .map(|r| RequestCard::new(r).w(px(300.)).into_any_element()),
+                    .map(|r| {
+                        RequestCard::new(r)
+                            .flex_1()
+                            .min_w(px(CARD_MIN_WIDTH))
+                            .max_w(px(CARD_MAX_WIDTH))
+                            .into_any_element()
+                    }),
             )
             .collect();
         if cards.is_empty() {
@@ -306,7 +326,15 @@ pub fn sections(
                 .id(("contents-group", index))
                 .gap_3()
                 .child(heading(group, root, index, cx))
-                .child(div().flex().flex_wrap().gap_3().children(cards))
+                // Cards keep their own height instead of stretching to the row's tallest.
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_start()
+                        .gap_3()
+                        .children(cards),
+                )
                 .into_any_element(),
         );
     }

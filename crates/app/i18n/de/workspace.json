@@ -20,8 +20,6 @@
     "label": "Offene Tabs",
     "close": "{title} schließen",
     "newTerminal": "Neues Terminal",
-    "newOn": "Neues Terminal auf {host} (Strg+Umschalt+T)",
-    "newHere": "Neues Terminal auf diesem Host (Strg+Umschalt+T)",
     "selectFirst": "Wählen Sie zuerst einen Tab",
     "more": "Mehr ({count})",
     "hidden": "Ausgeblendete Tabs"
@@ -47,5 +45,6 @@
     "quitUnsaved": "Nicht gespeichert in Carapace: {names}",
     "quitNotUploaded": "Nicht aus Ihrem Editor hochgeladen: {names}",
     "quitYes": "Ohne Speichern beenden"
-  }
+  },
+  "closeTab": "Tab schließen"
 }

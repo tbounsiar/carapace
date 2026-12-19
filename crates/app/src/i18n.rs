@@ -10,7 +10,8 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use carapace_core::config::Language;
 use carapace_core::error::CommandError;
 use carapace_core::native_text::{self, Lang};
-use gpui_kit::{App, SharedString};
+use gpui_kit::component::input::InputState;
+use gpui_kit::{App, Entity, SharedString, Window};
 
 use crate::backend::BackendExt;
 
@@ -101,10 +102,10 @@ pub fn tf(key: &'static str, english: &'static str, args: &[(&str, &str)]) -> Sh
 }
 
 /// The text of a backend error in the current language: its key and params when the
-/// translation exists, else the English message it carries.
+/// translation exists, else the English message it carries, as a sentence.
 pub fn error_text(error: &CommandError) -> SharedString {
     let Some(text) = error.key.and_then(lookup) else {
-        return error.message.clone().into();
+        return sentence(&error.message).into();
     };
     let params: Vec<(String, String)> = error
         .params
@@ -122,6 +123,37 @@ pub fn error_text(error: &CommandError) -> SharedString {
         .map(|(n, v)| (n.as_str(), v.as_str()))
         .collect();
     format(text, &args, lang_of(current())).into()
+}
+
+/// `message` with its first word capitalized: backend messages are lowercase ("the ssh client
+/// was not found"). Only a plain word followed by a space changes, so a message that starts
+/// with a file name or a value keeps it as it is.
+fn sentence(message: &str) -> String {
+    let first = message.split(' ').next().unwrap_or_default();
+    let plain_word = message.len() > first.len()
+        && first.chars().next().is_some_and(char::is_lowercase)
+        && first.chars().all(char::is_alphabetic);
+    if !plain_word {
+        return message.to_owned();
+    }
+    let mut chars = message.chars();
+    chars
+        .next()
+        .map(|c| c.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
+/// Sets `text` as the placeholder of `input` when it differs. An input keeps the placeholder it
+/// was made with, so views call this from `render` to follow a language switch.
+pub fn sync_placeholder(
+    input: &Entity<InputState>,
+    text: SharedString,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if *input.read(cx).presentation().placeholder() != text {
+        input.update(cx, |state, cx| state.set_placeholder(text, window, cx));
+    }
 }
 
 fn lang_of(index: usize) -> Lang {
@@ -298,16 +330,54 @@ mod tests {
         }
     }
 
-    #[test]
-    fn errors_without_a_translation_keep_their_message() {
-        let mut error = CommandError::new("x", "fallback");
-        assert_eq!(error_text(&error), "fallback");
-        error.key = Some("does.not.exist");
-        assert_eq!(error_text(&error), "fallback");
+    #[gpui_kit::test]
+    fn a_placeholder_follows_the_text_it_is_synced_to(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(gpui_kit::init);
+        let mut input = None;
+        let handle = cx.add_window(|window, cx| {
+            let state = gpui_kit::AppContext::new(cx, |cx| {
+                InputState::new(window, cx).placeholder("Filter")
+            });
+            input = Some(state.clone());
+            gpui_kit::base::Root::new(state, window, cx)
+        });
+        let input = input.unwrap();
+        handle
+            .update(cx, |_, window, cx| {
+                sync_placeholder(&input, "Filtern".into(), window, cx);
+            })
+            .unwrap();
+        cx.read(|cx| assert_eq!(input.read(cx).presentation().placeholder(), "Filtern"));
     }
 
-    /// A key that exists in the English file must be called with that English text, so the
-    /// fallback and the translations never drift apart.
+    #[test]
+    fn errors_without_a_translation_keep_their_message() {
+        let mut error = CommandError::new("x", "fallback text");
+        assert_eq!(error_text(&error), "Fallback text");
+        error.key = Some("does.not.exist");
+        assert_eq!(error_text(&error), "Fallback text");
+    }
+
+    #[test]
+    fn a_backend_message_reads_as_a_sentence() {
+        assert_eq!(
+            sentence("the ssh client was not found; install OpenSSH"),
+            "The ssh client was not found; install OpenSSH"
+        );
+        assert_eq!(sentence("Already capitalized"), "Already capitalized");
+        assert_eq!(
+            sentence("notes.txt: permission denied"),
+            "notes.txt: permission denied"
+        );
+        assert_eq!(sentence("api_token has no value"), "api_token has no value");
+        assert_eq!(sentence("timeout"), "timeout");
+        assert_eq!(sentence("échec de connexion"), "Échec de connexion");
+        assert_eq!(sentence(""), "");
+    }
+
+    /// Every key used in the code exists in the English file with the same English text, so a
+    /// missing key cannot stay English in every language unnoticed and the fallback and the
+    /// translations never drift apart.
     #[test]
     fn call_sites_match_the_english_file() {
         let en = catalog(0);
@@ -323,8 +393,12 @@ mod tests {
                 }
                 let source = std::fs::read_to_string(&path).unwrap();
                 for (key, english) in call_sites(&source) {
-                    if en.get(key).is_some_and(|text| *text != english) {
-                        wrong.push(format!("{}: {key}", path.display()));
+                    match en.get(key) {
+                        None => wrong.push(format!("{}: {key} is missing", path.display())),
+                        Some(text) if *text != english => {
+                            wrong.push(format!("{}: {key}", path.display()));
+                        }
+                        Some(_) => {}
                     }
                 }
             }

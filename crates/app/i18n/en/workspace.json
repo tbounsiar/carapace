@@ -20,8 +20,6 @@
     "label": "Open tabs",
     "close": "Close {title}",
     "newTerminal": "New terminal",
-    "newOn": "New terminal on {host} (Ctrl+Shift+T)",
-    "newHere": "New terminal on this host (Ctrl+Shift+T)",
     "selectFirst": "Select a tab first",
     "more": "More ({count})",
     "hidden": "Hidden tabs"
@@ -47,5 +45,6 @@
     "quitUnsaved": "Unsaved in Carapace: {names}",
     "quitNotUploaded": "Not uploaded from your editor: {names}",
     "quitYes": "Quit without saving"
-  }
+  },
+  "closeTab": "Close tab"
 }
