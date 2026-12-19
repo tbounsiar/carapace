@@ -29,7 +29,10 @@
     "copyFailed": "复制失败",
     "copyFailedText": "剪贴板不可用。",
     "pasteFailed": "粘贴失败",
-    "pasteFailedText": "无法读取剪贴板。请尝试 Shift+Insert。"
+    "pasteFailedText": "无法读取剪贴板。请尝试 Shift+Insert。",
+    "zoomIn": "放大",
+    "zoomOut": "缩小",
+    "zoomReset": "重置缩放"
   },
   "search": {
     "placeholder": "在终端中查找",

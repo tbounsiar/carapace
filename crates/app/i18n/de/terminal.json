@@ -29,7 +29,10 @@
     "copyFailed": "Kopieren fehlgeschlagen",
     "copyFailedText": "Die Zwischenablage ist nicht verfügbar.",
     "pasteFailed": "Einfügen fehlgeschlagen",
-    "pasteFailedText": "Die Zwischenablage konnte nicht gelesen werden. Versuchen Sie Umschalt+Einfg."
+    "pasteFailedText": "Die Zwischenablage konnte nicht gelesen werden. Versuchen Sie Umschalt+Einfg.",
+    "zoomIn": "Vergrößern",
+    "zoomOut": "Verkleinern",
+    "zoomReset": "Zoom zurücksetzen"
   },
   "search": {
     "placeholder": "Im Terminal suchen",

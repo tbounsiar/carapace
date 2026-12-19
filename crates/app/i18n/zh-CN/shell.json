@@ -36,5 +36,9 @@
     "dark": "深色",
     "colors": "颜色…"
   },
-  "windowFailed": "Carapace 无法打开窗口。\n\n{reason}"
+  "windowFailed": "Carapace 无法打开窗口。\n\n{reason}",
+  "tabStrip": {
+    "newTerminalOn": "在 {host} 上新建终端",
+    "newTerminalNoHost": "新建终端：请先切换到某个主机的标签页"
+  }
 }

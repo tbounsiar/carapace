@@ -29,7 +29,10 @@
     "copyFailed": "Copy failed",
     "copyFailedText": "The clipboard is not available.",
     "pasteFailed": "Paste failed",
-    "pasteFailedText": "The clipboard could not be read. Try Shift+Insert."
+    "pasteFailedText": "The clipboard could not be read. Try Shift+Insert.",
+    "zoomIn": "Zoom in",
+    "zoomOut": "Zoom out",
+    "zoomReset": "Reset zoom"
   },
   "search": {
     "placeholder": "Find in terminal",
