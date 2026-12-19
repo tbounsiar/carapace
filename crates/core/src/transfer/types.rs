@@ -80,6 +80,9 @@ pub struct TransferView {
     pub source: String,
     pub target_dir: String,
     pub name: String,
+    /// The top-level item's name at the destination: `name`, or the free name a "keep both"
+    /// answer picked.
+    pub dest_name: String,
     pub state: TransferState,
     pub total_bytes: Option<u64>,
     pub done_bytes: u64,
@@ -97,7 +100,7 @@ pub struct TransferView {
 )]
 pub enum TransferEvent {
     Updated {
-        transfer: TransferView,
+        transfer: Box<TransferView>,
     },
     Conflict {
         job_id: String,
@@ -137,6 +140,7 @@ mod tests {
             source: "/a".into(),
             target_dir: "/b".into(),
             name: "a".into(),
+            dest_name: "a (1)".into(),
             state: TransferState::WaitingConflict,
             total_bytes: None,
             done_bytes: 1,
@@ -145,10 +149,14 @@ mod tests {
             skipped: 0,
             error: Some(TransferError::from(&FsError::NotConnected)),
         };
-        let json = serde_json::to_value(TransferEvent::Updated { transfer: view }).unwrap();
+        let json = serde_json::to_value(TransferEvent::Updated {
+            transfer: Box::new(view),
+        })
+        .unwrap();
         assert_eq!(json["kind"], "updated");
         let t = &json["transfer"];
         assert_eq!(t["connectionId"], "h");
+        assert_eq!(t["destName"], "a (1)");
         assert_eq!(t["direction"], "upload");
         assert_eq!(t["state"], "waitingConflict");
         assert!(t["totalBytes"].is_null());

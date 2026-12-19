@@ -34,7 +34,10 @@
     "renameTitle": "Renomear “{name}”",
     "folderNotDeleted": "Pasta não excluída",
     "fileNotDeleted": "Arquivo não excluído",
-    "folderNotOpened": "Pasta não aberta"
+    "folderNotOpened": "Pasta não aberta",
+    "deleting": "Excluindo…",
+    "deleteBusy": "Aguarde a exclusão atual terminar.",
+    "startNotOpened": "Não foi possível abrir a última pasta ({reason}). Mostrando a pasta pessoal."
   },
   "menu": {
     "open": "Abrir",

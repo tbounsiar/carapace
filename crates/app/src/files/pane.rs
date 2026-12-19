@@ -6,9 +6,11 @@ use std::ops::Range;
 use carapace_core::error::CommandError;
 use carapace_core::files::{EntryKind, FileEntry, Listing};
 use gpui_kit::assets::IconName;
+use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
+use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, WindowExt as _,
@@ -136,6 +138,8 @@ struct Load {
     /// `Some(None)` clears the selection, `Some(path)` selects `path`.
     select: Option<Option<String>>,
     fallback_home: bool,
+    /// Shown above the listing once it loads: why another folder than the asked one is listed.
+    notice: Option<SharedString>,
 }
 
 pub struct FilePane {
@@ -153,6 +157,7 @@ pub struct FilePane {
     loading: bool,
     busy: bool,
     error: Option<SharedString>,
+    notice: Option<SharedString>,
     /// The other pane's directory, when copying there is possible.
     transfer_target: Option<String>,
     /// The row a right click landed on; `None` for the pane's background.
@@ -200,6 +205,7 @@ impl FilePane {
             loading: false,
             busy: false,
             error: None,
+            notice: None,
             transfer_target: None,
             menu_row: None,
             host: None,
@@ -216,7 +222,7 @@ impl FilePane {
                 },
                 cx,
             ),
-            None => pane.load_home(cx),
+            None => pane.load_home(None, cx),
         }
         pane
     }
@@ -249,6 +255,16 @@ impl FilePane {
         self.loading
     }
 
+    #[cfg(test)]
+    pub fn notice(&self) -> Option<&SharedString> {
+        self.notice.as_ref()
+    }
+
+    #[cfg(test)]
+    pub fn is_busy(&self) -> bool {
+        self.busy
+    }
+
     pub fn set_transfer_target(&mut self, target: Option<String>, cx: &mut Context<Self>) {
         if self.transfer_target != target {
             self.transfer_target = target;
@@ -256,7 +272,7 @@ impl FilePane {
         }
     }
 
-    fn load_home(&mut self, cx: &mut Context<Self>) {
+    fn load_home(&mut self, notice: Option<SharedString>, cx: &mut Context<Self>) {
         let source = self.source.clone();
         let home = source.home(cx);
         self.loading = true;
@@ -270,7 +286,11 @@ impl FilePane {
                 }
                 Err(e) => Err(e),
             };
-            let _ = this.update(cx, |this, cx| this.loaded(result, Load::default(), cx));
+            let load = Load {
+                notice,
+                ..Load::default()
+            };
+            let _ = this.update(cx, |this, cx| this.loaded(result, load, cx));
         });
     }
 
@@ -297,6 +317,7 @@ impl FilePane {
                 let path = listing.path.clone();
                 self.listing = Some(listing);
                 self.error = None;
+                self.notice = load.notice;
                 match load.select {
                     Some(select) => {
                         self.selection.clear();
@@ -318,7 +339,14 @@ impl FilePane {
             Err(e) if e.code == "not_connected" && self.side() == Side::Remote => {
                 cx.emit(PaneEvent::NotConnected);
             }
-            Err(_) if load.fallback_home => self.load_home(cx),
+            Err(e) if load.fallback_home => {
+                let notice = tf(
+                    "files.pane.startNotOpened",
+                    "The last folder could not be opened ({reason}). Showing the home folder.",
+                    &[("reason", &error_text(&e))],
+                );
+                self.load_home(Some(notice), cx);
+            }
             Err(e) => {
                 self.error = Some(
                     format!(
@@ -660,7 +688,17 @@ impl FilePane {
     }
 
     pub fn delete(&mut self, entries: Vec<FileEntry>, window: &mut Window, cx: &mut Context<Self>) {
-        if entries.is_empty() || self.busy {
+        if entries.is_empty() {
+            return;
+        }
+        if self.busy {
+            window.push_notification(
+                Notification::info(t(
+                    "files.pane.deleteBusy",
+                    "Wait until the current deletion finishes.",
+                )),
+                cx,
+            );
             return;
         }
         let pane = cx.entity();
@@ -903,9 +941,11 @@ impl FilePane {
         };
         let delete = {
             let (pane, entries) = (pane.clone(), entries.clone());
-            item(t("common.delete", "Delete"), IconName::Trash).on_click(move |_, window, cx| {
-                pane.update(cx, |p, cx| p.delete(entries.clone(), window, cx))
-            })
+            item(t("common.delete", "Delete"), IconName::Trash)
+                .disabled(self.busy)
+                .on_click(move |_, window, cx| {
+                    pane.update(cx, |p, cx| p.delete(entries.clone(), window, cx))
+                })
         };
         if let [entry] = entries.as_slice() {
             if listing::is_openable(entry) {
@@ -1203,6 +1243,14 @@ impl Render for FilePane {
                 .as_ref()
                 .is_some_and(|l| l.entries.iter().any(|e| e.hidden));
         let current = self.path().map(str::to_owned);
+        let status = if self.busy {
+            Some(t("files.pane.deleting", "Deleting…"))
+        } else if self.loading {
+            Some(t("common.loading", "Loading…"))
+        } else {
+            None
+        };
+        let (popover, popover_fg) = (theme.popover, theme.popover_foreground);
         let count = self.rows.len();
         let list_label = self.label.clone();
         let list = uniform_list(
@@ -1254,6 +1302,14 @@ impl Render for FilePane {
                         .child(error),
                 )
             })
+            .when_some(self.notice.clone(), |d, notice| {
+                d.child(
+                    div()
+                        .mx_2()
+                        .mb_1()
+                        .child(Alert::warning("pane-notice", notice).small()),
+                )
+            })
             .child(header)
             .child(
                 div()
@@ -1300,7 +1356,36 @@ impl Render for FilePane {
                         }
                     }))
                     .child(list)
-                    .when(empty, |d| {
+                    .when_some(status, |d, status| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top_2()
+                                .left_0()
+                                .right_0()
+                                .flex()
+                                .justify_center()
+                                .child(
+                                    div()
+                                        .id("pane-status")
+                                        .role(Role::Status)
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .px_3()
+                                        .py_1()
+                                        .text_sm()
+                                        .rounded_md()
+                                        .border_1()
+                                        .border_color(border)
+                                        .bg(popover)
+                                        .text_color(popover_fg)
+                                        .child(Spinner::new().xsmall())
+                                        .child(status),
+                                ),
+                        )
+                    })
+                    .when(empty && !self.loading, |d| {
                         d.child(
                             div()
                                 .absolute()

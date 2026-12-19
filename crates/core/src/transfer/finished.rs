@@ -41,6 +41,7 @@ mod tests {
             source: "/srv/secret/file".into(),
             target_dir: "C:/Users/me".into(),
             name: "file".into(),
+            dest_name: "file".into(),
             state,
             total_bytes: Some(123),
             done_bytes: 0,
