@@ -17,6 +17,10 @@
 ### Fixes
 
 - Tab and Shift+Tab reach the shell in a terminal (completion) instead of moving the focus.
+- Files: pressing Enter in the Rename or New folder dialog with a name that is already taken keeps the dialog open and shows why, as the button did; before, the dialog closed and nothing was renamed.
+- Files: a transfer saved with **Keep both** shows its final name (`a (1).txt`) in the transfer list, and **Show in pane** selects that file.
+- Files: a pane shows a spinner with "Loading…" or "Deleting…" while it works. Delete during a deletion says to wait instead of doing nothing.
+- Files: when the folder a pane last showed cannot be opened, the pane says so above the home folder it shows instead.
 
 ## 0.4.0 (2026-12-18)
 

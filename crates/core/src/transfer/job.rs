@@ -275,6 +275,13 @@ impl Runner<'_> {
         }
     }
 
+    /// Reports the name a "keep both" answer gave the job's top-level item.
+    fn renamed(&self, item: &Item, name: String) {
+        if item.parent.is_none() {
+            self.ctl.progress(|v| v.dest_name = name);
+        }
+    }
+
     /// The first free `name (n)` in `parent`.
     async fn free_name(
         &self,
@@ -326,7 +333,11 @@ impl Runner<'_> {
                 Some(existing) => match self.decide(&dest, &existing, &item.meta).await? {
                     Decision::Overwrite => self.ctl.check(self.dst.remove(&dest)).await??,
                     Decision::Skip => return Ok(None),
-                    Decision::Rename => dest = self.free_name(parent, &item.name, true).await?.0,
+                    Decision::Rename => {
+                        let name;
+                        (dest, name) = self.free_name(parent, &item.name, true).await?;
+                        self.renamed(item, name);
+                    }
                 },
             }
         }
@@ -348,7 +359,8 @@ impl Runner<'_> {
                     return Ok(());
                 }
                 Decision::Rename => {
-                    (dest, name) = self.free_name(parent, &item.name, false).await?
+                    (dest, name) = self.free_name(parent, &item.name, false).await?;
+                    self.renamed(item, name.clone());
                 }
             }
         }
@@ -431,7 +443,9 @@ impl Runner<'_> {
                         Decision::Overwrite => replace = true,
                         Decision::Skip => return Ok(Placed::Skipped),
                         Decision::Rename => {
-                            dest = self.free_name(parent, &item.name, false).await?.0
+                            let name;
+                            (dest, name) = self.free_name(parent, &item.name, false).await?;
+                            self.renamed(item, name);
                         }
                     }
                 }

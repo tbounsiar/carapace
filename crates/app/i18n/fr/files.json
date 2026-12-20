@@ -34,7 +34,10 @@
     "renameTitle": "Renommer « {name} »",
     "folderNotDeleted": "Dossier non supprimé",
     "fileNotDeleted": "Fichier non supprimé",
-    "folderNotOpened": "Dossier non ouvert"
+    "folderNotOpened": "Dossier non ouvert",
+    "deleting": "Suppression…",
+    "deleteBusy": "Attendez la fin de la suppression en cours.",
+    "startNotOpened": "Le dernier dossier n’a pas pu être ouvert ({reason}). Affichage du dossier personnel."
   },
   "menu": {
     "open": "Ouvrir",

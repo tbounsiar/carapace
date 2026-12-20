@@ -34,7 +34,10 @@
     "renameTitle": "Rename \"{name}\"",
     "folderNotDeleted": "Folder not deleted",
     "fileNotDeleted": "File not deleted",
-    "folderNotOpened": "Folder not opened"
+    "folderNotOpened": "Folder not opened",
+    "deleting": "Deleting…",
+    "deleteBusy": "Wait until the current deletion finishes.",
+    "startNotOpened": "The last folder could not be opened ({reason}). Showing the home folder."
   },
   "menu": {
     "open": "Open",
