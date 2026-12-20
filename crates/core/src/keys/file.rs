@@ -314,6 +314,14 @@ pub fn inspect(
             "key path must be absolute or start with ~/"
         ))
     })?;
+    // Canonicalizing or opening a path on a share (or through a link to one) would hand the
+    // user's network credentials to that host.
+    if !fsutil::links_stay_local(&expanded) {
+        return Err(KeyError::invalid(crate::text!(
+            "errors.keys.pathNotOnLocalDrive",
+            "key path must be on a local drive"
+        )));
+    }
     let path = fsutil::canonical(&expanded).map_err(|e| KeyError::io(e, &expanded))?;
     if !fsutil::is_local_path(&path) {
         return Err(KeyError::invalid(crate::text!(

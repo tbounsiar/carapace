@@ -84,7 +84,10 @@ fn host_key_paths(cfg: &ConfigFile) -> Vec<Vec<PathBuf>> {
                 return None;
             }
             let expanded = crate::fsutil::expand_local(raw.trim())?;
-            let canonical = crate::fsutil::canonical(&expanded).ok();
+            // A path reaching a share is never resolved: that would authenticate to its host.
+            let canonical = crate::fsutil::links_stay_local(&expanded)
+                .then(|| crate::fsutil::canonical(&expanded).ok())
+                .flatten();
             Some(std::iter::once(expanded).chain(canonical).collect())
         })
         .collect()

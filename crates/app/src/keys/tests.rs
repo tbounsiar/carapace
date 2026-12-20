@@ -184,3 +184,59 @@ fn found_keys_usage_and_the_row_menu_from_the_keyboard(cx: &mut TestAppContext) 
     let copied = cx.read(|cx| cx.read_from_clipboard().and_then(|c| c.text()));
     assert_eq!(copied.as_deref(), Some(key.key.public_key.as_str()));
 }
+
+#[gpui_kit::test]
+fn a_load_error_shows_even_with_found_keys(cx: &mut TestAppContext) {
+    use gpui_kit::base::Root;
+    use gpui_kit::test::TestWindowExt as _;
+
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+    let (backend, _) = Backend::for_tests(dir.path().to_path_buf());
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        cx.set_reduce_motion(true);
+        cx.set_global(backend);
+        crate::model::init(cx);
+    });
+    let page = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let handle = cx.add_window({
+        let page = page.clone();
+        move |window, cx| {
+            let view = cx.new(KeysPage::new);
+            *page.borrow_mut() = Some(view.clone());
+            Root::new(view, window, cx)
+        }
+    });
+    let page = page.borrow().clone().unwrap();
+    let keys = cx.read(|cx| page.read(cx).store.clone());
+    for _ in 0..1000 {
+        cx.run_until_parked();
+        if cx.read(|cx| keys.read(cx).loaded) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    cx.update(|cx| {
+        keys.update(cx, |s, cx| {
+            s.found = vec![key_edit::FoundKey {
+                path: "/home/me/.carapace/keys/old".into(),
+                algorithm: carapace_core::config::model::KeyAlgorithm::Ed25519,
+                bits: None,
+                fingerprint: "SHA256:x".into(),
+                comment: String::new(),
+                encrypted: false,
+                in_keys_dir: true,
+                used_by: 0,
+            }];
+            s.error = Some(CommandError::new("io", "the keys could not be read"));
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("keys-retry").is_some());
+    })
+    .unwrap();
+}

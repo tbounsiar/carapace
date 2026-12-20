@@ -474,6 +474,17 @@ impl Render for ProjectPage {
 }
 
 #[cfg(test)]
+impl ProjectPage {
+    pub fn editor_for_tests(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<VariablesEditor> {
+        self.editor(window, cx)
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use std::time::Duration;
 
@@ -500,6 +511,46 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         panic!("timed out");
+    }
+
+    #[gpui_kit::test]
+    fn unsaved_variables_survive_a_layer_switch(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = tempfile::tempdir().unwrap();
+        let (backend, _memory) = Backend::for_tests(dir.path().to_path_buf());
+        let shop = backend.store.create_project("Shop").unwrap();
+        let dev = backend
+            .store
+            .create_environment(&shop.id, "Dev", EnvironmentKind::Development)
+            .unwrap();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(backend);
+            crate::model::init(cx);
+        });
+        let (page, cx) = cx.add_window_view(|_, cx| {
+            let blank: AnyView = cx.new(|_| Blank).into();
+            ProjectPage::new(shop.id.clone(), blank.clone(), blank, cx)
+        });
+        wait(cx, |cx| {
+            cx.read(|cx| AppModel::global(cx).read(cx).project(&shop.id).is_some())
+        });
+        let editor = cx.update(|window, cx| page.update(cx, |p, cx| p.editor(window, cx)));
+        wait(cx, |cx| !editor.read_with(cx, |e, _| e.is_loading()));
+        cx.update(|window, cx| {
+            editor.update(cx, |e, cx| e.add_named_for_tests("region", window, cx))
+        });
+
+        cx.update(|window, cx| {
+            page.update(cx, |p, cx| {
+                p.show_layer(Some(dev.id.clone()), cx);
+                p.editor(window, cx);
+                p.show_layer(None, cx);
+            })
+        });
+        let back = cx.update(|window, cx| page.update(cx, |p, cx| p.editor(window, cx)));
+        assert_eq!(back, editor, "the same editor, with its unsaved row");
+        back.read_with(cx, |e, cx| assert!(e.is_dirty(cx)));
     }
 
     #[gpui_kit::test]

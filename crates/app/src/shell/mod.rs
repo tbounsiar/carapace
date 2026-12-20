@@ -339,3 +339,78 @@ impl Render for Shell {
             .child(main)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use gpui_kit::{TestAppContext, VisualTestContext};
+
+    use super::Shell;
+    use crate::backend::Backend;
+    use crate::model::AppModel;
+
+    fn wait(cx: &mut VisualTestContext, done: impl Fn(&mut VisualTestContext) -> bool) {
+        for _ in 0..500 {
+            cx.run_until_parked();
+            if done(cx) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("timed out");
+    }
+
+    #[gpui_kit::test]
+    fn a_project_with_unsaved_variables_is_kept_until_deleted(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = tempfile::tempdir().unwrap();
+        let (backend, _memory) = Backend::for_tests(dir.path().to_path_buf());
+        let shop = backend.store.create_project("Shop").unwrap();
+        let blog = backend.store.create_project("Blog").unwrap();
+        let store = backend.store.clone();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_reduce_motion(true);
+            cx.set_global(backend);
+            crate::settings::init(cx);
+            crate::theme::init(cx);
+            crate::model::init(cx);
+            crate::connect::init(cx);
+            crate::shell::init(cx);
+            crate::terminal::init(cx);
+            crate::files::init(cx);
+            crate::http::init(cx);
+            crate::editor::init(cx);
+        });
+        let (shell, cx) = cx.add_window_view(Shell::new);
+        wait(cx, |cx| {
+            cx.read(|cx| AppModel::global(cx).read(cx).project(&blog.id).is_some())
+        });
+        let page = |id: &str, cx: &mut VisualTestContext| {
+            let id = id.to_owned();
+            cx.update(|window, cx| shell.update(cx, |s, cx| s.project_page(id, window, cx)))
+        };
+
+        let first = page(&shop.id, cx);
+        let editor =
+            cx.update(|window, cx| first.update(cx, |p, cx| p.editor_for_tests(window, cx)));
+        wait(cx, |cx| !editor.read_with(cx, |e, _| e.is_loading()));
+        cx.update(|window, cx| {
+            editor.update(cx, |e, cx| e.add_named_for_tests("region", window, cx))
+        });
+        page(&blog.id, cx);
+        assert_eq!(page(&shop.id, cx), first, "kept with its unsaved edits");
+        page(&blog.id, cx);
+        shell.read_with(cx, |s, _| assert_eq!(s.kept_projects.len(), 1));
+        drop((first, editor));
+
+        store.delete_project(&shop.id).unwrap();
+        cx.update(|_, cx| AppModel::global(cx).update(cx, |m, cx| m.reload(cx)));
+        wait(cx, |cx| {
+            cx.read(|cx| AppModel::global(cx).read(cx).project(&shop.id).is_none())
+        });
+        shell.read_with(cx, |s, _| assert!(s.kept_projects.is_empty()));
+        cx.read(|cx| assert!(crate::manage::variables::OpenEditors::dirty(cx).is_empty()));
+    }
+}

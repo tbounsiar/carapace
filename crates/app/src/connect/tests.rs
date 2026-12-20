@@ -389,3 +389,25 @@ async fn a_dropped_prompt_closes_its_dialog(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(!shown(handle, cx, "dialog"));
 }
+
+#[gpui_kit::test]
+async fn a_secret_being_tried_cannot_be_cancelled(cx: &mut TestAppContext) {
+    let handle = window(cx);
+    let mut ask = ask(handle, cx);
+    act(handle, cx, |w, cx| {
+        w.input("pw", cx);
+        w.press("enter", cx);
+    });
+    assert_eq!(submitted(&mut ask), Some(Some("pw".to_owned())));
+    // Escape and Cancel leave the dialog while the server answers, and send nothing.
+    act(handle, cx, |w, cx| w.press("escape", cx));
+    act(handle, cx, |w, cx| w.click("credential-cancel", cx));
+    assert!(shown(handle, cx, "dialog"));
+    assert_eq!(submitted(&mut ask), None);
+
+    // Once refused, the user can cancel again.
+    act(handle, cx, |w, cx| ask.refused(w, cx));
+    act(handle, cx, |w, cx| w.click("credential-cancel", cx));
+    assert_eq!(submitted(&mut ask), Some(None));
+    assert!(!shown(handle, cx, "dialog"));
+}

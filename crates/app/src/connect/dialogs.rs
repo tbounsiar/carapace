@@ -16,7 +16,9 @@ use gpui_kit::component::clipboard::Clipboard;
 use gpui_kit::component::description_list::DescriptionList;
 use gpui_kit::component::dialog::{DialogFooter, DialogId};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Icon, IconName, WindowExt as _, h_flex, v_flex,
+};
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, AppContext as _, AsyncApp, Entity, InteractiveElement as _,
     IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
@@ -511,6 +513,8 @@ fn secret_dialog(
         let closed = sink.clone();
         let dismiss = sink.clone();
         let toggle = remember.clone();
+        let busy = state.clone();
+        let waiting = state.waiting.get();
         let field = prompt.field();
         let refusal = SecretPrompt {
             refused: state.refused.get(),
@@ -572,6 +576,7 @@ fn secret_dialog(
                     .child(
                         Button::new("credential-cancel")
                             .label(t("common.cancel", "Cancel"))
+                            .disabled(waiting)
                             .on_click(move |_, window, cx| {
                                 dismiss(None);
                                 window.close_dialog(cx);
@@ -594,7 +599,13 @@ fn secret_dialog(
                     ),
             )
             .on_ok(move |_, window, cx| ok(window, cx))
+            // A secret being tried cannot be called back from the server: closing now would
+            // let it connect, and store it when asked to, after the user cancelled.
+            .close_button(!waiting)
             .on_cancel(move |_, _, _| {
+                if busy.waiting.get() {
+                    return false;
+                }
                 cancel(None);
                 true
             })

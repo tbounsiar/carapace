@@ -938,3 +938,24 @@ async fn the_list_counts_the_hosts_using_each_key() {
     key_host(&w, "c", "${k}");
     assert_eq!(list(&w.store, &w.secrets).unwrap()[0].used_by, 2);
 }
+
+#[cfg(windows)]
+#[tokio::test]
+async fn the_scan_never_follows_a_link_to_a_share() {
+    let w = world();
+    let link = w.dir.path().join("to-share");
+    if std::os::windows::fs::symlink_dir(r"\\host\share", &link).is_err() {
+        return;
+    }
+    let through = link.join("id_shared");
+    let through = through.to_str().unwrap();
+    key_host(&w, "shared", through);
+    assert!(found(&w.store).unwrap().is_empty());
+    assert!(matches!(
+        keys::inspect(through, None),
+        Err(keys::KeyError::InvalidInput(_))
+    ));
+    for raw in crate::fsutil::NON_LOCAL {
+        assert!(keys::inspect(raw, None).is_err(), "{raw}");
+    }
+}

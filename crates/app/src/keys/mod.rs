@@ -706,8 +706,6 @@ impl Render for KeysPage {
         let has_found = !store.found.is_empty();
         let body = if has_keys {
             Some(self.table(cx).into_any_element())
-        } else if has_found {
-            None
         } else if store.loading && !store.loaded {
             Some(
                 div()
@@ -732,6 +730,8 @@ impl Render for KeysPage {
                     )
                     .into_any_element(),
             )
+        } else if has_found {
+            None
         } else {
             Some(
                 EmptyState::new(t("keys.page.empty.title", "No SSH keys yet"))
