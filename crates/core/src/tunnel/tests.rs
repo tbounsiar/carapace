@@ -620,3 +620,79 @@ async fn a_stop_called_after_the_start_was_asked_cancels_it_even_when_it_runs_fi
         .unwrap();
     assert!(!tunnels.is_idle());
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_silent_client_is_closed_after_the_idle_timeout() {
+    let stats = Stats::default();
+    let (local, _local_peer) = tokio::io::duplex(64);
+    let (remote, _remote_peer) = tokio::io::duplex(64);
+    let idle = Duration::from_secs(60);
+    let began = tokio::time::Instant::now();
+    assert_eq!(carry(local, remote, &stats, idle).await, Carried::Idle);
+    assert_eq!(began.elapsed(), idle);
+}
+
+#[tokio::test(start_paused = true)]
+async fn reads_either_way_keep_a_client_open() {
+    let stats = Stats::default();
+    let (local, mut local_peer) = tokio::io::duplex(64);
+    let (remote, mut remote_peer) = tokio::io::duplex(64);
+    let idle = Duration::from_secs(60);
+    let began = tokio::time::Instant::now();
+    let talk = async move {
+        let mut one = [0u8; 1];
+        // Only the client talks, then only the server: each read pushes the deadline back.
+        for _ in 0..3 {
+            tokio::time::sleep(idle / 2).await;
+            local_peer.write_all(b"a").await.unwrap();
+            remote_peer.read_exact(&mut one).await.unwrap();
+        }
+        for _ in 0..3 {
+            tokio::time::sleep(idle / 2).await;
+            remote_peer.write_all(b"b").await.unwrap();
+            local_peer.read_exact(&mut one).await.unwrap();
+        }
+        (local_peer, remote_peer)
+    };
+    let (carried, _peers) = tokio::join!(carry(local, remote, &stats, idle), talk);
+    assert_eq!(carried, Carried::Idle);
+    assert_eq!(began.elapsed(), idle * 3 + idle);
+    assert_eq!(stats.bytes_out.load(Ordering::Relaxed), 3);
+    assert_eq!(stats.bytes_in.load(Ordering::Relaxed), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_client_that_ends_both_ways_is_done() {
+    let stats = Stats::default();
+    let (local, local_peer) = tokio::io::duplex(64);
+    let (remote, remote_peer) = tokio::io::duplex(64);
+    drop((local_peer, remote_peer));
+    let carried = carry(local, remote, &stats, Duration::from_secs(60)).await;
+    assert_eq!(carried, Carried::Done);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_aborts_a_channel_open_the_server_has_not_answered() {
+    let w = world(77).await;
+    w.server.delay_forwarding(Duration::from_secs(30));
+    let port = free_port();
+    w.tunnels
+        .start(&w.connected.manager, forward("t1", port, 9))
+        .await
+        .unwrap();
+    let stats = w
+        .tunnels
+        .lock()
+        .entries
+        .get(&("conn-1".to_string(), "t1".to_string()))
+        .unwrap()
+        .stats
+        .clone();
+    let _client = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    wait_until("a pending open", || {
+        stats.opening.load(Ordering::Relaxed) == 1
+    })
+    .await;
+    w.tunnels.stop("conn-1", "t1").await;
+    assert_eq!(stats.opening.load(Ordering::Relaxed), 0);
+}

@@ -31,6 +31,10 @@ const OPEN_TIMEOUT: Duration = Duration::from_secs(15);
 /// Same originator as HTTP via a host: the real client address is not the server's business.
 const ORIGINATOR: (&str, u32) = ("127.0.0.1", 0);
 const BUFFER: usize = 16 * 1024;
+/// A client silent both ways this long loses its slot. Long enough for an idle database or
+/// SSH-in-SSH session between keystrokes, short enough that forgotten sockets cannot hold all
+/// `MAX_OPEN` slots for good.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
 /// A tunnel resolved for one connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -251,6 +255,8 @@ struct Stats {
     bytes_in: AtomicU64,
     bytes_out: AtomicU64,
     fault: Mutex<Option<Fault>>,
+    /// Channel opens still waiting for the server's answer.
+    opening: AtomicUsize,
 }
 
 type Key = (String, String);
@@ -596,10 +602,11 @@ fn bind(port: u16) -> Result<TcpListener, TunnelError> {
     TcpListener::from_std(socket.into()).map_err(|e| bind_error(port, &e))
 }
 
-/// Windows lets a socket bind `127.0.0.1:port` while another program listens on
-/// `0.0.0.0:port` (the more specific address wins), which would silently take that program's
-/// local clients. A wildcard bind, never listened on, fails when anything holds the port.
-#[cfg(windows)]
+/// Windows, and BSD (macOS) with `SO_REUSEADDR`, let a socket bind `127.0.0.1:port` while
+/// another program listens on `0.0.0.0:port` (the more specific address wins), which would
+/// silently take that program's local clients. A wildcard bind, never listened on, fails when
+/// another socket is bound to `0.0.0.0:port` (on Windows: to the port on any address).
+#[cfg(not(target_os = "linux"))]
 fn probe(port: u16) -> Result<(), TunnelError> {
     let socket = socket2::Socket::new(
         socket2::Domain::IPV4,
@@ -607,14 +614,18 @@ fn probe(port: u16) -> Result<(), TunnelError> {
         Some(socket2::Protocol::TCP),
     )
     .map_err(|e| bind_error(port, &e))?;
+    // Same option as the listener, so connections of a stopped run in TIME_WAIT do not count.
+    #[cfg(unix)]
+    socket
+        .set_reuse_address(true)
+        .map_err(|e| bind_error(port, &e))?;
     socket
         .bind(&SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)).into())
         .map_err(|e| bind_error(port, &e))
 }
 
 /// Linux refuses `127.0.0.1:port` while `0.0.0.0:port` listens, even with `SO_REUSEADDR`.
-/// macOS allows it with `SO_REUSEADDR` (known gap, see the tunnel note).
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 fn probe(_port: u16) -> Result<(), TunnelError> {
     Ok(())
 }
@@ -643,19 +654,12 @@ fn exclusive(socket: &socket2::Socket) -> io::Result<()> {
     }
 }
 
-/// Linux refuses a second listener on a port even with `SO_REUSEADDR`, which lets a restart
-/// bind while connections of the previous run are in TIME_WAIT.
-#[cfg(target_os = "linux")]
+/// `SO_REUSEADDR` lets a restart bind while the previous run's accepted connections are in
+/// TIME_WAIT (the tunnel closes them first on stop, so they sit on our side). Linux and BSD
+/// still refuse a second live socket on the same address and port; that takes `SO_REUSEPORT`.
+#[cfg(unix)]
 fn exclusive(socket: &socket2::Socket) -> io::Result<()> {
     socket.set_reuse_address(true)
-}
-
-/// BSD semantics (macOS): with `SO_REUSEADDR`, `127.0.0.1:port` would bind while another
-/// program listens on `0.0.0.0:port` and take its local clients. Without it the bind fails,
-/// also for a short while after a stop that left connections in TIME_WAIT.
-#[cfg(all(unix, not(target_os = "linux")))]
-fn exclusive(_socket: &socket2::Socket) -> io::Result<()> {
-    Ok(())
 }
 
 fn bind_error(port: u16, e: &io::Error) -> TunnelError {
@@ -727,14 +731,23 @@ async fn accept_loop(mut l: Loop) {
                 Ok((socket, _)) => {
                     let Some(permit) = slot.take() else { continue };
                     let _ = socket.set_nodelay(true);
+                    let (tx, opened) = tokio::sync::oneshot::channel();
+                    let permit = Arc::new(permit);
+                    // In the set, so a stop aborts an open the server has not answered yet.
+                    clients.spawn(open_channel(
+                        l.session.clone(),
+                        l.target.clone(),
+                        l.stats.clone(),
+                        permit.clone(),
+                        tx,
+                    ));
                     clients.spawn(client(Client {
                         socket,
-                        session: l.session.clone(),
-                        target: l.target.clone(),
+                        opened,
                         stats: l.stats.clone(),
                         tunnels: l.tunnels.clone(),
                         connection_id: l.key.0.clone(),
-                        permit: Arc::new(permit),
+                        _permit: permit,
                     }));
                 }
                 Err(e) => {
@@ -762,16 +775,47 @@ async fn accept_loop(mut l: Loop) {
 /// The server refused forwarding as prohibited.
 struct Refused;
 
+type Opened = Result<russh::Channel<russh::client::Msg>, russh::Error>;
+
 struct Client {
     socket: TcpStream,
-    session: SessionRef,
-    target: (String, u16),
+    opened: tokio::sync::oneshot::Receiver<Opened>,
     stats: Arc<Stats>,
     tunnels: Tunnels,
     connection_id: String,
     /// Shared with the channel open, which may outlive the client: an open the server never
     /// answers keeps its slot, so stalled opens stay bounded by `MAX_OPEN`.
-    permit: Arc<tokio::sync::OwnedSemaphorePermit>,
+    _permit: Arc<tokio::sync::OwnedSemaphorePermit>,
+}
+
+struct Opening<'a>(&'a Stats);
+
+impl Drop for Opening<'_> {
+    fn drop(&mut self) {
+        self.0.opening.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// Runs apart from the client so a confirmation arriving after the client gave up is closed,
+/// not left registered with no owner (see http::via). Aborted with the tunnel: a server that
+/// answers after that keeps its channel until the connection ends.
+async fn open_channel(
+    session: SessionRef,
+    (host, port): (String, u16),
+    stats: Arc<Stats>,
+    _permit: Arc<tokio::sync::OwnedSemaphorePermit>,
+    tx: tokio::sync::oneshot::Sender<Opened>,
+) -> Result<(), Refused> {
+    stats.opening.fetch_add(1, Ordering::Relaxed);
+    let _opening = Opening(&stats);
+    let opened = session
+        .handle
+        .channel_open_direct_tcpip(host, u32::from(port), ORIGINATOR.0, ORIGINATOR.1)
+        .await;
+    if let Err(Ok(late)) = tx.send(opened) {
+        let _ = late.close().await;
+    }
+    Ok(())
 }
 
 struct OpenGuard<'a>(&'a Stats, &'a Tunnels);
@@ -792,26 +836,11 @@ fn set_fault(c: &Client, fault: Option<Fault>) {
     }
 }
 
-async fn client(c: Client) -> Result<(), Refused> {
+async fn client(mut c: Client) -> Result<(), Refused> {
     c.stats.open.fetch_add(1, Ordering::Relaxed);
     c.tunnels.bump();
     let _open = OpenGuard(&c.stats, &c.tunnels);
-    // The open runs in its own task so a confirmation arriving after we gave up is closed,
-    // not left registered with no owner (see http::via).
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    let handle = c.session.handle.clone();
-    let (host, port) = c.target.clone();
-    let slot = c.permit.clone();
-    tokio::spawn(async move {
-        let _slot = slot;
-        let opened = handle
-            .channel_open_direct_tcpip(host, u32::from(port), ORIGINATOR.0, ORIGINATOR.1)
-            .await;
-        if let Err(Ok(late)) = tx.send(opened) {
-            let _ = late.close().await;
-        }
-    });
-    let channel = match tokio::time::timeout(OPEN_TIMEOUT, rx).await {
+    let channel = match tokio::time::timeout(OPEN_TIMEOUT, &mut c.opened).await {
         Ok(Ok(Ok(channel))) => channel,
         Ok(Ok(Err(russh::Error::ChannelOpenFailure(reason)))) => {
             // The reason code only: the description is peer text.
@@ -835,18 +864,94 @@ async fn client(c: Client) -> Result<(), Refused> {
         }
     };
     set_fault(&c, None);
-    let stream = channel.into_stream();
-    let (mut remote_read, mut remote_write) = tokio::io::split(stream);
-    let (mut local_read, mut local_write) = c.socket.into_split();
-    let _ = tokio::try_join!(
-        pump(&mut local_read, &mut remote_write, &c.stats.bytes_out),
-        pump(&mut remote_read, &mut local_write, &c.stats.bytes_in),
-    );
+    if carry(c.socket, channel.into_stream(), &c.stats, IDLE_TIMEOUT).await == Carried::Idle {
+        log::info!(
+            "tunnel on connection {}: closed a client idle for {} s",
+            c.connection_id,
+            IDLE_TIMEOUT.as_secs()
+        );
+    }
     Ok(())
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum Carried {
+    /// Both directions ended, or one failed.
+    Done,
+    /// Nothing was read either way for the idle timeout.
+    Idle,
+}
+
+/// Pumps both ways until both ends are done or nothing is read for `idle`.
+async fn carry<L, R>(local: L, remote: R, stats: &Stats, idle: Duration) -> Carried
+where
+    L: AsyncRead + AsyncWrite + Unpin,
+    R: AsyncRead + AsyncWrite + Unpin,
+{
+    let (mut local_read, mut local_write) = tokio::io::split(local);
+    let (mut remote_read, mut remote_write) = tokio::io::split(remote);
+    let activity = Activity::new();
+    let both = async {
+        tokio::try_join!(
+            pump(
+                &mut local_read,
+                &mut remote_write,
+                &stats.bytes_out,
+                &activity
+            ),
+            pump(
+                &mut remote_read,
+                &mut local_write,
+                &stats.bytes_in,
+                &activity
+            ),
+        )
+    };
+    tokio::select! {
+        _ = both => Carried::Done,
+        () = activity.idle_for(idle) => Carried::Idle,
+    }
+}
+
+/// Time of the last read, in either direction.
+struct Activity {
+    start: tokio::time::Instant,
+    last_ms: AtomicU64,
+}
+
+impl Activity {
+    fn new() -> Self {
+        Self {
+            start: tokio::time::Instant::now(),
+            last_ms: AtomicU64::new(0),
+        }
+    }
+
+    fn touch(&self) {
+        let ms = u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX);
+        self.last_ms.store(ms, Ordering::Relaxed);
+    }
+
+    /// Resolves once `idle` has passed since the last read.
+    async fn idle_for(&self, idle: Duration) {
+        loop {
+            let last = Duration::from_millis(self.last_ms.load(Ordering::Relaxed));
+            let deadline = self.start + last + idle;
+            if tokio::time::Instant::now() >= deadline {
+                return;
+            }
+            tokio::time::sleep_until(deadline).await;
+        }
+    }
+}
+
 /// Copies until end of file, then passes the end on; counts the bytes.
-async fn pump<R, W>(from: &mut R, to: &mut W, count: &AtomicU64) -> io::Result<()>
+async fn pump<R, W>(
+    from: &mut R,
+    to: &mut W,
+    count: &AtomicU64,
+    activity: &Activity,
+) -> io::Result<()>
 where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
@@ -854,6 +959,7 @@ where
     let mut buf = vec![0u8; BUFFER];
     loop {
         let n = from.read(&mut buf).await?;
+        activity.touch();
         if n == 0 {
             return to.shutdown().await;
         }
