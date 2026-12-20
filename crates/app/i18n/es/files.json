@@ -34,7 +34,10 @@
     "renameTitle": "Cambiar el nombre de “{name}”",
     "folderNotDeleted": "Carpeta no eliminada",
     "fileNotDeleted": "Archivo no eliminado",
-    "folderNotOpened": "Carpeta no abierta"
+    "folderNotOpened": "Carpeta no abierta",
+    "deleting": "Eliminando…",
+    "deleteBusy": "Espere a que termine la eliminación en curso.",
+    "startNotOpened": "No se pudo abrir la última carpeta ({reason}). Se muestra la carpeta personal."
   },
   "menu": {
     "open": "Abrir",

@@ -110,7 +110,7 @@ impl TransferPanel {
         let row = TransferRow::new(
             ("transfer-progress", ix),
             view::icon(job.direction),
-            job.name.clone(),
+            job.dest_name.clone(),
         )
         .target(job.target_dir.clone())
         .progress(view::progress(&job))

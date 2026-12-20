@@ -34,7 +34,10 @@
     "renameTitle": "„{name}“ umbenennen",
     "folderNotDeleted": "Ordner nicht gelöscht",
     "fileNotDeleted": "Datei nicht gelöscht",
-    "folderNotOpened": "Ordner nicht geöffnet"
+    "folderNotOpened": "Ordner nicht geöffnet",
+    "deleting": "Wird gelöscht…",
+    "deleteBusy": "Warten Sie, bis das laufende Löschen abgeschlossen ist.",
+    "startNotOpened": "Der zuletzt geöffnete Ordner konnte nicht geöffnet werden ({reason}). Ihr Benutzerordner wird angezeigt."
   },
   "menu": {
     "open": "Öffnen",

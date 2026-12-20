@@ -164,7 +164,7 @@ impl World {
                 && transfer.state.finished()
                 && ids.contains(&transfer.id)
             {
-                done.insert(transfer.id.clone(), transfer);
+                done.insert(transfer.id.clone(), *transfer);
             }
         }
         ids.iter().map(|id| done[id].clone()).collect()
@@ -291,7 +291,9 @@ async fn ask_then_keep_both_renames() {
     };
     w.m.answer(&ids[0], conflict_id, Decision::Rename, false)
         .unwrap();
-    assert_done(&w.finish(&ids).await);
+    let done = w.finish(&ids).await;
+    assert_done(&done);
+    assert_eq!(done[0].dest_name, "notes (1).txt");
     let mut names: Vec<String> = w.list("").await.into_iter().map(|e| e.name).collect();
     names.sort();
     assert_eq!(names, ["notes (1).txt", "notes.txt"]);
