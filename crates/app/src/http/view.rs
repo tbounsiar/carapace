@@ -8,7 +8,7 @@ use carapace_core::config::model::{
     RequestSettings, Row,
 };
 use carapace_core::error::CommandError;
-use carapace_core::http::format::{self as pretty, TextFormat};
+use carapace_core::http::format::{self as pretty, Refusal, TextFormat};
 use carapace_core::http::requests::{self, Preview};
 use carapace_core::http::{self, HttpResult};
 use gpui_kit::component::input::{EditorState, InputEvent, InputState};
@@ -135,7 +135,7 @@ pub struct RequestView {
     format_task: Task<()>,
     pub(super) response_body: Entity<EditorState>,
     /// The format a Format click on the Text body could not parse; cleared on the next edit.
-    pub(super) format_failed: Option<TextFormat>,
+    pub(super) format_failed: Option<(TextFormat, Refusal)>,
     body_format_task: Task<()>,
     pub(super) saving: bool,
     pub(super) save_error: Option<SharedString>,
@@ -508,10 +508,11 @@ impl RequestView {
     }
 
     /// The format the Text body is in: its content type, or the text itself when that is
-    /// blank.
+    /// blank or `text/plain` (the default, often left as is when pasting JSON or XML).
     pub(super) fn raw_body_format(&self, cx: &App) -> Option<TextFormat> {
         let content_type = self.content_type.read(cx).value();
-        if content_type.trim().is_empty() {
+        let essence = content_type.split(';').next().unwrap_or("").trim();
+        if essence.is_empty() || essence.eq_ignore_ascii_case("text/plain") {
             pretty::sniff(&self.body_text.read(cx).value())
         } else {
             pretty::from_content_type(&content_type)
@@ -519,7 +520,7 @@ impl RequestView {
     }
 
     /// Formats a JSON or Text body; references stay where they were. A Text body that does
-    /// not parse is left as typed and `format_failed` says so.
+    /// cannot be formatted is left as typed and `format_failed` says why.
     pub fn format_body(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let format = match self.body_kind {
             BodyKind::Json => TextFormat::Json,
@@ -542,12 +543,12 @@ impl RequestView {
                     return;
                 }
                 match formatted {
-                    Some(formatted) => {
+                    Ok(formatted) => {
                         this.body_text
                             .update(cx, |editor, cx| editor.set_value(formatted, window, cx));
                         this.format_failed = None;
                     }
-                    None => this.format_failed = Some(format),
+                    Err(refusal) => this.format_failed = Some((format, refusal)),
                 }
                 cx.notify();
             });

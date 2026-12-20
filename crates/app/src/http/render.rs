@@ -1,4 +1,5 @@
 use carapace_core::error::CommandError;
+use carapace_core::http::format::Refusal;
 use carapace_core::http::requests::{self, PreviewState, Problem};
 use carapace_core::vars::Level;
 use gpui_kit::assets::IconName;
@@ -633,12 +634,29 @@ impl RequestView {
                                     }),
                             ),
                     )
-                    .when_some(self.format_failed, |d, failed| {
-                        d.child(div().text_xs().text_color(cx.theme().warning).child(tf(
-                            "requests.body.formatFailed",
-                            "Not valid {format}. Nothing was changed.",
-                            &[("format", failed.name())],
-                        )))
+                    .when_some(self.format_failed, |d, (failed, why)| {
+                        let message = match why {
+                            Refusal::Invalid => tf(
+                                "requests.body.formatFailed",
+                                "Not valid {format}. Nothing was changed.",
+                                &[("format", failed.name())],
+                            ),
+                            Refusal::Unsafe => tf(
+                                "requests.body.formatUnsafe",
+                                "This {format} cannot be formatted without changing its content. Nothing was changed.",
+                                &[("format", failed.name())],
+                            ),
+                            Refusal::GaveUp => t(
+                                "requests.body.formatGaveUp",
+                                "Formatting stopped: too slow, nested too deeply, or other bodies are still formatting. Nothing was changed.",
+                            ),
+                        };
+                        d.child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().warning)
+                                .child(message),
+                        )
                     })
                     .child(self.body_editor(cx))
                     .into_any_element()

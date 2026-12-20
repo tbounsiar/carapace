@@ -34,7 +34,7 @@ pub(super) fn html(text: &str) -> Option<String> {
             ..LanguageOptions::default()
         },
     };
-    // Scripts and styles inside the page stay as written.
+    // Scripts and styles are not reformatted; markup_fmt still re-indents their lines.
     markup_fmt::format_text(text, markup_fmt::Language::Html, &options, |code, _| {
         Ok(Cow::Borrowed(code))
     })
@@ -346,4 +346,36 @@ fn url_before(before: &[u8]) -> bool {
         .map_or(0, |p| p + 1);
     let name = &before[start..];
     name.eq_ignore_ascii_case(b"url") || name.contains(&b'\\')
+}
+
+/// The byte ranges of quoted attribute values in the start tags of `text`, quotes left out.
+pub(super) fn html_attribute_values(text: &str) -> Vec<std::ops::Range<usize>> {
+    let mut ranges = Vec::new();
+    for piece in html_pieces(text) {
+        let Piece::Start { tag, .. } = piece else {
+            continue;
+        };
+        let base = tag.as_ptr() as usize - text.as_ptr() as usize;
+        let b = tag.as_bytes();
+        let mut at = 0;
+        let mut after_eq = false;
+        while at < b.len() {
+            match b[at] {
+                q @ (b'"' | b'\'') if after_eq => {
+                    let end = b[at + 1..]
+                        .iter()
+                        .position(|&c| c == q)
+                        .map_or(b.len(), |p| at + 1 + p);
+                    ranges.push(base + at + 1..base + end);
+                    at = end;
+                    after_eq = false;
+                }
+                b'=' => after_eq = true,
+                c if c.is_ascii_whitespace() => {}
+                _ => after_eq = false,
+            }
+            at += 1;
+        }
+    }
+    ranges
 }

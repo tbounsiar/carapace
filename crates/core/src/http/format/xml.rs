@@ -31,16 +31,12 @@ struct Item {
     close: usize,
     has_text: bool,
     has_children: bool,
+    /// `xml:space="preserve"` on the element: its whitespace is content.
+    preserve: bool,
 }
 
 fn is_xml_space(text: &str) -> bool {
     text.chars().all(|c| matches!(c, ' ' | '\t' | '\r' | '\n'))
-}
-
-/// `xml:space="preserve"` on the element: its whitespace is content.
-fn preserves_space(item: &Item, text: &str) -> bool {
-    let tag = &text[item.start..item.end];
-    tag.contains("xml:space=\"preserve\"") || tag.contains("xml:space='preserve'")
 }
 
 /// `None` when the text is not one well-formed XML document.
@@ -69,7 +65,7 @@ pub(super) fn pretty(text: &str) -> Option<String> {
         }
         first = false;
         out.extend(std::iter::repeat_n("  ", depth));
-        if it.kind == Kind::Open && (it.has_text || !it.has_children || preserves_space(it, text)) {
+        if it.kind == Kind::Open && (it.has_text || !it.has_children || it.preserve) {
             out.push_str(&text[it.start..items[it.close].end]);
             i = it.close + 1;
             continue;
@@ -94,11 +90,14 @@ fn scan(text: &str) -> Option<Vec<Item>> {
     loop {
         let event = reader.read_event().ok()?;
         let end = usize::try_from(reader.buffer_position()).ok()?;
+        let mut preserve = false;
         let kind = match &event {
             Event::Eof => break,
             Event::Start(e) | Event::Empty(e) => {
                 for attr in e.attributes() {
-                    attr.ok()?;
+                    let attr = attr.ok()?;
+                    let (key, value): (&str, &str) = (attr.key.as_ref(), &attr.value);
+                    preserve |= key == "xml:space" && value.trim_ascii() == "preserve";
                 }
                 if matches!(event, Event::Start(_)) {
                     Kind::Open
@@ -140,6 +139,7 @@ fn scan(text: &str) -> Option<Vec<Item>> {
             close: 0,
             has_text: false,
             has_children: false,
+            preserve,
         });
         prev = end;
     }

@@ -71,7 +71,7 @@ fn json_templates_keep_their_references() {
         "{\n  \"id\": ${id},\n  \"name\": \"${name}\",\n  \"n\": [\n    ${a.b}\n  ]\n}"
     );
     assert_eq!(json_error_line("{\n\"a\": 1,\n}"), Some(3));
-    assert_eq!(format_json_template("{\"a\": }"), None);
+    assert_eq!(format_json_template("{\"a\": }"), Err(Refusal::Invalid));
     assert_eq!(json_error_line("   "), None);
 }
 
@@ -112,7 +112,10 @@ fn xml_templates_keep_their_references() {
         format_template(TextFormat::Xml, text).unwrap(),
         "<user id=\"${id}\">\n  <name>${name}</name>\n  <${tag}/>\n</user>"
     );
-    assert_eq!(format_template(TextFormat::Xml, "<a>${x}"), None);
+    assert_eq!(
+        format_template(TextFormat::Xml, "<a>${x}"),
+        Err(Refusal::Invalid)
+    );
 }
 
 #[test]
@@ -123,7 +126,7 @@ fn html_is_indented_without_changing_text() {
     assert!(out.lines().count() > 3, "{out}");
     assert!(out.contains("<!doctype html>"), "{out}");
     assert!(out.contains("Hello <b>you</b>"), "{out}");
-    assert!(only_whitespace_added(text, &out, false));
+    assert!(only_whitespace_added(text, &out, Mode::Plain));
 }
 
 #[test]
@@ -145,7 +148,7 @@ fn css_is_formatted_without_changing_tokens() {
     assert!(out.contains("#FFF"), "{out}");
     assert!(out.contains("'x'"), "{out}");
     assert!(out.lines().count() > 2, "{out}");
-    assert!(only_whitespace_added(text, &out, true));
+    assert!(only_whitespace_added(text, &out, Mode::Css));
     assert_eq!(pretty(TextFormat::Css, "a{color:"), None);
 }
 
@@ -163,7 +166,10 @@ fn form_bodies_show_one_decoded_pair_per_line() {
         "a = 1\nname = Jérôme D\nempty = \nflag = "
     );
     assert_eq!(pretty(TextFormat::Form, "  "), None);
-    assert_eq!(format_template(TextFormat::Form, "a=1"), None);
+    assert_eq!(
+        format_template(TextFormat::Form, "a=1"),
+        Err(Refusal::Invalid)
+    );
 }
 
 #[test]
@@ -176,25 +182,41 @@ fn bodies_over_the_cap_are_left_alone() {
     assert_eq!(pretty(TextFormat::Xml, &xml), None);
     let css = "a{b:c}".repeat(PRETTY_CAP / 6 + 1);
     assert_eq!(pretty(TextFormat::Css, &css), None);
-    assert_eq!(format_template(TextFormat::Xml, &xml), None);
+    assert_eq!(format_template(TextFormat::Xml, &xml), Err(Refusal::GaveUp));
 }
 
 #[test]
 fn the_guard_refuses_anything_but_added_whitespace() {
-    assert!(only_whitespace_added("a{b:c}", "a {\n  b: c\n}\n", false));
-    assert!(!only_whitespace_added("a{b:c}", "a {\n  b: c;\n}\n", false));
-    assert!(only_whitespace_added("a{b:c}", "a {\n  b: c;\n}\n", true));
-    assert!(!only_whitespace_added("a{b:c}", "a {\n  b: c;;\n}\n", true));
+    assert!(only_whitespace_added(
+        "a{b:c}",
+        "a {\n  b: c\n}\n",
+        Mode::Plain
+    ));
+    assert!(!only_whitespace_added(
+        "a{b:c}",
+        "a {\n  b: c;\n}\n",
+        Mode::Plain
+    ));
+    assert!(only_whitespace_added(
+        "a{b:c}",
+        "a {\n  b: c;\n}\n",
+        Mode::Css
+    ));
+    assert!(!only_whitespace_added(
+        "a{b:c}",
+        "a {\n  b: c;;\n}\n",
+        Mode::Css
+    ));
     assert!(!only_whitespace_added(
         "a{b:c d}",
         "a {\n  b: c; d\n}\n",
-        true
+        Mode::Css
     ));
-    assert!(only_whitespace_added("a  b", "a\n  b", false));
-    assert!(!only_whitespace_added("a b", "ab", false));
-    assert!(!only_whitespace_added("'x'", "\"x\"", false));
-    assert!(!only_whitespace_added("ab", "a", false));
-    assert!(!only_whitespace_added("a", "ab", false));
+    assert!(only_whitespace_added("a  b", "a\n  b", Mode::Plain));
+    assert!(!only_whitespace_added("a b", "ab", Mode::Plain));
+    assert!(!only_whitespace_added("'x'", "\"x\"", Mode::Plain));
+    assert!(!only_whitespace_added("ab", "a", Mode::Plain));
+    assert!(!only_whitespace_added("a", "ab", Mode::Plain));
 }
 
 #[test]
@@ -207,8 +229,8 @@ fn a_slow_or_failing_formatter_leaves_the_text_alone() {
     fn changes(_: &str) -> Option<String> {
         Some("other".into())
     }
-    assert_eq!(guarded("x", slow, false), None);
-    assert_eq!(guarded("x", changes, false), None);
+    assert_eq!(guarded("x", slow, Mode::Plain), Err(Refusal::GaveUp));
+    assert_eq!(guarded("x", changes, Mode::Plain), Err(Refusal::Unsafe));
 }
 
 #[test]
@@ -224,43 +246,47 @@ fn invalid_html_is_left_alone() {
 
 #[test]
 fn the_guard_refuses_whitespace_inside_words_and_strings() {
-    assert!(!only_whitespace_added(".a.b{}", ".a .b {}", true));
-    assert!(!only_whitespace_added("a{b:1px}", "a { b: 1 px; }", true));
+    assert!(!only_whitespace_added(".a.b{}", ".a .b {}", Mode::Css));
+    assert!(!only_whitespace_added(
+        "a{b:1px}",
+        "a { b: 1 px; }",
+        Mode::Css
+    ));
     assert!(!only_whitespace_added(
         "a{content:\"x;y\"}",
         "a { content: \"x; y\"; }",
-        true
+        Mode::Css
     ));
     assert!(!only_whitespace_added(
         "a{content:\"x  y\"}",
         "a { content: \"x y\"; }",
-        true
+        Mode::Css
     ));
     assert!(!only_whitespace_added(
         "a{content:\"}\"}",
         "a { content: \";}\" }",
-        true
+        Mode::Css
     ));
     assert!(only_whitespace_added(
         "a{content:\"x  y\"}",
         "a {\n  content: \"x  y\";\n}",
-        true
+        Mode::Css
     ));
     assert!(only_whitespace_added(
         "<a><b/></a>",
         "<a>\n  <b/>\n</a>",
-        false
+        Mode::Plain
     ));
     // A no-break space is text, not whitespace a formatter may drop.
     assert!(!only_whitespace_added(
         "<p>a\u{a0}b</p>",
         "<p>ab</p>",
-        false
+        Mode::Plain
     ));
     assert!(!only_whitespace_added(
         "<p>a\u{a0}b</p>",
         "<p>a b</p>",
-        false
+        Mode::Plain
     ));
 }
 
@@ -357,11 +383,11 @@ fn an_html_template_only_moves_whitespace_between_and_inside_tags() {
 fn a_json_body_holding_the_marker_text_is_left_alone() {
     assert_eq!(
         format_template(TextFormat::Json, "[\"__carapace_ref_0__\", ${x}]"),
-        None
+        Err(Refusal::Unsafe)
     );
     assert_eq!(
         format_template(TextFormat::Xml, "<a>carapaceref0x ${x}</a>"),
-        None
+        Err(Refusal::Unsafe)
     );
 }
 
@@ -371,5 +397,47 @@ fn xml_space_preserve_keeps_the_element_whole() {
     assert_eq!(
         pretty(TextFormat::Xml, text).unwrap(),
         "<r>\n  <code xml:space=\"preserve\">\n  <l/>\n    <l/></code>\n  <a>\n    <b/>\n  </a>\n</r>"
+    );
+}
+
+#[test]
+fn quoted_html_attribute_values_keep_their_whitespace() {
+    let html = |a: &str, b: &str| only_whitespace_added(a, b, Mode::Html);
+    assert!(html(
+        "<p title=\"a  b\">x</p>",
+        "<p title=\"a  b\">\n  x\n</p>"
+    ));
+    assert!(!html("<p title=\"a  b\">x</p>", "<p title=\"a b\">x</p>"));
+    assert!(!html("<input value='a\n b'>", "<input value='a b'>"));
+    // An apostrophe in text is not a quote.
+    assert!(html("<p>don't</p><p>it's</p>", "<p>don't</p>\n<p>it's</p>"));
+    assert_eq!(
+        markup::html_attribute_values("<a href=\"x\" b = 'y'>t=\"z\"</a>"),
+        vec![9..10, 17..18]
+    );
+}
+
+#[test]
+fn a_double_dollar_is_a_literal_dollar_not_a_reference() {
+    assert_eq!(
+        format_template(TextFormat::Json, "{\"a\":\"$$\",\"b\":${x}}").unwrap(),
+        "{\n  \"a\": \"$$\",\n  \"b\": ${x}\n}"
+    );
+    // `$${a}` is `$` then the text `{a}`: not valid JSON, and no marker is put in.
+    assert_eq!(
+        format_template(TextFormat::Json, "[$${a}]"),
+        Err(Refusal::Invalid)
+    );
+    let (marked, names) = mark_references("<a>$${a} ${b} $ $$</a>");
+    assert_eq!(marked, "<a>$${a} carapaceref0x $ $$</a>");
+    assert_eq!(names, ["b"]);
+}
+
+#[test]
+fn xml_space_is_read_as_an_attribute() {
+    let text = "<r><c xml:space = 'preserve'>\n <l/></c><a><b/></a></r>";
+    assert_eq!(
+        pretty(TextFormat::Xml, text).unwrap(),
+        "<r>\n  <c xml:space = 'preserve'>\n <l/></c>\n  <a>\n    <b/>\n  </a>\n</r>"
     );
 }

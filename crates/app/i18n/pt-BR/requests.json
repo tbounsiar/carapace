@@ -126,6 +126,8 @@
     "format": "Formatar",
     "formatBlocked": "Corrija o JSON primeiro",
     "formatFailed": "{format} inválido. Nada foi alterado.",
+    "formatGaveUp": "Formatação interrompida: lenta demais, aninhamento profundo demais ou outros corpos ainda estão sendo formatados. Nada foi alterado.",
+    "formatUnsafe": "Este {format} não pode ser formatado sem alterar seu conteúdo. Nada foi alterado.",
     "formatTooLarge": "Formatação desativada para corpos acima de 1 MB",
     "formatUnsupported": "Nenhum formatador para este tipo de conteúdo",
     "invalidJson": "JSON inválido na linha {line}. Ele é enviado como foi digitado.",

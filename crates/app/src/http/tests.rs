@@ -302,7 +302,7 @@ fn an_xml_response_is_shown_indented_and_raw_on_demand(cx: &mut TestAppContext) 
 #[gpui_kit::test]
 fn a_text_body_formats_by_its_content_type(cx: &mut TestAppContext) {
     use super::view::BodyKind;
-    use carapace_core::http::format::TextFormat;
+    use carapace_core::http::format::{Refusal, TextFormat};
     let (f, cx) = open("https://a.example/".into(), cx);
     let set = |cx: &mut VisualTestContext, content_type: &'static str, body: &'static str| {
         cx.update(|window, cx| {
@@ -330,7 +330,21 @@ fn a_text_body_formats_by_its_content_type(cx: &mut TestAppContext) {
     );
 
     set(cx, "application/xml", "<r><n></r>");
-    assert_eq!(format(cx), ("<r><n></r>".into(), Some(TextFormat::Xml)));
+    assert_eq!(
+        format(cx),
+        (
+            "<r><n></r>".into(),
+            Some((TextFormat::Xml, Refusal::Invalid))
+        )
+    );
+    set(cx, "text/html", "<p>a  b</p>");
+    assert_eq!(
+        format(cx),
+        (
+            "<p>a  b</p>".into(),
+            Some((TextFormat::Html, Refusal::Unsafe))
+        )
+    );
     // The next edit clears the warning.
     set(cx, "application/xml", "<r/>");
     f.view
@@ -340,4 +354,7 @@ fn a_text_body_formats_by_its_content_type(cx: &mut TestAppContext) {
     assert_eq!(format(cx), ("a=1&b=2".into(), None));
     set(cx, "", "{\"a\":1}");
     assert_eq!(format(cx), ("{\n  \"a\": 1\n}".into(), None));
+    // The default `text/plain` reads the body like a blank content type.
+    set(cx, "text/plain", "<r><a/></r>");
+    assert_eq!(format(cx), ("<r>\n  <a/>\n</r>".into(), None));
 }

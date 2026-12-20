@@ -1,6 +1,6 @@
 //! JSON: re-indented with two spaces, keys and numbers kept as written.
 
-use super::{PRETTY_CAP, is_name_char};
+use super::{PRETTY_CAP, Refusal, is_name_char};
 
 pub(super) fn pretty(text: &str) -> Option<String> {
     if text.len() > PRETTY_CAP || text.trim().is_empty() {
@@ -66,7 +66,8 @@ fn reindent(text: &str) -> String {
 }
 
 /// Replaces each `${name}` outside a JSON string with what `with` returns for its index and
-/// name, and gives the names in order.
+/// name, and gives the names in order. `$$` stays as written: it is a literal `$`, so
+/// `$${a}` holds no reference.
 fn swap_references(text: &str, with: impl Fn(usize, &str) -> String) -> (String, Vec<String>) {
     let mut out = String::with_capacity(text.len());
     let mut names = Vec::new();
@@ -86,6 +87,10 @@ fn swap_references(text: &str, with: impl Fn(usize, &str) -> String) -> (String,
         }
         if c == '"' {
             in_string = true;
+        } else if let Some(after) = rest.strip_prefix("$$") {
+            out.push_str("$$");
+            rest = after;
+            continue;
         } else if let Some(after) = rest.strip_prefix("${")
             && let Some(end) = after.find('}')
             && end > 0
@@ -117,18 +122,17 @@ pub fn json_error_line(text: &str) -> Option<usize> {
 }
 
 /// A request body formatted with two spaces, its references kept unquoted where they were.
-/// `None` when it does not parse.
-pub fn format_json_template(text: &str) -> Option<String> {
+pub fn format_json_template(text: &str) -> Result<String, Refusal> {
     let marker = |i: usize| format!("\"__carapace_ref_{i}__\"");
     let (replaced, names) = swap_references(text, |i, _| marker(i));
-    let mut pretty = pretty(&replaced)?;
+    let mut pretty = pretty(&replaced).ok_or(Refusal::Invalid)?;
     for (i, name) in names.iter().enumerate() {
         let m = marker(i);
         // A body that already holds the marker text cannot be put back safely.
         if pretty.matches(&m).count() != 1 {
-            return None;
+            return Err(Refusal::Unsafe);
         }
         pretty = pretty.replacen(&m, &format!("${{{name}}}"), 1);
     }
-    Some(pretty)
+    Ok(pretty)
 }

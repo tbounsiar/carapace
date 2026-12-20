@@ -126,6 +126,8 @@
     "format": "Formater",
     "formatBlocked": "Corrigez d’abord le JSON",
     "formatFailed": "{format} non valide. Rien n’a été modifié.",
+    "formatGaveUp": "Mise en forme interrompue : trop lente, imbrication trop profonde, ou d’autres corps sont en cours de mise en forme. Rien n’a été modifié.",
+    "formatUnsafe": "Ce {format} ne peut pas être mis en forme sans modifier son contenu. Rien n’a été modifié.",
     "formatTooLarge": "Mise en forme désactivée au-delà de 1 Mo",
     "formatUnsupported": "Aucun formateur pour ce type de contenu",
     "invalidJson": "JSON non valide à la ligne {line}. Il est envoyé tel que saisi.",

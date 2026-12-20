@@ -24,7 +24,31 @@ const MAX_DEPTH: usize = 1000;
 const FORMATTER_STACK: usize = 256 * 1024 * 1024;
 /// Formatter threads at once, abandoned ones included: an abandoned thread runs to its end.
 const MAX_FORMATTERS: usize = 4;
+/// Formatter threads still running, process-wide because a thread outlives the call that
+/// gave up on it. A thread frees its slot when its formatter returns; one that never did
+/// would keep it for the session (none is known to: input is capped and nesting checked).
 static FORMATTERS: AtomicUsize = AtomicUsize::new(0);
+
+/// Why a body was left as it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// It does not parse as the format.
+    Invalid,
+    /// Formatting would change more than whitespace.
+    Unsafe,
+    /// Too large, nested too deeply, too slow, or other bodies are still formatting.
+    GaveUp,
+}
+
+/// What the whitespace check knows about the text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mode {
+    Plain,
+    /// Strings are kept character for character, and a `;` may close a block.
+    Css,
+    /// Quoted attribute values are kept character for character.
+    Html,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextFormat {
@@ -108,46 +132,64 @@ pub fn sniff(text: &str) -> Option<TextFormat> {
 /// `text` formatted for display, or `None` when it is blank, over [`PRETTY_CAP`], does not
 /// parse, or takes longer than [`PRETTY_TIMEOUT`].
 pub fn pretty(format: TextFormat, text: &str) -> Option<String> {
-    if text.len() > PRETTY_CAP || text.trim().is_empty() {
-        return None;
+    try_pretty(format, text).ok()
+}
+
+fn try_pretty(format: TextFormat, text: &str) -> Result<String, Refusal> {
+    if text.len() > PRETTY_CAP {
+        return Err(Refusal::GaveUp);
+    }
+    if text.trim().is_empty() {
+        return Err(Refusal::Invalid);
     }
     match format {
-        TextFormat::Json => json::pretty(text),
-        TextFormat::Xml => xml::pretty(text).filter(|out| only_whitespace_added(text, out, false)),
-        TextFormat::Form => form(text),
+        TextFormat::Json => json::pretty(text).ok_or(Refusal::Invalid),
+        TextFormat::Xml => checked(text, xml::pretty(text), Mode::Plain),
+        TextFormat::Form => form(text).ok_or(Refusal::Invalid),
         TextFormat::Html if markup::html_depth(text) <= MAX_DEPTH => {
-            guarded(text, markup::html, false)
+            guarded(text, markup::html, Mode::Html)
         }
-        TextFormat::Css if markup::css_depth(text) <= MAX_DEPTH => guarded(text, markup::css, true),
-        TextFormat::Html | TextFormat::Css => None,
+        TextFormat::Css if markup::css_depth(text) <= MAX_DEPTH => {
+            guarded(text, markup::css, Mode::Css)
+        }
+        TextFormat::Html | TextFormat::Css => Err(Refusal::GaveUp),
     }
 }
 
-/// A request body formatted in place, `${name}` references kept as written. `None` when
-/// the format is display only or the text does not format.
-pub fn format_template(format: TextFormat, text: &str) -> Option<String> {
+/// A request body formatted in place, `${name}` references kept as written.
+pub fn format_template(format: TextFormat, text: &str) -> Result<String, Refusal> {
     match format {
         TextFormat::Json => format_json_template(text),
-        TextFormat::Form => None,
+        TextFormat::Form => Err(Refusal::Invalid),
         _ => {
             let (marked, names) = mark_references(text);
-            let pretty = pretty(format, &marked)?;
+            let pretty = try_pretty(format, &marked)?;
             if format == TextFormat::Html && !same_html_text(&marked, &pretty) {
-                return None;
+                return Err(Refusal::Unsafe);
             }
-            unmark_references(&pretty, &names)
+            unmark_references(&pretty, &names).ok_or(Refusal::Unsafe)
         }
+    }
+}
+
+fn checked(input: &str, output: Option<String>, mode: Mode) -> Result<String, Refusal> {
+    let output = output.ok_or(Refusal::Invalid)?;
+    if only_whitespace_added(input, &output, mode) {
+        Ok(output)
+    } else {
+        Err(Refusal::Unsafe)
     }
 }
 
 /// Third-party formatters run on their own thread, with a large stack and a depth limit
 /// checked before: a slow one is abandoned after [`PRETTY_TIMEOUT`], and a panic in one only
 /// loses that result. While [`MAX_FORMATTERS`] are still running, the text stays as received.
-fn guarded(text: &str, format: fn(&str) -> Option<String>, css: bool) -> Option<String> {
+/// The calling thread waits for the result, at most [`PRETTY_TIMEOUT`].
+fn guarded(text: &str, format: fn(&str) -> Option<String>, mode: Mode) -> Result<String, Refusal> {
     if FORMATTERS.fetch_add(1, Ordering::SeqCst) >= MAX_FORMATTERS {
         FORMATTERS.fetch_sub(1, Ordering::SeqCst);
         log::warn!("body left unformatted: {MAX_FORMATTERS} formatters still running");
-        return None;
+        return Err(Refusal::GaveUp);
     }
     struct Running;
     impl Drop for Running {
@@ -163,11 +205,10 @@ fn guarded(text: &str, format: fn(&str) -> Option<String>, css: bool) -> Option<
         .stack_size(FORMATTER_STACK)
         .spawn(move || {
             let _running = running;
-            let out = format(&owned).filter(|out| only_whitespace_added(&owned, out, css));
-            let _ = tx.send(out);
+            let _ = tx.send(checked(&owned, format(&owned), mode));
         });
     // On a failed spawn the closure, and `running` with it, is dropped.
-    spawned.ok()?;
+    spawned.map_err(|_| Refusal::GaveUp)?;
     match rx.recv_timeout(PRETTY_TIMEOUT) {
         Ok(out) => out,
         Err(mpsc::RecvTimeoutError::Timeout) => {
@@ -175,9 +216,10 @@ fn guarded(text: &str, format: fn(&str) -> Option<String>, css: bool) -> Option<
                 "body left unformatted: formatting took over {} s",
                 PRETTY_TIMEOUT.as_secs()
             );
-            None
+            Err(Refusal::GaveUp)
         }
-        Err(mpsc::RecvTimeoutError::Disconnected) => None,
+        // The formatter panicked.
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err(Refusal::Invalid),
     }
 }
 
@@ -251,9 +293,17 @@ fn is_break(c: char) -> bool {
 
 /// The same characters but ASCII whitespace, every place where the input separated two
 /// characters with whitespace still separated, and new whitespace only next to punctuation
-/// (never inside a word, a number or, for CSS, a string). With `css`, a `;` may also close
-/// the last declaration of a block (`a{b:c}` -> `a { b: c; }`), which CSS reads the same.
-pub(crate) fn only_whitespace_added(input: &str, output: &str, css: bool) -> bool {
+/// (never inside a word, a number, a CSS string or a quoted HTML attribute value). In CSS
+/// a `;` may also close the last declaration of a block (`a{b:c}` -> `a { b: c; }`),
+/// which CSS reads the same.
+pub(crate) fn only_whitespace_added(input: &str, output: &str, mode: Mode) -> bool {
+    let css = mode == Mode::Css;
+    let exact = if mode == Mode::Html {
+        markup::html_attribute_values(input)
+    } else {
+        Vec::new()
+    };
+    let mut exact = exact.into_iter().peekable();
     let mut out = output.chars().peekable();
     let mut gap_in = false;
     let mut prev: Option<char> = None;
@@ -266,7 +316,16 @@ pub(crate) fn only_whitespace_added(input: &str, output: &str, css: bool) -> boo
         }
         gap
     };
-    for c in input.chars() {
+    for (i, c) in input.char_indices() {
+        while exact.next_if(|r| r.end <= i).is_some() {}
+        if exact.peek().is_some_and(|r| r.contains(&i)) {
+            if out.next() != Some(c) {
+                return false;
+            }
+            prev = Some(c);
+            gap_in = false;
+            continue;
+        }
         if let Some(q) = quote {
             // Inside a CSS string: character for character.
             if out.next() != Some(c) {
@@ -320,14 +379,25 @@ fn marker(i: usize) -> String {
     format!("carapaceref{i}x")
 }
 
-/// Each `${name}` replaced by an identifier any of the formats accepts as a word.
+/// Each `${name}` replaced by an identifier any of the formats accepts as a word; `$$`
+/// stays as written.
 fn mark_references(text: &str) -> (String, Vec<String>) {
     let mut out = String::with_capacity(text.len());
     let mut names = Vec::new();
     let mut rest = text;
-    while let Some(at) = rest.find("${") {
+    while let Some(at) = rest.find('$') {
         out.push_str(&rest[..at]);
-        let after = &rest[at + 2..];
+        // `$$` is a literal `$`: `$${a}` holds no reference.
+        if let Some(after) = rest[at..].strip_prefix("$$") {
+            out.push_str("$$");
+            rest = after;
+            continue;
+        }
+        let Some(after) = rest[at..].strip_prefix("${") else {
+            out.push('$');
+            rest = &rest[at + 1..];
+            continue;
+        };
         match after.find('}') {
             Some(end) if end > 0 && after[..end].chars().all(is_name_char) => {
                 out.push_str(&marker(names.len()));
