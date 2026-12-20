@@ -57,9 +57,10 @@ impl ProjectPage {
             if this.layer.as_deref().is_some_and(|env| !exists(env)) {
                 this.layer = None;
             }
+            // A deleted project takes its unsaved edits with it.
             this.editors.retain(|e| match e.read(cx).scope() {
                 VariableScope::Environment { environment_id, .. } => exists(environment_id),
-                _ => true,
+                _ => project.is_some(),
             });
             cx.notify();
         })
@@ -469,5 +470,71 @@ impl Render for ProjectPage {
             )
             .child(body)
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use gpui_kit::{TestAppContext, VisualTestContext};
+
+    use super::*;
+    use crate::backend::Backend;
+    use crate::manage::variables::OpenEditors;
+
+    struct Blank;
+
+    impl Render for Blank {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
+
+    fn wait(cx: &mut VisualTestContext, done: impl Fn(&mut VisualTestContext) -> bool) {
+        for _ in 0..500 {
+            cx.run_until_parked();
+            if done(cx) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("timed out");
+    }
+
+    #[gpui_kit::test]
+    fn a_deleted_project_drops_its_unsaved_variables(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = tempfile::tempdir().unwrap();
+        let (backend, _memory) = Backend::for_tests(dir.path().to_path_buf());
+        let shop = backend.store.create_project("Shop").unwrap();
+        let store = backend.store.clone();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(backend);
+            crate::model::init(cx);
+        });
+        let (page, cx) = cx.add_window_view(|_, cx| {
+            let blank: AnyView = cx.new(|_| Blank).into();
+            ProjectPage::new(shop.id.clone(), blank.clone(), blank, cx)
+        });
+        wait(cx, |cx| {
+            cx.read(|cx| AppModel::global(cx).read(cx).project(&shop.id).is_some())
+        });
+        let editor = cx.update(|window, cx| page.update(cx, |p, cx| p.editor(window, cx)));
+        wait(cx, |cx| !editor.read_with(cx, |e, _| e.is_loading()));
+        cx.update(|window, cx| {
+            editor.update(cx, |e, cx| e.add_named_for_tests("region", window, cx))
+        });
+        page.read_with(cx, |p, cx| assert!(p.is_dirty(cx)));
+        drop(editor);
+
+        store.delete_project(&shop.id).unwrap();
+        cx.update(|_, cx| AppModel::global(cx).update(cx, |m, cx| m.reload(cx)));
+        wait(cx, |cx| {
+            cx.read(|cx| AppModel::global(cx).read(cx).project(&shop.id).is_none())
+        });
+        page.read_with(cx, |p, cx| assert!(!p.is_dirty(cx)));
+        cx.read(|cx| assert!(OpenEditors::dirty(cx).is_empty()));
     }
 }

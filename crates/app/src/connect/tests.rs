@@ -379,3 +379,13 @@ async fn a_second_connect_joins_the_running_one(cx: &mut TestAppContext) {
     cx.update(|cx| connections.update(cx, |c, cx| c.finish("h1", first, ConnState::Failed, cx)));
     assert!(!cx.read(|cx| connections.read(cx).registry.status("h1", None).busy));
 }
+
+#[gpui_kit::test]
+async fn a_dropped_prompt_closes_its_dialog(cx: &mut TestAppContext) {
+    let handle = window(cx);
+    let ask = ask(handle, cx);
+    assert!(shown(handle, cx, "dialog"));
+    drop(ask);
+    cx.run_until_parked();
+    assert!(!shown(handle, cx, "dialog"));
+}

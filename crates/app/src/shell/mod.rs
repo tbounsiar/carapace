@@ -121,7 +121,14 @@ impl Shell {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let model = AppModel::global(cx);
         let workspace = Workspace::global(cx);
-        cx.observe(&model, |_, _, cx| cx.notify()).detach();
+        cx.observe(&model, |this: &mut Self, model, cx| {
+            // A deleted project's unsaved variables have nowhere to go.
+            let model = model.read(cx);
+            this.kept_projects
+                .retain(|p| model.project(p.read(cx).project_id()).is_some());
+            cx.notify();
+        })
+        .detach();
         cx.observe(&workspace, |_, _, cx| cx.notify()).detach();
         // Following the system appearance needs the window: Windows reports it per window.
         crate::editor::guard_quit(window, cx);

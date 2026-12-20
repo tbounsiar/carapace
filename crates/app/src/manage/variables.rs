@@ -779,6 +779,19 @@ impl Render for GlobalVariablesPage {
 }
 
 #[cfg(test)]
+impl VariablesEditor {
+    pub fn is_loading(&self) -> bool {
+        self.loading
+    }
+
+    pub fn add_named_for_tests(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.add(window, cx);
+        let input = self.rows.last().unwrap().name.clone();
+        input.update(cx, |i, cx| i.set_value(name.to_owned(), window, cx));
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

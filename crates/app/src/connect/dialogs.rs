@@ -18,8 +18,9 @@ use gpui_kit::component::dialog::{DialogFooter, DialogId};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, WindowExt as _, h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    AnyElement, AnyWindowHandle, App, AppContext as _, AsyncApp, Entity, InteractiveElement as _,
+    IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, div,
 };
 use secrecy::SecretString;
 
@@ -340,6 +341,8 @@ pub fn ask_secret(
         answers,
         state,
         input,
+        window: window.window_handle(),
+        cx: cx.to_async(),
     }
 }
 
@@ -384,13 +387,31 @@ impl SecretState {
 
 /// The open credential prompt of a connect. Each submit comes out of [`SecretAsk::next`];
 /// the dialog then waits until the connect calls [`SecretAsk::refused`] (the server said no:
-/// the dialog shows it and takes the next try) or closes it.
+/// the dialog shows it and takes the next try) or closes it. Dropped, it closes the dialog,
+/// so a connect nobody awaits any more leaves no prompt stuck busy.
 pub struct SecretAsk {
     pub dialog: DialogId,
     kind: SecretKind,
     answers: mpsc::UnboundedReceiver<Option<Credential>>,
     state: Rc<SecretState>,
     input: Entity<InputState>,
+    window: AnyWindowHandle,
+    cx: AsyncApp,
+}
+
+impl Drop for SecretAsk {
+    fn drop(&mut self) {
+        // The drop may run inside an update of the window: the close waits for the next turn.
+        // Closing a dialog that is already closed does nothing.
+        let (window, dialog) = (self.window, self.dialog);
+        self.cx
+            .spawn(async move |cx| {
+                let _ = cx.update_window(window, |_, window, cx| {
+                    window.close_dialog_by_id(dialog, cx)
+                });
+            })
+            .detach();
+    }
 }
 
 impl SecretAsk {

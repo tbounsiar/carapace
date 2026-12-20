@@ -48,8 +48,14 @@ impl KeyStore {
         let (store, secrets) = (backend.store.clone(), backend.secrets.clone());
         let read = backend.blocking(move || {
             // A failed scan only hides the suggestions; the list itself is what must load.
-            key_edit::list(&store, &secrets)
-                .map(|keys| (keys, key_edit::found(&store).unwrap_or_default()))
+            key_edit::list(&store, &secrets).map(|keys| {
+                let found = key_edit::found(&store).unwrap_or_else(|e| {
+                    // The code only: the message may name a path.
+                    log::warn!("keys folder scan failed: {}", e.code);
+                    Vec::new()
+                });
+                (keys, found)
+            })
         });
         self.loading = true;
         cx.notify();
