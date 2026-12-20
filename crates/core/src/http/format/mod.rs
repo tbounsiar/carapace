@@ -132,6 +132,9 @@ pub fn format_template(format: TextFormat, text: &str) -> Option<String> {
         _ => {
             let (marked, names) = mark_references(text);
             let pretty = pretty(format, &marked)?;
+            if format == TextFormat::Html && !same_html_text(&marked, &pretty) {
+                return None;
+            }
             unmark_references(&pretty, &names)
         }
     }
@@ -143,6 +146,7 @@ pub fn format_template(format: TextFormat, text: &str) -> Option<String> {
 fn guarded(text: &str, format: fn(&str) -> Option<String>, css: bool) -> Option<String> {
     if FORMATTERS.fetch_add(1, Ordering::SeqCst) >= MAX_FORMATTERS {
         FORMATTERS.fetch_sub(1, Ordering::SeqCst);
+        log::warn!("body left unformatted: {MAX_FORMATTERS} formatters still running");
         return None;
     }
     struct Running;
@@ -164,7 +168,64 @@ fn guarded(text: &str, format: fn(&str) -> Option<String>, css: bool) -> Option<
         });
     // On a failed spawn the closure, and `running` with it, is dropped.
     spawned.ok()?;
-    rx.recv_timeout(PRETTY_TIMEOUT).ok().flatten()
+    match rx.recv_timeout(PRETTY_TIMEOUT) {
+        Ok(out) => out,
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            log::warn!(
+                "body left unformatted: formatting took over {} s",
+                PRETTY_TIMEOUT.as_secs()
+            );
+            None
+        }
+        Err(mpsc::RecvTimeoutError::Disconnected) => None,
+    }
+}
+
+/// An HTML request body is sent as written, so formatting it in place may only move
+/// whitespace between tags and inside them: text, scripts and styles keep their inner
+/// whitespace, and the content of `pre` and `textarea` stays byte for byte.
+fn same_html_text(input: &str, output: &str) -> bool {
+    fn shape(text: &str) -> Vec<String> {
+        use markup::Piece;
+        markup::html_pieces(text)
+            .into_iter()
+            .filter_map(|piece| match piece {
+                Piece::Start { tag, .. } | Piece::End(tag) => Some(tag_shape(tag)),
+                Piece::Other(raw) | Piece::Raw(raw) => Some(raw.to_owned()),
+                Piece::Text(t) | Piece::Code(t) => {
+                    let t = t.trim_matches(is_gap);
+                    (!t.is_empty()).then(|| t.to_owned())
+                }
+            })
+            .collect()
+    }
+    shape(input) == shape(output)
+}
+
+/// A tag with its whitespace outside attribute values taken out.
+fn tag_shape(tag: &str) -> String {
+    let mut out = String::with_capacity(tag.len());
+    let mut quote = None;
+    let mut after_eq = false;
+    for c in tag.chars() {
+        match quote {
+            Some(q) => {
+                out.push(c);
+                if c == q {
+                    quote = None;
+                }
+            }
+            None if is_gap(c) => {}
+            None => {
+                if after_eq && (c == '"' || c == '\'') {
+                    quote = Some(c);
+                }
+                after_eq = c == '=';
+                out.push(c);
+            }
+        }
+    }
+    out
 }
 
 /// One decoded `name = value` per line.

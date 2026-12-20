@@ -288,6 +288,72 @@ fn deep_nesting_is_left_alone_without_crashing() {
 }
 
 #[test]
+fn what_only_looks_like_a_closing_tag_or_bracket_does_not_lower_the_depth() {
+    let _turn = turn();
+    let deep = |text: &str| markup::html_depth(text) > 1000;
+    for html in [
+        "<div title=\"</\">".repeat(60_000),
+        "<div title='</div>'>".repeat(40_000),
+        "<div a=b/>".repeat(60_000),
+        "<div><!-- </div> -->".repeat(40_000),
+        "<div><script></div></script>".repeat(30_000),
+        "<div><pre><pre></pre></pre>".repeat(30_000),
+        "<div><textarea></div></textarea>".repeat(30_000),
+    ] {
+        assert!(deep(&html), "{}", &html[..30]);
+        assert_eq!(pretty(TextFormat::Html, &html), None);
+    }
+    for css in [
+        "a{/*}*/".repeat(100_000),
+        "a{b:\"}\";".repeat(60_000),
+        "a{b:'}'".repeat(60_000),
+        "a{b:url(})".repeat(60_000),
+        "a{b:\\75rl(})".repeat(50_000),
+        "a{\\}".repeat(100_000),
+        ":is(".repeat(100_000),
+    ] {
+        assert!(markup::css_depth(&css) > 1000, "{}", &css[..20]);
+        assert_eq!(pretty(TextFormat::Css, &css), None);
+    }
+    // What the parsers do read as closing still closes.
+    assert_eq!(
+        markup::html_depth("<div title=a></div><!-- x --><p></p>"),
+        1
+    );
+    assert_eq!(markup::html_depth("<pre><pre>x</pre></pre><div></div>"), 1);
+    assert_eq!(markup::css_depth("a{b:url(x)}c{d:\"{\"}"), 2);
+}
+
+#[test]
+fn an_html_template_only_moves_whitespace_between_and_inside_tags() {
+    assert!(same_html_text(
+        "<div><p class=\"a  b\">a b</p></div>",
+        "<div>\n  <p class=\"a  b\">a b</p>\n</div>\n"
+    ));
+    assert!(same_html_text("<br/><img  src=x>", "<br />\n<img src=x>"));
+    // Text, attribute values, scripts and pre keep their own whitespace.
+    assert!(!same_html_text("<p>a  b</p>", "<p>a b</p>"));
+    assert!(!same_html_text("<p>a b</p>", "<p>\n  a\n  b\n</p>"));
+    assert!(!same_html_text(
+        "<p class=\"a  b\"></p>",
+        "<p class=\"a b\"></p>"
+    ));
+    assert!(!same_html_text(
+        "<script>let s = `a\n b`;</script>",
+        "<script>\n  let s = `a\n   b`;\n</script>"
+    ));
+    assert!(same_html_text(
+        "<script>a()</script>",
+        "<script>\n  a()\n</script>"
+    ));
+    assert!(!same_html_text("<pre> x</pre>", "<pre>x</pre>"));
+    assert!(!same_html_text(
+        "<textarea>a\n</textarea>",
+        "<textarea>a</textarea>"
+    ));
+}
+
+#[test]
 fn a_json_body_holding_the_marker_text_is_left_alone() {
     assert_eq!(
         format_template(TextFormat::Json, "[\"__carapace_ref_0__\", ${x}]"),
