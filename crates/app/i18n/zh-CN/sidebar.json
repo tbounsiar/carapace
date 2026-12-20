@@ -37,5 +37,7 @@
   "connectionsFailed": "连接未加载",
   "hostsFailed": "主机未加载",
   "requests": "请求",
-  "noRequests": "还没有请求"
+  "noRequests": "还没有请求",
+  "app": "应用",
+  "dashboard": "仪表板"
 }

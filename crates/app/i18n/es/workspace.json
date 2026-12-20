@@ -20,8 +20,6 @@
     "label": "Pestañas abiertas",
     "close": "Cerrar {title}",
     "newTerminal": "Nuevo terminal",
-    "newOn": "Nuevo terminal en {host} (Ctrl+Mayús+T)",
-    "newHere": "Nuevo terminal en este host (Ctrl+Mayús+T)",
     "selectFirst": "Selecciona primero una pestaña",
     "more": "Más ({count})",
     "hidden": "Pestañas ocultas"
@@ -50,5 +48,6 @@
     "quitTransfers": "{count, plural, one {# transferencia sigue} other {# transferencias siguen}} en curso. Salir {count, plural, one {la detiene} other {las detiene}}.",
     "quitTransfersTitle": "¿Salir durante transferencias?",
     "quitTransfersYes": "Salir y detener transferencias"
-  }
+  },
+  "closeTab": "Cerrar pestaña"
 }

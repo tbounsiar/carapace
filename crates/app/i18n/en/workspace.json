@@ -20,8 +20,6 @@
     "label": "Open tabs",
     "close": "Close {title}",
     "newTerminal": "New terminal",
-    "newOn": "New terminal on {host} (Ctrl+Shift+T)",
-    "newHere": "New terminal on this host (Ctrl+Shift+T)",
     "selectFirst": "Select a tab first",
     "more": "More ({count})",
     "hidden": "Hidden tabs"
@@ -50,5 +48,6 @@
     "quitTransfers": "{count, plural, one {# transfer is} other {# transfers are}} still running. Quitting stops {count, plural, one {it} other {them}}.",
     "quitTransfersTitle": "Quit during transfers?",
     "quitTransfersYes": "Quit and stop transfers"
-  }
+  },
+  "closeTab": "Close tab"
 }

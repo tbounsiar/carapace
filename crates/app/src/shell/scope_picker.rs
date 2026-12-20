@@ -24,11 +24,11 @@ pub fn pickers(model: &AppModel) -> impl IntoElement {
 
 fn scope_label(model: &AppModel) -> SharedString {
     match &model.scope {
-        Scope::Home => t("shell.home", "Home"),
+        Scope::Home => t("common.home", "Home"),
         Scope::Project(id) => model
             .project(id)
             .map(|p| SharedString::from(p.name.clone()))
-            .unwrap_or_else(|| t("shell.home", "Home")),
+            .unwrap_or_else(|| t("common.home", "Home")),
     }
 }
 
@@ -46,12 +46,12 @@ fn scope_select(model: &AppModel) -> AnyElement {
         .icon(IconName::ChevronDown)
         .dropdown_menu(move |menu, _, _| {
             let mut menu = menu.item(
-                PopupMenuItem::new(t("shell.home", "Home"))
+                PopupMenuItem::new(t("common.home", "Home"))
                     .icon(IconName::House)
                     .on_click(|_, _, cx| go_to(Scope::Home, cx)),
             );
             if !projects.is_empty() {
-                menu = menu.separator().label(t("shell.projects", "Projects"));
+                menu = menu.separator().label(t("sidebar.projects", "Projects"));
             }
             for (id, name) in &projects {
                 let id = id.clone();
@@ -147,7 +147,7 @@ fn environment_select(model: &AppModel) -> Option<AnyElement> {
 }
 
 /// Selects a scope and shows its dashboard.
-fn go_to(scope: Scope, cx: &mut gpui_kit::App) {
+pub(super) fn go_to(scope: Scope, cx: &mut gpui_kit::App) {
     let route = match &scope {
         Scope::Home => Route::Home,
         Scope::Project(id) => Route::Project(id.clone()),

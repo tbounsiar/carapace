@@ -4,7 +4,7 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::tab::{Tab, TabBar};
-use gpui_kit::component::{Icon, Sizable as _, h_flex};
+use gpui_kit::component::{Disableable as _, Icon, Sizable as _, h_flex};
 use gpui_kit::{
     App, Entity, IntoElement, ParentElement as _, RenderOnce, SharedString, Styled as _, Window,
     div,
@@ -12,8 +12,9 @@ use gpui_kit::{
 
 use super::workspace::Workspace;
 use crate::connect::Connections;
-use crate::i18n::t;
+use crate::i18n::{t, tf};
 use crate::model::AppModel;
+use crate::terminal::NewTerminal;
 use crate::ui::StatusDot;
 
 #[derive(IntoElement)]
@@ -77,7 +78,39 @@ impl RenderOnce for TabStrip {
         if let Some(selected) = selected {
             bar = bar.selected_index(selected);
         }
-        bar.into_any_element()
+        bar.suffix(new_terminal_button(cx)).into_any_element()
+    }
+}
+
+/// "+": another terminal on the active tab's host.
+fn new_terminal_button(cx: &App) -> Button {
+    let host = crate::terminal::active_host(cx).and_then(|id| {
+        let model = AppModel::global(cx);
+        let name = model.read(cx).host(&id)?.name.clone();
+        Some(name)
+    });
+    let button = Button::new("new-terminal")
+        .ghost()
+        .small()
+        .icon(IconName::Plus);
+    match host {
+        Some(name) => button
+            .tooltip_with_action(
+                tf(
+                    "shell.tabStrip.newTerminalOn",
+                    "New terminal on {host}",
+                    &[("host", &name)],
+                ),
+                &NewTerminal,
+                None,
+            )
+            .on_click(|_, window, cx| {
+                crate::terminal::open_on_active_host(window, cx);
+            }),
+        None => button.disabled(true).tooltip(t(
+            "shell.tabStrip.newTerminalNoHost",
+            "New terminal: switch to a tab of a host first",
+        )),
     }
 }
 
@@ -102,18 +135,231 @@ fn label(title: SharedString, host_id: Option<&str>, cx: &App) -> SharedString {
     let Some(host) = model.host(host_id) else {
         return title;
     };
-    let environment = Connections::global(cx).and_then(|c| {
-        let connected = c.read(cx).registry.connected_of(host_id);
-        // Only a single environment names the tab without guessing which one it uses.
-        let [entry] = connected.as_slice() else {
-            return None;
-        };
-        let env = entry.environment_id.as_deref()?;
+    let connected = Connections::global(cx)
+        .map(|c| c.read(cx).registry.connected_of(host_id))
+        .unwrap_or_default();
+    // Only a single environment names the tab without guessing which one it uses. Before the
+    // host is connected it is the active one, which the connection will use: the title does not
+    // change once connected.
+    let environment = match connected.as_slice() {
+        [] => model.active_environment(host_id),
+        [entry] => entry.environment_id.clone(),
+        _ => None,
+    }
+    .and_then(|env| {
         let project = model.project(host.project_id.as_deref()?)?;
-        Some(project.environment(env)?.name.clone())
+        Some(project.environment(&env)?.name.clone())
     });
     match environment {
         Some(env) => format!("{} ({env}) · {title}", host.name).into(),
         None => format!("{} · {title}", host.name).into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use carapace_core::config::HostInput;
+    use carapace_core::config::model::{AuthMethod, EnvironmentKind};
+    use carapace_core::terminal::TerminalManager;
+    use gpui_kit::base::Root;
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{
+        AnyWindowHandle, App, AppContext as _, Context, FocusHandle, IntoElement, Render,
+        TestAppContext, Window, div,
+    };
+
+    use crate::backend::Backend;
+    use crate::model::AppModel;
+    use crate::shell::Shell;
+    use crate::shell::workspace::{TabInfo, TabItem, Workspace};
+    use crate::terminal::TerminalView;
+    use crate::ui::DotStatus;
+
+    /// A tab with no focus target of its own, like a page that leaves the focus to the shell.
+    struct Plain;
+
+    impl Render for Plain {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
+
+    impl TabItem for Plain {
+        fn tab_info(&self, _: &App) -> TabInfo {
+            TabInfo {
+                title: "Plain".into(),
+                status: DotStatus::Idle,
+                host_id: None,
+            }
+        }
+    }
+
+    fn settle(cx: &mut TestAppContext, done: impl Fn(&mut TestAppContext) -> bool) {
+        for _ in 0..500 {
+            cx.run_until_parked();
+            if done(cx) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("timed out");
+    }
+
+    fn focused(handle: &FocusHandle, window: AnyWindowHandle, cx: &mut TestAppContext) -> bool {
+        cx.update_window(window, |_, window, _| handle.is_focused(window))
+            .unwrap()
+    }
+
+    fn tab_keys(cx: &mut TestAppContext) -> Vec<String> {
+        cx.read(|cx| {
+            Workspace::global(cx)
+                .read(cx)
+                .tabs
+                .iter()
+                .map(|t| t.key.to_string())
+                .collect()
+        })
+    }
+
+    #[gpui_kit::test]
+    fn the_title_names_the_environment_before_the_host_is_connected(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = tempfile::tempdir().unwrap();
+        let (backend, _memory) = Backend::for_tests(dir.path().to_path_buf());
+        let store = &backend.store;
+        let project = store.create_project("Shop").unwrap();
+        let dev = store
+            .create_environment(&project.id, "Dev", EnvironmentKind::Development)
+            .unwrap();
+        store
+            .set_active_environment(&project.id, Some(&dev.id))
+            .unwrap();
+        let host = store
+            .create_host(Some(&project.id), None, &input())
+            .unwrap();
+        let plain = store.create_host(None, None, &input()).unwrap();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(backend);
+            crate::model::init(cx);
+            crate::connect::init(cx);
+        });
+        settle(cx, |cx| {
+            cx.read(|cx| AppModel::global(cx).read(cx).config.is_some())
+        });
+        cx.read(|cx| {
+            let label = |id: &str| super::label("Terminal 1".into(), Some(id), cx);
+            assert_eq!(label(&host.id).as_ref(), "web-1 (Dev) · Terminal 1");
+            assert_eq!(label(&plain.id).as_ref(), "web-1 · Terminal 1");
+        });
+    }
+
+    fn input() -> HostInput {
+        HostInput {
+            name: "web-1".into(),
+            // Nothing listens there: a terminal on it fails to connect, which these tests allow.
+            hostname: "127.0.0.1".into(),
+            port: "1".into(),
+            username: "deploy".into(),
+            auth: AuthMethod::Agent,
+        }
+    }
+
+    #[gpui_kit::test]
+    fn switching_to_a_terminal_tab_focuses_it_and_plus_opens_another(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = tempfile::tempdir().unwrap();
+        let (backend, _memory) = Backend::for_tests(dir.path().to_path_buf());
+        let host = backend.store.create_host(None, None, &input()).unwrap();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(backend);
+            crate::settings::init(cx);
+            crate::model::init(cx);
+            crate::connect::init(cx);
+            crate::shell::init(cx);
+            crate::terminal::init(cx);
+        });
+        settle(cx, |cx| {
+            cx.read(|cx| AppModel::global(cx).read(cx).config.is_some())
+        });
+        let mut shell = None;
+        let window: AnyWindowHandle = cx
+            .add_window(|window, cx| {
+                let view = cx.new(|cx| Shell::new(window, cx));
+                shell = Some(view.clone());
+                Root::new(view, window, cx)
+            })
+            .into();
+        let shell_focus = shell.unwrap().read_with(cx, |s, _| s.focus.clone());
+        let host_id = host.id.clone();
+        let terminal = cx.update(|cx| {
+            let workspace = Workspace::global(cx);
+            let mut terminal = None;
+            workspace.update(cx, |w, cx| {
+                w.open(
+                    format!("terminal:{host_id}:9"),
+                    |cx| {
+                        let terminals = Arc::new(TerminalManager::default());
+                        let view =
+                            cx.new(|cx| TerminalView::new(host_id.clone(), 9, terminals, cx));
+                        terminal = Some(view.clone());
+                        view
+                    },
+                    cx,
+                );
+                w.open("plain", |cx| cx.new(|_| Plain), cx);
+            });
+            terminal.unwrap()
+        });
+        let terminal_focus = terminal.read_with(cx, |v, cx| v.focus_target(cx).unwrap());
+        cx.update_window(window, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+        assert!(!focused(&terminal_focus, window, cx));
+
+        // A click on the terminal's tab puts the keyboard in the terminal.
+        cx.update_window(window, |_, window, cx| {
+            window.within("workspace-tabs").click(0usize, cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        assert!(focused(&terminal_focus, window, cx));
+
+        // Ctrl+Tab from the terminal goes to the plain tab: the shell keeps the focus, so the
+        // next Ctrl+Tab still works and comes back to the terminal.
+        cx.update_window(window, |_, window, cx| {
+            window.press("ctrl-tab", cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        assert_eq!(cx.read(|cx| Workspace::global(cx).read(cx).active), Some(1));
+        assert!(focused(&shell_focus, window, cx));
+        cx.update_window(window, |_, window, cx| {
+            window.press("ctrl-tab", cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        assert!(focused(&terminal_focus, window, cx));
+
+        // "+" opens a second terminal on the active tab's host, next to the first.
+        cx.update_window(window, |_, window, cx| {
+            window.click("new-terminal", cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        let keys = tab_keys(cx);
+        assert_eq!(keys.len(), 3, "{keys:?}");
+        assert!(
+            keys[1].starts_with(&format!("terminal:{}:", host.id)),
+            "{keys:?}"
+        );
+        assert_ne!(keys[0], keys[1]);
+        assert!(
+            !focused(&terminal_focus, window, cx),
+            "the new terminal has the focus"
+        );
     }
 }

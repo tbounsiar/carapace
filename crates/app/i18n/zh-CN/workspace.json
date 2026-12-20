@@ -20,8 +20,6 @@
     "label": "打开的标签页",
     "close": "关闭 {title}",
     "newTerminal": "新建终端",
-    "newOn": "在 {host} 上新建终端（Ctrl+Shift+T）",
-    "newHere": "在此主机上新建终端（Ctrl+Shift+T）",
     "selectFirst": "请先选择一个标签页",
     "more": "更多（{count}）",
     "hidden": "隐藏的标签页"
@@ -50,5 +48,6 @@
     "quitTransfers": "{count, plural, other {仍有 # 个传输正在进行}}。退出会停止这些传输。",
     "quitTransfersTitle": "在传输期间退出？",
     "quitTransfersYes": "退出并停止传输"
-  }
+  },
+  "closeTab": "关闭标签页"
 }

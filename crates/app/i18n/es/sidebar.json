@@ -37,5 +37,7 @@
   "connectionsFailed": "Conexiones no cargadas",
   "hostsFailed": "Hosts no cargados",
   "requests": "Solicitudes",
-  "noRequests": "Aún no hay solicitudes"
+  "noRequests": "Aún no hay solicitudes",
+  "app": "Aplicación",
+  "dashboard": "Panel"
 }

@@ -20,8 +20,6 @@
     "label": "Onglets ouverts",
     "close": "Fermer {title}",
     "newTerminal": "Nouveau terminal",
-    "newOn": "Nouveau terminal sur {host} (Ctrl+Maj+T)",
-    "newHere": "Nouveau terminal sur cet hôte (Ctrl+Maj+T)",
     "selectFirst": "Sélectionnez d’abord un onglet",
     "more": "Plus ({count})",
     "hidden": "Onglets masqués"
@@ -50,5 +48,6 @@
     "quitTransfers": "{count, plural, one {# transfert est} other {# transferts sont}} encore en cours. Quitter {count, plural, one {l'arrête} other {les arrête}}.",
     "quitTransfersTitle": "Quitter pendant des transferts ?",
     "quitTransfersYes": "Quitter et arrêter les transferts"
-  }
+  },
+  "closeTab": "Fermer l’onglet"
 }

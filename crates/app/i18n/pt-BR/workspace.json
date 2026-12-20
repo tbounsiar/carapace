@@ -20,8 +20,6 @@
     "label": "Abas abertas",
     "close": "Fechar {title}",
     "newTerminal": "Novo terminal",
-    "newOn": "Novo terminal em {host} (Ctrl+Shift+T)",
-    "newHere": "Novo terminal neste host (Ctrl+Shift+T)",
     "selectFirst": "Selecione uma aba primeiro",
     "more": "Mais ({count})",
     "hidden": "Abas ocultas"
@@ -50,5 +48,6 @@
     "quitTransfers": "{count, plural, one {# transferência ainda está} other {# transferências ainda estão}} em andamento. Sair {count, plural, one {a interrompe} other {as interrompe}}.",
     "quitTransfersTitle": "Sair durante transferências?",
     "quitTransfersYes": "Sair e interromper transferências"
-  }
+  },
+  "closeTab": "Fechar aba"
 }
