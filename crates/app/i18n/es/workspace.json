@@ -20,8 +20,6 @@
     "label": "Pestañas abiertas",
     "close": "Cerrar {title}",
     "newTerminal": "Nuevo terminal",
-    "newOn": "Nuevo terminal en {host} (Ctrl+Mayús+T)",
-    "newHere": "Nuevo terminal en este host (Ctrl+Mayús+T)",
     "selectFirst": "Selecciona primero una pestaña",
     "more": "Más ({count})",
     "hidden": "Pestañas ocultas"
@@ -47,5 +45,6 @@
     "quitUnsaved": "Sin guardar en Carapace: {names}",
     "quitNotUploaded": "No subidos desde tu editor: {names}",
     "quitYes": "Salir sin guardar"
-  }
+  },
+  "closeTab": "Cerrar pestaña"
 }
