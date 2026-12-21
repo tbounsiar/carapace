@@ -341,3 +341,21 @@ pub fn new_request_item(project_id: Option<String>, parent_id: Option<String>) -
             new_request(project_id.clone(), parent_id.clone(), window, cx)
         })
 }
+
+/// "Import curl…" of a scope or collection menu.
+pub fn import_curl_item(project_id: Option<String>, parent_id: Option<String>) -> PopupMenuItem {
+    PopupMenuItem::new(t("httpImport.menu.curl", "Import curl…"))
+        .icon(IconName::Globe)
+        .on_click(move |_, window, cx| {
+            crate::data_transfer::import_curl(project_id.clone(), parent_id.clone(), window, cx)
+        })
+}
+
+/// "Import Postman collection…" of a scope or collection menu.
+pub fn import_postman_item(project_id: Option<String>, parent_id: Option<String>) -> PopupMenuItem {
+    PopupMenuItem::new(t("httpImport.menu.postman", "Import Postman collection…"))
+        .icon(IconName::FolderPlus)
+        .on_click(move |_, _, cx| {
+            crate::data_transfer::import_postman(project_id.clone(), parent_id.clone(), cx)
+        })
+}

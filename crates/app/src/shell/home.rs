@@ -119,8 +119,8 @@ fn add_buttons(
     request: bool,
     host: bool,
 ) -> impl IntoElement {
-    let (p1, p2, p3) = (project.clone(), project.clone(), project);
-    let (c1, c2, c3) = (parent.clone(), parent.clone(), parent);
+    let (p1, p2, p3, p4) = (project.clone(), project.clone(), project.clone(), project);
+    let (c1, c2, c3, c4) = (parent.clone(), parent.clone(), parent.clone(), parent);
     h_flex()
         .gap_2()
         .when(host, |row| {
@@ -144,6 +144,18 @@ fn add_buttons(
                     .label(t("requests.new", "New request"))
                     .on_click(move |_, window, cx| {
                         crate::http::new_request(p2.clone(), c2.clone(), window, cx)
+                    }),
+            )
+        })
+        .when(request, |row| {
+            row.child(
+                Button::new("home-import")
+                    .small()
+                    .icon(IconName::FilePlus)
+                    .label(t("httpImport.menu.import", "Import"))
+                    .dropdown_menu(move |menu, _, _| {
+                        menu.item(crate::http::import_curl_item(p4.clone(), c4.clone()))
+                            .item(crate::http::import_postman_item(p4.clone(), c4.clone()))
                     }),
             )
         })

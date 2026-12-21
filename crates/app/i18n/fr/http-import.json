@@ -1,0 +1,85 @@
+{
+  "error": {
+    "empty": "Rien à importer.",
+    "tooLarge": "Le contenu est trop volumineux.",
+    "notCurl": "Cela ne commence pas par curl.",
+    "noUrl": "La commande n’a pas d’URL.",
+    "unbalancedQuote": "Un guillemet n’est pas fermé.",
+    "unsupportedMethod": "La méthode {method} n’est pas prise en charge.",
+    "invalidRequest": "La requête n’est pas valide : une URL ou une valeur est trop longue, ou il y a trop d’en-têtes.",
+    "notJson": "Le fichier n’est pas un JSON valide.",
+    "notPostman": "Le fichier n’est pas une collection Postman.",
+    "unsupportedVersion": "Seules les collections Postman au format v2.0 et v2.1 sont prises en charge.",
+    "tooManyItems": "La collection contient plus d’éléments que Carapace ne peut en stocker."
+  },
+  "notice": {
+    "theRequest": "la requête",
+    "preRequestScript": "Script de pré-requête non importé : {place}",
+    "testScript": "Script de test non importé : {place}",
+    "fileBody": "Un corps lu depuis un fichier n’est pas importé : {place}",
+    "filePart": "Un champ fichier n’est pas importé : {place}",
+    "unsupportedAuth": "L’autorisation « {type} » n’est pas importée : {place}",
+    "unsupportedBody": "Le type de corps « {type} » n’est pas importé : {place}",
+    "insecureTls": "-k n’est pas pris en charge : le certificat du serveur est toujours vérifié.",
+    "dynamicVariable": "La variable dynamique {name} reste du texte : {place}",
+    "ignoredOption": "L’option {name} est ignorée.",
+    "ignoredHeader": "L’en-tête {name} est géré par Carapace et ignoré : {place}",
+    "multipleUrls": "Seule la première URL est importée.",
+    "tooDeep": "Dossier imbriqué trop profondément, ignoré : {place}",
+    "unsupportedMethod": "La méthode {method} n’est pas prise en charge, requête ignorée : {place}",
+    "invalidRequest": "Requête non valide, ignorée : {place}",
+    "variableConflict": "La variable {name} existe ici avec un autre type et reste telle quelle.",
+    "variableDuplicate": "La variable {name} est définie deux fois : la première est utilisée.",
+    "variableDropped": "La variable {name} n’est pas ajoutée : il y a trop de variables, ou sa valeur est trop longue.",
+    "possibleSecret": "Le corps peut contenir un identifiant secret. À vérifier : {place}"
+  },
+  "source": {
+    "bearer": "Jeton Bearer",
+    "basicPassword": "Mot de passe de l’authentification Basic",
+    "header": "En-tête {field}",
+    "query": "Paramètre de requête {field}",
+    "form": "Champ de formulaire {field}",
+    "part": "Champ multipart {field}",
+    "cookie": "Cookie",
+    "variable": "Variable de la collection"
+  },
+  "credentials": {
+    "item": "{name} : {source}",
+    "title": "{count, plural, one {# identifiant secret trouvé} other {# identifiants secrets trouvés}}",
+    "note": "Ils ne sont pas écrits dans les requêtes. Chacun va dans une variable secrète que les requêtes référencent.",
+    "store": "Enregistrer ces identifiants dans le trousseau",
+    "storeNote": "Sans cela, les variables secrètes sont créées vides et vous les renseignez vous-même."
+  },
+  "summary": "{list} seront créés dans {place}.",
+  "noRequests": "Aucune requête dans ce fichier.",
+  "variables": {
+    "add": "Ajouter {list} à {scope}",
+    "existing": "{count, plural, one {# variable existe déjà ici et est conservée.} other {# variables existent déjà ici et sont conservées.}}"
+  },
+  "undefined": "Variables à définir avant l’envoi : {names}",
+  "notices": {
+    "more": "et {count} de plus",
+    "title": "Non importé, ou à vérifier"
+  },
+  "done": {
+    "text": "{list} créés dans {place}.",
+    "title": "Import terminé",
+    "tooLong": "Un identifiant secret est trop long pour le trousseau du système et a été laissé vide."
+  },
+  "failed": "Échec de l’import",
+  "curl": {
+    "label": "Collez une commande curl",
+    "hint": "Les guillemets de Bash, de cmd Windows et de PowerShell sont lus. Les variables du shell ne sont pas développées."
+  },
+  "submit": "Importer",
+  "title": {
+    "curl": "Importer une commande curl",
+    "postman": "Importer une collection Postman"
+  },
+  "readFailed": "Le fichier n’a pas pu être lu.",
+  "menu": {
+    "curl": "Importer curl…",
+    "postman": "Importer une collection Postman…",
+    "import": "Importer"
+  }
+}

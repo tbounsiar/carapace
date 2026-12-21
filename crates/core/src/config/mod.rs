@@ -22,5 +22,5 @@ pub use settings::{
     SettingsPatch, SidebarFilter, ThemeMode, accent_color, check_key_folder, is_font_size,
 };
 pub(crate) use store::same_path;
-pub use store::{ConfigError, ConfigStore, Held, KeychainMigration, Moved, Revision};
+pub use store::{ConfigError, ConfigStore, Held, KeychainMigration, Moved, Revision, TreeNode};
 pub use validate::is_local_absolute;
