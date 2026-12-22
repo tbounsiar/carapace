@@ -393,6 +393,10 @@ mod tests {
                 }
                 let source = std::fs::read_to_string(&path).unwrap();
                 for (key, english) in call_sites(&source) {
+                    let Some(english) = english else {
+                        wrong.push(format!("{}: {key} is not a plain literal", path.display()));
+                        continue;
+                    };
                     match en.get(key) {
                         None => wrong.push(format!("{}: {key} is missing", path.display())),
                         Some(text) if *text != english => {
@@ -407,8 +411,9 @@ mod tests {
     }
 
     /// `(key, english)` of every `t("key", "english"` and `tf("key", "english"` in `source`,
-    /// including calls rustfmt wrapped over several lines.
-    fn call_sites(source: &str) -> Vec<(&str, String)> {
+    /// including calls rustfmt wrapped over several lines. `english` is `None` when it is not a
+    /// plain string literal this test can read (a raw string, an unknown escape).
+    fn call_sites(source: &str) -> Vec<(&str, Option<String>)> {
         let mut out = Vec::new();
         for (at, _) in source.match_indices('(') {
             let name = source[..at]
@@ -423,19 +428,21 @@ mod tests {
             };
             let Some(end) = rest.find('"') else { continue };
             let key = &rest[..end];
-            let after = rest[end + 1..].trim_start();
-            let Some(after) = after.strip_prefix(',') else {
+            let is_key = key.contains('.')
+                && key
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '.' | '_' | '-'));
+            if !is_key {
                 continue;
-            };
-            let Some(after) = after.trim_start().strip_prefix('"') else {
-                continue;
-            };
-            let Some(english) = unescape(literal(after)) else {
-                continue;
-            };
-            if key.contains('.') {
-                out.push((key, english));
             }
+            let Some(after) = rest[end + 1..].trim_start().strip_prefix(',') else {
+                continue;
+            };
+            let english = after
+                .trim_start()
+                .strip_prefix('"')
+                .and_then(|after| unescape(literal(after)));
+            out.push((key, english));
         }
         out
     }
@@ -454,7 +461,9 @@ mod tests {
                 "three.k", "Three");
             let d = TF("four.k", "Line\u{a0}one \
                             two\n\"quoted\"");
-            let e = format("not.a.call", "No");
+            let e = T("five.k", r"raw");
+            let g = T("six.k", "bad \q escape");
+            let h = format("not.a.call", "No");
             let f = sT("not.mine", "No");
         "#
         .replace("TF(", "tf(")
@@ -462,10 +471,12 @@ mod tests {
         assert_eq!(
             call_sites(&source),
             vec![
-                ("one.k", "One".to_string()),
-                ("two.k", "Two {n}".to_string()),
-                ("three.k", "Three".to_string()),
-                ("four.k", "Line\u{a0}one two\n\"quoted\"".to_string()),
+                ("one.k", Some("One".to_string())),
+                ("two.k", Some("Two {n}".to_string())),
+                ("three.k", Some("Three".to_string())),
+                ("four.k", Some("Line\u{a0}one two\n\"quoted\"".to_string())),
+                ("five.k", None),
+                ("six.k", None),
             ]
         );
     }
