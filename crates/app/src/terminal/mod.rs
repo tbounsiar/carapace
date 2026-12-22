@@ -91,9 +91,9 @@ pub fn init(cx: &mut App) {
     cx.on_keyboard_layout_change(bind_positional).detach();
 }
 
-/// Positional keystrokes bound so far. A layout change adds the new layout's keys; the old
-/// ones stay bound (GPUI has no way to remove one binding), which is harmless: they are
-/// `ZoomReset` in the terminal only.
+/// Positional keystrokes bound so far. A layout change adds the new layout's keys; on every OS
+/// the old ones stay bound (GPUI has no way to remove one binding), so after switching from
+/// AZERTY `ctrl-à` / `cmd-à` still resets the zoom. They are `ZoomReset` in the terminal only.
 #[derive(Default)]
 struct PositionalBound(HashSet<KeybindingKeystroke>);
 
