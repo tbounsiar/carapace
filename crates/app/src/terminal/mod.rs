@@ -10,17 +10,18 @@ mod view;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::menu::ShowContextMenu;
 use gpui_kit::{
-    App, AppContext as _, Global, KeyBinding, KeyBindingContextPredicate, NoAction, SharedString,
-    Window, actions,
+    App, AppContext as _, Global, KeyBinding, KeyBindingContextPredicate, KeybindingKeystroke,
+    Keystroke, NoAction, OperatingSystem, PlatformKeyboardMapper, SharedString, Window, actions,
 };
 
 use crate::backend::BackendExt as _;
+use crate::model::AppModel;
 use crate::shell::workspace::Workspace;
 pub use view::TerminalView;
 
@@ -86,19 +87,86 @@ pub fn init(cx: &mut App) {
     cx.set_global(MonoFont(family));
 
     cx.bind_keys(bindings());
-    cx.bind_keys(positional_bindings(cx));
+    bind_positional(cx);
+    cx.on_keyboard_layout_change(bind_positional).detach();
 }
 
-/// Bindings matched on the key's position (US layout) rather than its character. On layouts
-/// where the digit row needs Shift (AZERTY: the 0 key types `à`), `ctrl-0` alone never matches.
-/// macOS reports Cmd+digit as the digit already.
-fn positional_bindings(cx: &App) -> Vec<KeyBinding> {
-    if cfg!(target_os = "macos") {
-        return Vec::new();
-    }
-    let context = KeyBindingContextPredicate::parse(CONTEXT).ok().map(Rc::new);
-    KeyBinding::load("ctrl-0", Box::new(ZoomReset), context, true, None, cx)
+/// Positional keystrokes bound so far. A layout change adds the new layout's keys; the old
+/// ones stay bound (GPUI has no way to remove one binding), which is harmless: they are
+/// `ZoomReset` in the terminal only.
+#[derive(Default)]
+struct PositionalBound(HashSet<KeybindingKeystroke>);
+
+impl Global for PositionalBound {}
+
+fn bind_positional(cx: &mut App) {
+    let fresh: Vec<KeyBinding> = positional_bindings(cx)
         .into_iter()
+        .filter(|b| {
+            let stroke = b.keystrokes()[0].clone();
+            cx.default_global::<PositionalBound>().0.insert(stroke)
+        })
+        .collect();
+    if !fresh.is_empty() {
+        cx.bind_keys(fresh);
+    }
+}
+
+/// The zoom reset bound by the key's position as well as its character. On layouts where the
+/// digit row needs Shift (AZERTY: the 0 key types `à`), `ctrl-0` / `cmd-0` never match.
+/// - Windows: GPUI maps `0` to the character of the key at the US `0` position.
+/// - macOS: GPUI maps with its table of Apple layouts (AZERTY layouts give `cmd-à`).
+/// - Linux: GPUI does not map keys (`DummyKeyboardMapper`), so `ctrl-à` is bound too: the 0
+///   key of French and Belgian AZERTY. Other layouts with a non-digit 0 key are not covered,
+///   and Ctrl+à also resets the zoom on layouts that have à elsewhere (Italian).
+///
+/// Each entry is a keystroke and whether GPUI maps it to the key position.
+fn positional_keys() -> &'static [(&'static str, bool)] {
+    if cfg!(target_os = "macos") {
+        &[("cmd-0", true)]
+    } else if cfg!(target_os = "windows") {
+        &[("ctrl-0", true)]
+    } else {
+        &[("ctrl-0", true), ("ctrl-à", false)]
+    }
+}
+
+/// The entries of `positional_keys` worth binding with `mapper`, as GPUI's `KeyBinding::load`
+/// maps them. A mapped key equal to the plain one is left out: `bindings` has it already.
+fn positional_keystrokes(
+    mapper: &dyn PlatformKeyboardMapper,
+    os: OperatingSystem,
+) -> Vec<(&'static str, bool, KeybindingKeystroke)> {
+    let mut out: Vec<(&'static str, bool, KeybindingKeystroke)> = Vec::new();
+    for &(source, equivalents) in positional_keys() {
+        let Ok(plain) = Keystroke::parse_with_os(source, os) else {
+            continue;
+        };
+        let mapped = KeybindingKeystroke::new_with_mapper(plain.clone(), equivalents, mapper);
+        if (equivalents && mapped.inner() == &plain) || out.iter().any(|(_, _, k)| k == &mapped) {
+            continue;
+        }
+        out.push((source, equivalents, mapped));
+    }
+    out
+}
+
+fn positional_bindings(cx: &App) -> Vec<KeyBinding> {
+    let context = KeyBindingContextPredicate::parse(CONTEXT).ok().map(Rc::new);
+    let os = cx.platform_info().os;
+    positional_keystrokes(cx.keyboard_mapper().as_ref(), os)
+        .into_iter()
+        .filter_map(|(source, equivalents, _)| {
+            KeyBinding::load(
+                source,
+                Box::new(ZoomReset),
+                context.clone(),
+                equivalents,
+                None,
+                cx,
+            )
+            .ok()
+        })
         .collect()
 }
 
@@ -209,11 +277,15 @@ pub fn active_host(cx: &App) -> Option<String> {
     tab.info(cx).host_id
 }
 
-/// Opens another terminal on the active tab's host. `false` when the active tab has no host.
+/// Opens another terminal on the active tab's host. `false` when the active tab has no host or
+/// that host was deleted.
 pub fn open_on_active_host(window: &mut Window, cx: &mut App) -> bool {
     let Some(host_id) = active_host(cx) else {
         return false;
     };
+    if AppModel::global(cx).read(cx).host(&host_id).is_none() {
+        return false;
+    }
     open(host_id, window, cx);
     true
 }

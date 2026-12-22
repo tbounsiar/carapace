@@ -18,6 +18,8 @@
 ### Fixes
 
 - Tab and Shift+Tab reach the shell in a terminal (completion) instead of moving the focus.
+- Terminal zoom reset works with the 0 key on AZERTY keyboards, where that key types `à`: Ctrl+0 on Windows and Linux, Cmd+0 on macOS. On Linux this covers French and Belgian AZERTY only, and Ctrl+à also resets the zoom on layouts that have `à` on another key. Switching keyboard layout while Carapace runs binds the new layout's key.
+- The new-terminal button and Ctrl+Shift+T (Cmd+T) do nothing when the active tab's host was deleted.
 - Files: pressing Enter in the Rename or New folder dialog with a name that is already taken keeps the dialog open and shows why, as the button did; before, the dialog closed and nothing was renamed.
 - Files: a transfer saved with **Keep both** shows its final name (`a (1).txt`) in the transfer list, and **Show in pane** selects that file.
 - Files: a pane shows a spinner with "Loading…" or "Deleting…" while it works. Delete during a deletion says to wait instead of doing nothing.
