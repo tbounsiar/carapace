@@ -272,6 +272,48 @@ impl ProjectEntry {
     }
 }
 
+/// The detail under "The configuration could not be read".
+fn load_error_text(error: &carapace_core::error::CommandError) -> SharedString {
+    crate::i18n::error_text(error)
+}
+
+/// What a dashboard says when the filter leaves nothing to show: "Nothing matches" when it
+/// hides cards or projects the current kind could show, otherwise why the list is empty.
+fn no_result(
+    filter: &Filter,
+    has_cards: bool,
+    projects: &[ProjectEntry],
+    has_collections: bool,
+) -> (SharedString, IconName) {
+    let any_kind = Filter {
+        show: filter.show,
+        query: String::new(),
+    };
+    if has_cards || projects.iter().any(|p| p.shown(&any_kind)) {
+        return (t("sidebar.noMatch", "Nothing matches"), IconName::Search);
+    }
+    if has_collections {
+        return (
+            t(
+                "dashboard.collection.onlyCollections",
+                "Only collections here",
+            ),
+            IconName::Folder,
+        );
+    }
+    match filter.show {
+        Show::Hosts => (
+            t("dashboard.stats.noHosts", "No hosts yet"),
+            IconName::Server,
+        ),
+        Show::Requests => (
+            t("requests.dashboard.noRequests", "No requests yet"),
+            IconName::Globe,
+        ),
+        Show::All | Show::Connected => (t("sidebar.noMatch", "Nothing matches"), IconName::Search),
+    }
+}
+
 /// Every project with its host counts, in the model's order.
 fn project_entries(model: &AppModel, cx: &App) -> Vec<ProjectEntry> {
     model
@@ -447,7 +489,7 @@ impl Render for HomePage {
                 "The configuration could not be read",
             ))
             .icon(IconName::TriangleAlert)
-            .description(error.message.clone())
+            .description(load_error_text(error))
             .size_full()
             .into_any_element();
         }
@@ -570,17 +612,8 @@ impl Render for HomePage {
                 ))
                 .into_any_element()
         } else if sections.is_empty() && projects_section.is_none() {
-            let (text, icon) = if has_cards || !projects.is_empty() {
-                (t("sidebar.noMatch", "Nothing matches"), IconName::Search)
-            } else {
-                (
-                    t(
-                        "dashboard.collection.onlyCollections",
-                        "Only collections here",
-                    ),
-                    IconName::Folder,
-                )
-            };
+            let has_collections = nodes.iter().any(|n| matches!(n, Node::Collection(_)));
+            let (text, icon) = no_result(&filter, has_cards, &projects, has_collections);
             EmptyState::new(text).icon(icon).into_any_element()
         } else {
             v_flex()
@@ -662,7 +695,9 @@ mod tests {
     use gpui_kit::{AnyWindowHandle, AppContext as _, ElementId, TestAppContext};
 
     use super::super::contents::{Filter, Show};
-    use super::{HomePage, Mode, ProjectEntry};
+    use super::{HomePage, Mode, ProjectEntry, load_error_text, no_result};
+    use carapace_core::error::CommandError;
+
     use crate::backend::Backend;
     use crate::model::{AppModel, Scope};
     use crate::shell::workspace::{Route, Workspace};
@@ -675,6 +710,30 @@ mod tests {
         cx.update_window(handle, |_, window, cx| f(window, cx))
             .unwrap();
         cx.run_until_parked();
+    }
+
+    #[test]
+    fn projects_alone_do_not_make_the_hosts_or_requests_filter_a_no_match() {
+        let projects = [ProjectEntry {
+            id: "p".into(),
+            name: "Payments".into(),
+            hosts: 0,
+            connected: 0,
+        }];
+        let filter = |show, query: &str| Filter {
+            show,
+            query: query.into(),
+        };
+        let text = |show, query, cards, collections| {
+            no_result(&filter(show, query), cards, &projects, collections)
+                .0
+                .to_string()
+        };
+        assert_eq!(text(Show::Hosts, "", false, false), "No hosts yet");
+        assert_eq!(text(Show::Requests, "", false, false), "No requests yet");
+        assert_eq!(text(Show::Hosts, "", false, true), "Only collections here");
+        assert_eq!(text(Show::All, "zzz", false, false), "Nothing matches");
+        assert_eq!(text(Show::Hosts, "zzz", true, false), "Nothing matches");
     }
 
     #[test]
@@ -702,6 +761,12 @@ mod tests {
 
     /// Home lists the projects as cards that open them, and a host card's menu has the host's
     /// actions (terminal, files, connect) above edit, move and delete, as the sidebar row has.
+    #[test]
+    fn a_load_error_reads_as_a_sentence() {
+        let error = CommandError::new("x", "the file is not valid json");
+        assert_eq!(load_error_text(&error), "The file is not valid json");
+    }
+
     #[gpui_kit::test]
     fn home_shows_projects_and_the_host_actions_on_its_cards(cx: &mut TestAppContext) {
         cx.executor().allow_parking();

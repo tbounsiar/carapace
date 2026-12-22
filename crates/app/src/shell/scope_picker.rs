@@ -148,10 +148,29 @@ fn environment_select(model: &AppModel) -> Option<AnyElement> {
 
 /// Selects a scope and shows its dashboard.
 pub(super) fn go_to(scope: Scope, cx: &mut gpui_kit::App) {
-    let route = match &scope {
-        Scope::Home => Route::Home,
-        Scope::Project(id) => Route::Project(id.clone()),
-    };
+    let route = dashboard_route(&scope);
     AppModel::global(cx).update(cx, |m, cx| m.set_scope(scope, cx));
     Workspace::global(cx).update(cx, |w, cx| w.navigate(route, cx));
+}
+
+/// The page a scope's dashboard is on.
+pub(super) fn dashboard_route(scope: &Scope) -> Route {
+    match scope {
+        Scope::Home => Route::Home,
+        Scope::Project(id) => Route::Project(id.clone()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Route, Scope, dashboard_route};
+
+    #[test]
+    fn a_scope_leads_to_its_dashboard() {
+        assert_eq!(dashboard_route(&Scope::Home), Route::Home);
+        assert_eq!(
+            dashboard_route(&Scope::Project("p1".into())),
+            Route::Project("p1".into())
+        );
+    }
 }
