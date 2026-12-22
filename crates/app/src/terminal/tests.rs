@@ -331,3 +331,39 @@ fn zoom_changes_this_terminal_font_size_within_limits(cx: &mut TestAppContext) {
     assert_eq!(size(cx), DEFAULT_FONT_SIZE);
     assert!(sent(&f, cx).is_empty());
 }
+
+#[gpui_kit::test]
+fn new_terminal_shortcut_reaches_the_app_not_the_shell(cx: &mut TestAppContext) {
+    let f = open(cx);
+    let asked = std::rc::Rc::new(std::cell::Cell::new(0));
+    cx.update({
+        let asked = asked.clone();
+        move |cx| {
+            cx.on_action(move |_: &super::NewTerminal, _| asked.set(asked.get() + 1));
+        }
+    });
+    let key = if cfg!(target_os = "macos") {
+        "cmd-t"
+    } else {
+        "ctrl-shift-t"
+    };
+    press(&f, &[key], cx);
+    assert_eq!(asked.get(), 1);
+    assert!(sent(&f, cx).is_empty());
+}
+
+#[gpui_kit::test]
+fn zoom_reset_is_also_bound_by_key_position(cx: &mut TestAppContext) {
+    let bindings = cx.update(|cx| super::positional_bindings(cx));
+    if cfg!(target_os = "macos") {
+        assert!(bindings.is_empty());
+        return;
+    }
+    // The test platform maps keys as the US layout does; on AZERTY the same binding is the
+    // key that types `à`.
+    assert_eq!(bindings.len(), 1);
+    let stroke = &bindings[0].keystrokes()[0];
+    assert_eq!(stroke.key(), "0");
+    assert!(stroke.modifiers().control && !stroke.modifiers().shift);
+    assert!(bindings[0].action().partial_eq(&super::ZoomReset));
+}

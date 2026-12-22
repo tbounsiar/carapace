@@ -137,9 +137,15 @@ pub fn ask_name(
         let saving = dialog_form.read(cx).saving;
         let submit = dialog_form.clone();
         let cancel = dialog_form.clone();
+        let confirm = dialog_form.clone();
         dialog
             .title(title.clone())
             .w(px(420.))
+            // Enter confirms the dialog too: by default that closes it before the save answers.
+            .on_ok(move |_, window, cx| {
+                confirm.update(cx, |f, cx| f.submit(window, cx));
+                false
+            })
             .child(dialog_form.clone())
             .footer(
                 div()

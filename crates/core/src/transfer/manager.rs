@@ -129,7 +129,9 @@ impl State {
         let Some(job) = self.job(id) else { return };
         job.last_emit = Some(Instant::now());
         let transfer = job.view.clone();
-        self.emit(TransferEvent::Updated { transfer });
+        self.emit(TransferEvent::Updated {
+            transfer: Box::new(transfer),
+        });
     }
 
     fn pump(&mut self) {
@@ -411,6 +413,7 @@ impl TransferManager {
                 source: path.clone(),
                 target_dir: target_dir.clone(),
                 name: name.clone(),
+                dest_name: name.clone(),
                 state: TransferState::Queued,
                 total_bytes: None,
                 done_bytes: 0,

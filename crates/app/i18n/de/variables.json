@@ -30,7 +30,8 @@
     },
     "renameWarning": "Beim Umbenennen eines Secrets geht sein gespeicherter Wert verloren: {names}. Geben Sie den Wert erneut ein oder behalten Sie den alten Namen.",
     "add": "Variable hinzufügen",
-    "saveFailed": "Variablen nicht gespeichert"
+    "saveFailed": "Variablen nicht gespeichert",
+    "saved": "Gespeichert"
   },
   "validation": {
     "nameRequired": "Der Name ist erforderlich",

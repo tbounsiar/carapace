@@ -59,7 +59,7 @@ impl Seen {
                 if transfer.state == TransferState::Running {
                     *self.running_updates.entry(transfer.id.clone()).or_default() += 1;
                 }
-                self.views.insert(transfer.id.clone(), transfer);
+                self.views.insert(transfer.id.clone(), *transfer);
                 let running = self
                     .views
                     .values()
@@ -284,14 +284,18 @@ async fn conflict_policies_skip_overwrite_and_rename() {
     );
     assert_eq!(w.server.fs().contents(&home("a.txt")).unwrap(), b"old");
 
+    assert_eq!(v[0].dest_name, "a.txt");
+
     let v = w
         .run(Direction::Upload, &src, HOME, ConflictPolicy::Rename)
         .await;
     assert_done(&v[0]);
+    assert_eq!(v[0].dest_name, "a (1).txt");
     let v = w
         .run(Direction::Upload, &src, HOME, ConflictPolicy::Rename)
         .await;
     assert_done(&v[0]);
+    assert_eq!(v[0].dest_name, "a (2).txt");
     assert_eq!(w.server.fs().contents(&home("a (1).txt")).unwrap(), b"new");
     assert_eq!(w.server.fs().contents(&home("a (2).txt")).unwrap(), b"new");
     assert_eq!(w.server.fs().contents(&home("a.txt")).unwrap(), b"old");
@@ -326,6 +330,22 @@ async fn conflict_policies_skip_overwrite_and_rename() {
     assert_eq!(v[0].state, TransferState::Failed);
     assert_eq!(v[0].error.as_ref().unwrap().code, "already_exists");
 
+    // A folder kept next to a file of the same name reports its new name.
+    w.server.fs().data(&home("t"), b"file".to_vec());
+    fs::create_dir(w.lp("t")).unwrap();
+    fs::write(w.lp("t/in"), b"in").unwrap();
+    let v = w
+        .run(
+            Direction::Upload,
+            &[w.lp("t")],
+            HOME,
+            ConflictPolicy::Rename,
+        )
+        .await;
+    assert_done(&v[0]);
+    assert_eq!(v[0].dest_name, "t (1)");
+    assert_eq!(w.server.fs().contents(&home("t (1)/in")).unwrap(), b"in");
+
     // Local side: overwrite, rename, skip.
     fs::create_dir(w.lp("dl")).unwrap();
     fs::write(w.lp("dl/a.txt"), b"local").unwrap();
@@ -335,6 +355,7 @@ async fn conflict_policies_skip_overwrite_and_rename() {
         .run(Direction::Download, &remote, &dl, ConflictPolicy::Rename)
         .await;
     assert_done(&v[0]);
+    assert_eq!(v[0].dest_name, "a (1).txt");
     assert_eq!(fs::read(w.lp("dl/a (1).txt")).unwrap(), b"new");
     let v = w
         .run(Direction::Download, &remote, &dl, ConflictPolicy::Skip)
@@ -434,7 +455,12 @@ async fn ask_pauses_the_job_and_applies_to_all() {
             break;
         }
     }
-    assert_done(&last.unwrap());
+    let last = last.unwrap();
+    assert_done(&last);
+    assert_eq!(
+        last.dest_name, "tree",
+        "renames inside the folder keep its name"
+    );
     assert_eq!(fs_.contents(&home("tree/x")).unwrap(), b"old-x");
     assert_eq!(fs_.contents(&home("tree/x (1)")).unwrap(), b"x");
     assert_eq!(fs_.contents(&home("tree/y (1)")).unwrap(), b"y");

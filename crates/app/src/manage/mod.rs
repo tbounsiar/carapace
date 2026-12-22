@@ -551,7 +551,15 @@ fn edit_items(menu: PopupMenu, node: &Node) -> PopupMenu {
                         new_host(host_project.clone(), host_parent.clone(), window, cx)
                     }),
             )
-            .item(crate::http::new_request_item(req_project, req_parent))
+            .item(crate::http::new_request_item(
+                req_project.clone(),
+                req_parent.clone(),
+            ))
+            .item(crate::http::import_curl_item(
+                req_project.clone(),
+                req_parent.clone(),
+            ))
+            .item(crate::http::import_postman_item(req_project, req_parent))
             .item(
                 PopupMenuItem::new(t("projectTree.actions.newCollection", "New collection"))
                     .icon(IconName::FolderPlus)
@@ -566,21 +574,11 @@ fn edit_items(menu: PopupMenu, node: &Node) -> PopupMenu {
                     .on_click(move |_, window, cx| rename_collection(id.clone(), window, cx)),
             )
         }
-        Node::Host(_) => {
-            let tunnels = id.clone();
-            menu.item(
-                PopupMenuItem::new(t("tunnels.title", "Tunnels"))
-                    .icon(IconName::ArrowRightLeft)
-                    .on_click(move |_, window, cx| {
-                        crate::tunnels::open(tunnels.clone(), window, cx)
-                    }),
-            )
-            .item(
-                PopupMenuItem::new(t("projectTree.actions.editHost", "Edit host"))
-                    .icon(IconName::Pencil)
-                    .on_click(move |_, window, cx| edit_host(id.clone(), window, cx)),
-            )
-        }
+        Node::Host(_) => menu.item(
+            PopupMenuItem::new(t("projectTree.actions.editHost", "Edit host"))
+                .icon(IconName::Pencil)
+                .on_click(move |_, window, cx| edit_host(id.clone(), window, cx)),
+        ),
         Node::Request(_) => menu,
     }
 }

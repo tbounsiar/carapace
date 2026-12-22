@@ -661,5 +661,158 @@ impl ConfigStore {
     }
 }
 
+/// A collection or request to create under a location, ids and final names decided by the store.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TreeNode {
+    Folder {
+        name: String,
+        children: Vec<TreeNode>,
+    },
+    Request {
+        name: String,
+        definition: RequestDefinition,
+    },
+}
+
+impl TreeNode {
+    fn height(&self) -> usize {
+        match self {
+            TreeNode::Request { .. } => 0,
+            TreeNode::Folder { children, .. } => {
+                1 + children.iter().map(TreeNode::height).max().unwrap_or(0)
+            }
+        }
+    }
+
+    fn count(&self) -> usize {
+        match self {
+            TreeNode::Request { .. } => 1,
+            TreeNode::Folder { children, .. } => {
+                1 + children.iter().map(TreeNode::count).sum::<usize>()
+            }
+        }
+    }
+}
+
+/// Names already used under one parent, per kind, and where the suffix search resumes, so a
+/// thousand siblings with one name cost a thousand lookups, not a million.
+#[derive(Default)]
+struct Names {
+    taken: HashSet<String>,
+    next: HashMap<String, usize>,
+}
+
+impl Names {
+    /// `base`, then `base 2`, `base 3`...; the name stays within 100 chars.
+    fn claim(&mut self, base: &str) -> String {
+        let key = base.to_lowercase();
+        if self.taken.insert(key.clone()) {
+            return base.to_owned();
+        }
+        let mut n = self.next.get(&key).copied().unwrap_or(2);
+        loop {
+            let suffix = format!(" {n}");
+            let keep = 100usize.saturating_sub(suffix.chars().count());
+            let candidate = format!("{}{suffix}", base.chars().take(keep).collect::<String>());
+            n += 1;
+            if self.taken.insert(candidate.to_lowercase()) {
+                self.next.insert(key, n);
+                return candidate;
+            }
+        }
+    }
+}
+
+fn place_tree(
+    cfg: &mut ConfigFile,
+    project_id: Option<&str>,
+    parent_id: Option<&str>,
+    nodes: &[TreeNode],
+    out: &mut Vec<Node>,
+) -> Result<(), ConfigError> {
+    let mut collections = Names::default();
+    let mut requests = Names::default();
+    for n in &cfg.nodes {
+        if n.project_id() == project_id && n.parent_id() == parent_id {
+            match n {
+                Node::Collection(c) => collections.taken.insert(c.name.to_lowercase()),
+                Node::Request(r) => requests.taken.insert(r.name.to_lowercase()),
+                Node::Host(_) => false,
+            };
+        }
+    }
+    for node in nodes {
+        let (raw, names) = match node {
+            TreeNode::Folder { name, .. } => (name, &mut collections),
+            TreeNode::Request { name, .. } => (name, &mut requests),
+        };
+        let free = names.claim(&validate::name(raw)?);
+        match node {
+            TreeNode::Folder { children, .. } => {
+                let id = new_id();
+                cfg.nodes.push(Node::Collection(Collection {
+                    id: id.clone(),
+                    name: free,
+                    project_id: project_id.map(str::to_owned),
+                    parent_id: parent_id.map(str::to_owned),
+                }));
+                out.push(cfg.nodes.last().cloned().expect("just pushed"));
+                place_tree(cfg, project_id, Some(&id), children, out)?;
+            }
+            TreeNode::Request { definition, .. } => {
+                cfg.nodes.push(Node::Request(Request {
+                    id: new_id(),
+                    name: free,
+                    project_id: project_id.map(str::to_owned),
+                    parent_id: parent_id.map(str::to_owned),
+                    definition: definition.clone(),
+                }));
+                out.push(cfg.nodes.last().cloned().expect("just pushed"));
+            }
+        }
+    }
+    Ok(())
+}
+
+impl ConfigStore {
+    /// Creates `nodes` under the location in one write, or nothing. A name already used by a
+    /// sibling gets a ` 2`, ` 3`... suffix. Returns the created nodes, parents first.
+    pub fn add_tree(
+        &self,
+        project_id: Option<&str>,
+        parent_id: Option<&str>,
+        nodes: &[TreeNode],
+    ) -> Result<Vec<Node>, ConfigError> {
+        for node in nodes {
+            check_tree_definitions(node)?;
+        }
+        let height = nodes.iter().map(TreeNode::height).max().unwrap_or(0);
+        let total: usize = nodes.iter().map(TreeNode::count).sum();
+        self.mutate(|cfg| {
+            let depth = location_depth(cfg, project_id, parent_id)?;
+            if depth + height > MAX_DEPTH {
+                return Err(too_deep());
+            }
+            if cfg.nodes.len() + total > MAX_NODES {
+                return Err(ConfigError::InvalidInput(crate::text!(
+                    "errors.config.tooManyNodes",
+                    "the configuration holds at most {max} hosts and collections",
+                    max = MAX_NODES
+                )));
+            }
+            let mut out = Vec::with_capacity(total);
+            place_tree(cfg, project_id, parent_id, nodes, &mut out)?;
+            Ok(out)
+        })
+    }
+}
+
+fn check_tree_definitions(node: &TreeNode) -> Result<(), ConfigError> {
+    match node {
+        TreeNode::Request { definition, .. } => validate::request_definition(definition),
+        TreeNode::Folder { children, .. } => children.iter().try_for_each(check_tree_definitions),
+    }
+}
+
 #[cfg(test)]
 mod tests;

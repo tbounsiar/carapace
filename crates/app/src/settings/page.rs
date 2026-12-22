@@ -8,6 +8,7 @@ use carapace_core::config::{
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::group_box::GroupBoxVariant;
 use gpui_kit::component::setting::{
     NumberFieldOptions, SettingField, SettingGroup, SettingItem, SettingPage, Settings,
 };
@@ -20,6 +21,10 @@ use gpui_kit::{
 use crate::backend::BackendExt;
 use crate::i18n::{self, error_text, t, tf};
 use crate::theme::{self, palette};
+
+/// The widest the settings column gets: on a wide window, labels and their controls stay
+/// close enough to read as pairs.
+const MAX_WIDTH: f32 = 760.;
 
 /// The language names, each written in its own language.
 const LANGUAGES: [(Language, &str, &str); 6] = [
@@ -39,6 +44,8 @@ pub fn page(_: &mut Window, cx: &mut App) -> impl IntoElement {
     };
     let settings = Settings::new("settings")
         .searchable(false)
+        // Each group in its own box under its title, so the sections read apart.
+        .with_group_variant(GroupBoxVariant::Outline)
         .sidebar_width(px(0.))
         .sidebar_size_range(px(0.)..px(0.))
         .sidebar_style(&no_sidebar)
@@ -79,11 +86,13 @@ pub fn page(_: &mut Window, cx: &mut App) -> impl IntoElement {
         .when(!cfg!(target_os = "macos"), |this| this.justify_end())
         .child(close);
     v_flex().size_full().child(bar).child(
-        div().flex_1().min_h_0().px_6().child(
+        h_flex().flex_1().min_h_0().px_6().justify_center().child(
             // Kit draws its sidebar's resize hairline even at zero width, and offers no way
             // to turn it off: the page starts 1px early so the clip hides that line.
             div()
-                .size_full()
+                .h_full()
+                .w_full()
+                .max_w(px(MAX_WIDTH))
                 .overflow_hidden()
                 .child(div().size_full().ml(px(-1.)).child(settings)),
         ),

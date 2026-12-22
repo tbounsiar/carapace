@@ -34,7 +34,10 @@
     "renameTitle": "重命名“{name}”",
     "folderNotDeleted": "文件夹未删除",
     "fileNotDeleted": "文件未删除",
-    "folderNotOpened": "文件夹未打开"
+    "folderNotOpened": "文件夹未打开",
+    "deleting": "正在删除…",
+    "deleteBusy": "请等待当前删除完成。",
+    "startNotOpened": "无法打开上次的文件夹（{reason}）。正在显示主文件夹。"
   },
   "menu": {
     "open": "打开",

@@ -50,7 +50,7 @@ pub struct TransferQueue {
     revisions: HashMap<String, u64>,
     conflicts: VecDeque<Conflict>,
     prompt: Option<Prompt>,
-    /// Jobs whose top-level item keeps its source name unless a conflict decides otherwise.
+    /// Jobs whose top-level item is written, unless a conflict on it is skipped.
     keeps_name: HashSet<String>,
     _listen: Task<()>,
 }
@@ -151,14 +151,16 @@ impl TransferQueue {
         self.revisions.get(key).copied().unwrap_or(0)
     }
 
-    /// The name the job's item has at the destination, when it is known to be the source's.
+    /// The name the job's item has at the destination, when it is known to be written there.
     pub fn written_name(&self, job: &TransferView) -> Option<String> {
-        self.keeps_name.contains(&job.id).then(|| job.name.clone())
+        self.keeps_name
+            .contains(&job.id)
+            .then(|| job.dest_name.clone())
     }
 
     fn on_event(&mut self, event: TransferEvent, cx: &mut Context<Self>) {
         match event {
-            TransferEvent::Updated { transfer } => self.update(transfer, cx),
+            TransferEvent::Updated { transfer } => self.update(*transfer, cx),
             TransferEvent::Removed { job_ids } => {
                 self.jobs.retain(|j| !job_ids.contains(&j.id));
                 for id in &job_ids {
@@ -360,7 +362,7 @@ impl TransferQueue {
                 .answer(&c.job_id, c.conflict_id, decision, apply_to_all);
         match result {
             Ok(()) => {
-                if decision != Decision::Overwrite && self.is_top_level(c) {
+                if skips_item(decision, self.is_top_level(c)) {
                     self.keeps_name.remove(&c.job_id);
                 }
             }
@@ -385,12 +387,20 @@ impl TransferQueue {
     }
 }
 
+/// A "keep both" answer still writes the item, under the name the core reports in `dest_name`.
+fn skips_item(decision: Decision, top_level: bool) -> bool {
+    decision == Decision::Skip && top_level
+}
+
 pub fn is_top_level(path: &str, job: &TransferView) -> bool {
     let trim = |p: &str| p.trim_end_matches(['/', '\\']).to_owned();
-    let Some(parent) = path.strip_suffix(job.name.as_str()) else {
-        return false;
-    };
-    parent.ends_with(['/', '\\']) && trim(parent) == trim(&job.target_dir)
+    [job.name.as_str(), job.dest_name.as_str()]
+        .iter()
+        .any(|name| {
+            path.strip_suffix(name).is_some_and(|parent| {
+                parent.ends_with(['/', '\\']) && trim(parent) == trim(&job.target_dir)
+            })
+        })
 }
 
 #[cfg(test)]
@@ -407,6 +417,7 @@ mod tests {
             source: "C:\\x\\a.txt".into(),
             target_dir: "/srv".into(),
             name: "a.txt".into(),
+            dest_name: "a.txt".into(),
             state,
             total_bytes: Some(10),
             done_bytes: 0,
@@ -432,6 +443,20 @@ mod tests {
         assert!(is_top_level("/srv/a.txt", &j));
         assert!(!is_top_level("/srv/sub/a.txt", &j));
         assert!(!is_top_level("/srv/xa.txt", &j));
+        let renamed = TransferView {
+            dest_name: "a (1).txt".into(),
+            ..j
+        };
+        assert!(is_top_level("/srv/a (1).txt", &renamed));
+        assert!(is_top_level("/srv/a.txt", &renamed));
+    }
+
+    #[test]
+    fn only_a_skipped_item_loses_its_written_name() {
+        assert!(skips_item(Decision::Skip, true));
+        assert!(!skips_item(Decision::Skip, false));
+        assert!(!skips_item(Decision::Rename, true));
+        assert!(!skips_item(Decision::Overwrite, true));
     }
 
     #[test]

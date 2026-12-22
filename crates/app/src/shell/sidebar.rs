@@ -7,7 +7,6 @@ use gpui_kit::component::Selectable as _;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonGroup};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::sidebar::{
     Sidebar as KitSidebar, SidebarGroup, SidebarHeader, SidebarItem, SidebarMenu, SidebarMenuItem,
 };
@@ -29,7 +28,7 @@ use crate::backend::BackendExt as _;
 use crate::connect::{self, Connections};
 use crate::i18n::{t, tf};
 use crate::manage;
-use crate::model::AppModel;
+use crate::model::{AppModel, Scope};
 use crate::ui::StatusDot;
 
 fn saved_filter(cx: &App) -> Option<SidebarFilter> {
@@ -172,7 +171,7 @@ impl Sidebar {
                         .context_menu(move |popup, _, _| manage::node_context_menu(popup, &edit))
                         .children(self.items(model, Some(&id), this, cx)),
                     Node::Host(_) => {
-                        let menu = HostMenu::of(model, &id, cx);
+                        let menu = super::host_menu::HostMenu::of(model, &id, cx);
                         let status = connect::connection_status(&id, cx);
                         let dot_id = SharedString::from(format!("status-{id}"));
                         let word = status.word.clone();
@@ -232,7 +231,7 @@ impl Sidebar {
         }
         let empty = match (self.show, self.query.is_empty()) {
             (_, false) => t("sidebar.noMatch", "Nothing matches"),
-            (None, true) => t("sidebar.emptyTree", "Nothing here yet"),
+            (None, true) => t("welcome.empty.title", "Nothing here yet"),
             (Some(SidebarFilter::Hosts), true) => t("dashboard.stats.noHosts", "No hosts yet"),
             (Some(SidebarFilter::Requests), true) => t("sidebar.noRequests", "No requests yet"),
         };
@@ -258,6 +257,21 @@ impl Sidebar {
 }
 
 impl Sidebar {
+    /// The current scope's dashboard: the way back to it while tabs are open.
+    fn dashboard_link(&self, model: &AppModel, cx: &App) -> SidebarMenuItem {
+        let route = dashboard_route(&model.scope);
+        let workspace = self.workspace.read(cx);
+        let showing = workspace.active.is_none() && workspace.route == route;
+        let target = self.workspace.clone();
+        SidebarMenuItem::new(t("sidebar.dashboard", "Dashboard"))
+            .id("sidebar-dashboard")
+            .icon(IconName::LayoutDashboard)
+            .active(showing)
+            .on_click(move |_, _, cx| {
+                target.update(cx, |w, cx| w.navigate(route.clone(), cx));
+            })
+    }
+
     /// "Edited files" with its count, and how many need attention.
     fn edited_link(&self, current: &Route, cx: &App) -> SidebarMenuItem {
         let (count, attention) = crate::external::EditedFiles::global(cx)
@@ -292,6 +306,14 @@ impl Sidebar {
             };
             tag.small().child(count.to_string()).into_any_element()
         })
+    }
+}
+
+/// The page a scope's dashboard is on.
+fn dashboard_route(scope: &Scope) -> Route {
+    match scope {
+        Scope::Home => Route::Home,
+        Scope::Project(id) => Route::Project(id.clone()),
     }
 }
 
@@ -375,118 +397,6 @@ fn drop_layer(
         .on_drop(move |d: &DraggedNode, _, cx| move_into(&d.id, target.clone(), cx))
 }
 
-/// The actions on a host row: open a terminal, open its files, connect or disconnect under
-/// the active environment, and disconnect the host's other environments.
-struct HostMenu {
-    host_id: String,
-    environment_id: Option<String>,
-    connected: bool,
-    busy: bool,
-    /// Open connections under other environments: (environment id, name).
-    others: Vec<(Option<String>, String)>,
-}
-
-impl HostMenu {
-    fn of(model: &AppModel, host_id: &str, cx: &App) -> Self {
-        let environment_id = model.active_environment(host_id);
-        let status = connect::connection_status(host_id, cx);
-        let project = model
-            .host(host_id)
-            .and_then(|h| h.project_id.as_deref())
-            .and_then(|p| model.project(p));
-        let others = Connections::global(cx)
-            .map(|c| {
-                c.read(cx)
-                    .registry
-                    .connected_of(host_id)
-                    .into_iter()
-                    .filter(|e| e.environment_id != environment_id)
-                    .filter_map(|e| {
-                        let name = match &e.environment_id {
-                            Some(env) => project?.environment(env)?.name.clone(),
-                            None => t("environments.none", "No environment").to_string(),
-                        };
-                        Some((e.environment_id.clone(), name))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        Self {
-            host_id: host_id.to_owned(),
-            environment_id,
-            connected: status.dot == crate::ui::DotStatus::Connected,
-            busy: status.busy,
-            others,
-        }
-    }
-
-    fn build(&self, menu: PopupMenu) -> PopupMenu {
-        let terminal = self.host_id.clone();
-        let files = self.host_id.clone();
-        let tunnels = self.host_id.clone();
-        let host = self.host_id.clone();
-        let env = self.environment_id.clone();
-        let mut menu = menu
-            .item(
-                PopupMenuItem::new(t("sidebar.menu.newTerminal", "New terminal"))
-                    .icon(IconName::SquareTerminal)
-                    .on_click(move |_, window, cx| {
-                        crate::terminal::open(terminal.clone(), window, cx)
-                    }),
-            )
-            .item(crate::system_terminal::menu_item(
-                self.host_id.clone(),
-                self.environment_id.clone(),
-            ))
-            .item(
-                PopupMenuItem::new(t("sidebar.menu.openFiles", "Browse files"))
-                    .icon(IconName::FolderOpen)
-                    .on_click(move |_, window, cx| crate::files::open(files.clone(), window, cx)),
-            )
-            .item(
-                PopupMenuItem::new(t("tunnels.title", "Tunnels"))
-                    .icon(IconName::ArrowRightLeft)
-                    .on_click(move |_, window, cx| {
-                        crate::tunnels::open(tunnels.clone(), window, cx)
-                    }),
-            );
-        menu = if self.connected {
-            menu.item(
-                PopupMenuItem::new(t("sidebar.disconnect", "Disconnect"))
-                    .icon(IconName::Unplug)
-                    .on_click(move |_, window, cx| {
-                        connect::disconnect_notifying(&host, env.as_deref(), window, cx)
-                    }),
-            )
-        } else {
-            menu.item(
-                PopupMenuItem::new(t("sidebar.connect", "Connect"))
-                    .icon(IconName::Plug)
-                    .disabled(self.busy)
-                    .on_click(move |_, window, cx| {
-                        connect::connect(host.clone(), env.clone(), window, cx).detach()
-                    }),
-            )
-        };
-        for (env, name) in &self.others {
-            let host = self.host_id.clone();
-            let env = env.clone();
-            menu = menu.item(
-                PopupMenuItem::new(tf(
-                    "environments.disconnectIn",
-                    "Disconnect in {env}",
-                    &[("env", name)],
-                ))
-                .icon(IconName::Unplug)
-                .on_click(move |_, window, cx| {
-                    connect::disconnect_notifying(&host, env.as_deref(), window, cx)
-                }),
-            );
-        }
-        menu
-    }
-}
-
 /// The All / Hosts / Requests switch above the tree.
 fn show_switch(show: Option<SidebarFilter>, this: WeakEntity<Sidebar>) -> impl IntoElement {
     ButtonGroup::new("sidebar-show")
@@ -503,7 +413,7 @@ fn show_switch(show: Option<SidebarFilter>, this: WeakEntity<Sidebar>) -> impl I
             Button::new("sidebar-show-hosts")
                 .flex_1()
                 .icon(IconName::Server)
-                .label(t("sidebar.hosts", "Hosts"))
+                .label(t("projectHome.hosts", "Hosts"))
                 .selected(show == Some(SidebarFilter::Hosts)),
         )
         .child(
@@ -527,6 +437,8 @@ fn show_switch(show: Option<SidebarFilter>, this: WeakEntity<Sidebar>) -> impl I
 /// filter, the switch and the tree they act on, or the App links.
 #[derive(Clone)]
 struct Panel {
+    /// Links above the filter: the scope's dashboard.
+    links: Option<SidebarMenu>,
     filter: Option<Entity<InputState>>,
     switch: Option<(Option<SidebarFilter>, WeakEntity<Sidebar>)>,
     tree: Option<SidebarMenu>,
@@ -537,6 +449,7 @@ struct Panel {
 impl Panel {
     fn new(groups: Vec<SidebarGroup<SidebarMenu>>) -> Self {
         Self {
+            links: None,
             filter: None,
             switch: None,
             tree: None,
@@ -548,11 +461,13 @@ impl Panel {
     /// The filter, a switch under it and the tree, which takes a drop to the top level on
     /// blank space.
     fn tree(
+        links: SidebarMenu,
         filter: Entity<InputState>,
         switch: (Option<SidebarFilter>, WeakEntity<Sidebar>),
         tree: SidebarMenu,
     ) -> Self {
         Self {
+            links: Some(links),
             filter: Some(filter),
             switch: Some(switch),
             tree: Some(tree),
@@ -601,6 +516,14 @@ impl SidebarItem for Panel {
                     })
                     .on_drop(|d: &DraggedNode, _, cx| move_into(&d.id, None, cx))
             })
+            .when_some(self.links, |panel, links| {
+                panel.child(
+                    links
+                        .collapsed(collapsed)
+                        .render(format!("{id}-links"), window, cx)
+                        .into_any_element(),
+                )
+            })
             .when_some(self.filter, |panel, filter| {
                 panel.child(
                     Input::new(&filter)
@@ -640,7 +563,8 @@ fn select(
 }
 
 impl Render for Sidebar {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::i18n::sync_placeholder(&self.filter, t("sidebar.filter", "Filter"), window, cx);
         let this = cx.entity().downgrade();
         let model = self.model.read(cx);
         let items = self.items(model, None, &this, cx);
@@ -653,13 +577,13 @@ impl Render for Sidebar {
         let current = route.unwrap_or(Route::Home);
         let footer = SidebarMenu::new().children([
             self.page_link(
-                t("sidebar.globalVariables", "Global variables"),
+                t("shell.pages.globalVariables", "Global variables"),
                 IconName::Variable,
                 Route::GlobalVariables,
                 &current,
             ),
             self.page_link(
-                t("sidebar.keys", "SSH keys"),
+                t("shell.pages.sshKeys", "SSH keys"),
                 IconName::KeyRound,
                 Route::Keys,
                 &current,
@@ -672,6 +596,7 @@ impl Render for Sidebar {
             .min_h_0()
             .header(SidebarHeader::new().child(super::scope_picker::pickers(self.model.read(cx))))
             .child(Panel::tree(
+                SidebarMenu::new().child(self.dashboard_link(model, cx)),
                 self.filter.clone(),
                 (self.show, this.clone()),
                 self.tree(items),
@@ -696,7 +621,7 @@ mod tests {
 
     use carapace_core::config::SidebarFilter;
 
-    use super::{Sidebar, can_move, move_into};
+    use super::{Route, Sidebar, Workspace, can_move, move_into};
     use crate::backend::Backend;
     use crate::model::AppModel;
 
@@ -762,6 +687,60 @@ mod tests {
         cx.update(|cx| move_into(&outer.id, Some(inner.id.clone()), cx));
         cx.run_until_parked();
         assert_eq!(parent_of(&outer.id, cx), None);
+    }
+
+    /// The scope picker's menu works from the keyboard (Tab to the picker, Enter opens it, Down
+    /// goes to Home then the project, Enter picks it), and the Dashboard link brings the
+    /// scope's dashboard back from another page.
+    #[gpui_kit::test]
+    fn the_scope_menu_works_from_the_keyboard_and_the_dashboard_link_returns(
+        cx: &mut TestAppContext,
+    ) {
+        use gpui_kit::AppContext as _;
+        use gpui_kit::base::Root;
+        use gpui_kit::test::TestWindowExt as _;
+
+        cx.executor().allow_parking();
+        let dir = tempfile::tempdir().unwrap();
+        let (backend, _memory) = Backend::for_tests(dir.path().to_path_buf());
+        let project = backend.store.create_project("Payments").unwrap();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_reduce_motion(true);
+            cx.set_global(backend);
+            crate::model::init(cx);
+            super::super::workspace::init(cx);
+        });
+        settle(cx, |cx| {
+            cx.read(|cx| AppModel::global(cx).read(cx).config.is_some())
+        });
+        let handle = cx.add_window(|window, cx| {
+            let view = cx.new(|cx| Sidebar::new(window, cx));
+            Root::new(view, window, cx)
+        });
+        let handle: gpui_kit::AnyWindowHandle = handle.into();
+        let act = |cx: &mut TestAppContext,
+                   f: &dyn Fn(&mut gpui_kit::Window, &mut gpui_kit::App)| {
+            cx.update_window(handle, |_, window, cx| f(window, cx))
+                .unwrap();
+            cx.run_until_parked();
+        };
+        for key in ["tab", "enter", "down", "down", "enter"] {
+            act(cx, &|w, cx| w.press(key, cx));
+        }
+        let scope = cx.read(|cx| AppModel::global(cx).read(cx).scope.clone());
+        assert_eq!(scope, crate::model::Scope::Project(project.id.clone()));
+
+        let workspace = cx.read(Workspace::global);
+        cx.update(|cx| workspace.update(cx, |w, cx| w.navigate(Route::Keys, cx)));
+        // Kit names a menu row after its menu: "0-links" is the links menu of the first panel.
+        let link = gpui_kit::ElementId::NamedChild(
+            std::sync::Arc::new("sidebar-dashboard".into()),
+            "0-links".into(),
+        );
+        act(cx, &|w, cx| w.click(link.clone(), cx));
+        let route = cx.read(|cx| workspace.read(cx).route.clone());
+        assert_eq!(route, Route::Project(project.id));
     }
 
     #[gpui_kit::test]

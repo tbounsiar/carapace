@@ -21,8 +21,8 @@ use super::contents::{self, Filter, Show};
 use crate::connect::{self, Connections};
 use crate::i18n::{t, tf};
 use crate::manage;
-use crate::model::AppModel;
-use crate::ui::{DotStatus, EmptyState};
+use crate::model::{AppModel, Scope};
+use crate::ui::{DotStatus, EmptyState, StatusDot};
 
 /// What a dashboard shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,13 +68,7 @@ impl HomePage {
         if let Some(running) = crate::tunnels::Running::global(cx) {
             cx.observe(&running, |_, _, cx| cx.notify()).detach();
         }
-        let placeholder = match mode {
-            Mode::ProjectHosts(_) => t("dashboard.toolbar.search", "Search hosts"),
-            Mode::ProjectRequests(_) => t("dashboard.toolbar.searchRequests", "Search requests"),
-            Mode::Home | Mode::Collection(_) => {
-                t("dashboard.toolbar.searchAll", "Search hosts and requests")
-            }
-        };
+        let placeholder = search_placeholder(&mode);
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         cx.subscribe(&search, |this, input, event: &InputEvent, cx| {
             if let InputEvent::Change = event {
@@ -102,10 +96,20 @@ impl HomePage {
     }
 }
 
+fn search_placeholder(mode: &Mode) -> SharedString {
+    match mode {
+        Mode::ProjectHosts(_) => t("dashboard.toolbar.search", "Search hosts"),
+        Mode::ProjectRequests(_) => t("dashboard.toolbar.searchRequests", "Search requests"),
+        Mode::Home | Mode::Collection(_) => {
+            t("dashboard.toolbar.searchAll", "Search hosts and requests")
+        }
+    }
+}
+
 fn show_label(show: Show) -> SharedString {
     match show {
         Show::All => t("dashboard.toolbar.all", "All"),
-        Show::Hosts => t("sidebar.hosts", "Hosts"),
+        Show::Hosts => t("projectHome.hosts", "Hosts"),
         Show::Requests => t("sidebar.requests", "Requests"),
         Show::Connected => t("dashboard.toolbar.connected", "Connected"),
     }
@@ -118,8 +122,8 @@ fn add_buttons(
     request: bool,
     host: bool,
 ) -> impl IntoElement {
-    let (p1, p2, p3) = (project.clone(), project.clone(), project);
-    let (c1, c2, c3) = (parent.clone(), parent.clone(), parent);
+    let (p1, p2, p3, p4) = (project.clone(), project.clone(), project.clone(), project);
+    let (c1, c2, c3, c4) = (parent.clone(), parent.clone(), parent.clone(), parent);
     h_flex()
         .gap_2()
         .when(host, |row| {
@@ -146,6 +150,18 @@ fn add_buttons(
                     }),
             )
         })
+        .when(request, |row| {
+            row.child(
+                Button::new("home-import")
+                    .small()
+                    .icon(IconName::FilePlus)
+                    .label(t("httpImport.menu.import", "Import"))
+                    .dropdown_menu(move |menu, _, _| {
+                        menu.item(crate::http::import_curl_item(p4.clone(), c4.clone()))
+                            .item(crate::http::import_postman_item(p4.clone(), c4.clone()))
+                    }),
+            )
+        })
         .child(
             Button::new("home-new-collection")
                 .small()
@@ -159,7 +175,13 @@ fn add_buttons(
 
 /// "4 hosts · 1 connected · 3 requests · 2 collections"; a kind the page does not show, or with
 /// none, is left out.
-fn summary(nodes: &[&Node], hosts: bool, requests: bool, cx: &App) -> SharedString {
+fn summary(
+    nodes: &[&Node],
+    hosts: bool,
+    requests: bool,
+    projects: usize,
+    cx: &App,
+) -> SharedString {
     let count = |f: fn(&Node) -> bool| nodes.iter().filter(|n| f(n)).count();
     let host_count = count(|n| matches!(n, Node::Host(_)));
     let request_count = count(|n| matches!(n, Node::Request(_)));
@@ -197,12 +219,180 @@ fn summary(nodes: &[&Node], hosts: bool, requests: bool, cx: &App) -> SharedStri
             &[("count", &collection_count.to_string())],
         ));
     }
+    if projects > 0 {
+        parts.push(tf(
+            "dashboard.stats.projects",
+            "{count, plural, one {# project} other {# projects}}",
+            &[("count", &projects.to_string())],
+        ));
+    }
     SharedString::from(
         parts
             .iter()
             .map(|s| s.as_ref())
             .collect::<Vec<&str>>()
             .join(" · "),
+    )
+}
+
+/// A project as Home shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ProjectEntry {
+    id: String,
+    name: String,
+    hosts: usize,
+    connected: usize,
+}
+
+impl ProjectEntry {
+    /// "20 hosts · 2 connected", the connected part left out at 0.
+    fn stats(&self) -> SharedString {
+        let hosts = tf(
+            "dashboard.stats.hosts",
+            "{count, plural, one {# host} other {# hosts}}",
+            &[("count", &self.hosts.to_string())],
+        );
+        if self.connected == 0 {
+            return hosts;
+        }
+        let connected = tf(
+            "dashboard.stats.connected",
+            "{count} connected",
+            &[("count", &self.connected.to_string())],
+        );
+        format!("{hosts} · {connected}").into()
+    }
+
+    /// Whether the card shows under `filter`: its name matches, and with Connected, it has an
+    /// open connection. The Hosts and Requests views have no projects.
+    fn shown(&self, filter: &Filter) -> bool {
+        let kind = match filter.show {
+            Show::All => true,
+            Show::Connected => self.connected > 0,
+            Show::Hosts | Show::Requests => false,
+        };
+        kind && (filter.query.is_empty() || self.name.to_lowercase().contains(&filter.query))
+    }
+}
+
+/// Every project with its host counts, in the model's order.
+fn project_entries(model: &AppModel, cx: &App) -> Vec<ProjectEntry> {
+    model
+        .projects()
+        .iter()
+        .map(|p| {
+            let hosts: Vec<&Node> = contents::descendants(model, Some(&p.id), None)
+                .into_iter()
+                .filter(|n| matches!(n, Node::Host(_)))
+                .collect();
+            let connected = hosts
+                .iter()
+                .filter(|n| connect::connection_status(n.id(), cx).dot == DotStatus::Connected)
+                .count();
+            ProjectEntry {
+                id: p.id.clone(),
+                name: p.name.clone(),
+                hosts: hosts.len(),
+                connected,
+            }
+        })
+        .collect()
+}
+
+/// A project card: a button that opens the project.
+fn project_card(project: &ProjectEntry, cx: &App) -> AnyElement {
+    let muted = cx.theme().muted_foreground;
+    let stats = project.stats();
+    let id = project.id.clone();
+    Button::new(SharedString::from(format!("project-card-{}", project.id)))
+        .outline()
+        .h_auto()
+        .px_4()
+        .py_3()
+        .flex_1()
+        .min_w(px(contents::CARD_MIN_WIDTH))
+        .max_w(px(contents::CARD_MAX_WIDTH))
+        .accessibility_label(format!("{}, {stats}", project.name))
+        .tooltip(tf(
+            "sidebar.openProject",
+            "Open {name}",
+            &[("name", &project.name)],
+        ))
+        .child(
+            h_flex()
+                .w_full()
+                .gap_3()
+                .items_center()
+                .child(Icon::new(IconName::FolderKanban))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .items_start()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .w_full()
+                                .font_semibold()
+                                .truncate()
+                                .child(project.name.clone()),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .text_sm()
+                                .text_color(muted)
+                                .truncate()
+                                .child(stats),
+                        ),
+                )
+                .when(project.connected > 0, |row| {
+                    row.child(StatusDot::new(DotStatus::Connected))
+                })
+                .child(Icon::new(IconName::ChevronRight).small().text_color(muted)),
+        )
+        .on_click(move |_, _, cx| super::scope_picker::go_to(Scope::Project(id.clone()), cx))
+        .into_any_element()
+}
+
+/// Home's Projects section: the cards left by `filter`, then New project. `None` when the
+/// filter leaves no project.
+fn projects_section(projects: &[ProjectEntry], filter: &Filter, cx: &App) -> Option<AnyElement> {
+    let shown: Vec<&ProjectEntry> = projects.iter().filter(|p| p.shown(filter)).collect();
+    if shown.is_empty() {
+        return None;
+    }
+    let muted = cx.theme().muted_foreground;
+    Some(
+        v_flex()
+            .id("home-projects")
+            .gap_3()
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .text_sm()
+                    .font_semibold()
+                    .text_color(muted)
+                    .child(Icon::new(IconName::FolderKanban).small())
+                    .child(t("sidebar.projects", "Projects")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_start()
+                    .gap_3()
+                    .children(shown.into_iter().map(|p| project_card(p, cx)))
+                    .child(
+                        Button::new("home-new-project")
+                            .ghost()
+                            .icon(IconName::Plus)
+                            .label(t("projectTree.actions.newProject", "New project"))
+                            .on_click(|_, window, cx| manage::new_project(window, cx)),
+                    ),
+            )
+            .into_any_element(),
     )
 }
 
@@ -251,20 +441,24 @@ impl HomePage {
 }
 
 impl Render for HomePage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::i18n::sync_placeholder(&self.search, search_placeholder(&self.mode), window, cx);
         let model = self.model.read(cx);
         if let Some(error) = &model.load_error {
-            return EmptyState::new(t("home.loadFailed", "The configuration could not be read"))
-                .icon(IconName::TriangleAlert)
-                .description(error.message.clone())
-                .size_full()
-                .into_any_element();
+            return EmptyState::new(t(
+                "dashboard.loadFailed",
+                "The configuration could not be read",
+            ))
+            .icon(IconName::TriangleAlert)
+            .description(error.message.clone())
+            .size_full()
+            .into_any_element();
         }
         let muted = cx.theme().muted_foreground;
         // The scope, the collection at the root (if any), and the page's title.
         let (project, root, title): (Option<String>, Option<Node>, SharedString) = match &self.mode
         {
-            Mode::Home => (None, None, t("shell.home", "Home")),
+            Mode::Home => (None, None, t("common.home", "Home")),
             Mode::ProjectHosts(id) | Mode::ProjectRequests(id) => {
                 let name = model
                     .project(id)
@@ -305,12 +499,17 @@ impl Render for HomePage {
                     Node::Collection(_) => true,
                 })
                 .collect();
-        let summary = summary(&nodes, hosts, requests, cx);
+        let projects = if self.mode == Mode::Home {
+            project_entries(model, cx)
+        } else {
+            Vec::new()
+        };
+        let summary = summary(&nodes, hosts, requests, projects.len(), cx);
         let actions = add_buttons(project.clone(), root_id.clone(), requests, hosts);
         let has_cards = nodes.iter().any(|n| !matches!(n, Node::Collection(_)));
         let collection = matches!(self.mode, Mode::Collection(_));
         // A collection keeps its header (path, title, actions) even when empty.
-        if nodes.is_empty() && !collection {
+        if nodes.is_empty() && projects.is_empty() && !collection {
             let (empty, hint, icon) = match self.mode {
                 Mode::Home => (
                     t("welcome.empty.title", "Nothing here yet"),
@@ -349,7 +548,7 @@ impl Render for HomePage {
             Some(_) => title.clone(),
             None => match &project {
                 Some(_) => title.clone(),
-                None => t("shell.home", "Home"),
+                None => t("common.home", "Home"),
             },
         };
         let filter = Filter {
@@ -364,7 +563,8 @@ impl Render for HomePage {
             &filter,
             cx,
         );
-        let body = if nodes.is_empty() {
+        let projects_section = projects_section(&projects, &filter, cx);
+        let body = if nodes.is_empty() && collection {
             EmptyState::new(t("dashboard.collection.empty", "This collection is empty"))
                 .icon(IconName::Folder)
                 .description(t(
@@ -372,8 +572,8 @@ impl Render for HomePage {
                     "Add a host, a request or a collection to it.",
                 ))
                 .into_any_element()
-        } else if sections.is_empty() {
-            let (text, icon) = if has_cards {
+        } else if sections.is_empty() && projects_section.is_none() {
+            let (text, icon) = if has_cards || !projects.is_empty() {
                 (t("sidebar.noMatch", "Nothing matches"), IconName::Search)
             } else {
                 (
@@ -386,7 +586,11 @@ impl Render for HomePage {
             };
             EmptyState::new(text).icon(icon).into_any_element()
         } else {
-            v_flex().gap_6().children(sections).into_any_element()
+            v_flex()
+                .gap_6()
+                .children(projects_section)
+                .children(sections)
+                .into_any_element()
         };
         let header: AnyElement = match (&self.mode, &root) {
             // The project page shows the name and the add actions above its tabs.
@@ -432,7 +636,7 @@ impl Render for HomePage {
                     .into_any_element()
             }
         };
-        let has_content = !nodes.is_empty();
+        let has_content = !nodes.is_empty() || !projects.is_empty();
         let toolbar = self.toolbar(cx);
         div()
             .id("home-page")
@@ -447,5 +651,127 @@ impl Render for HomePage {
                     .child(body),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use carapace_core::config::HostInput;
+    use carapace_core::config::model::AuthMethod;
+    use gpui_kit::base::Root;
+    use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+    use gpui_kit::{AnyWindowHandle, AppContext as _, ElementId, TestAppContext};
+
+    use super::super::contents::{Filter, Show};
+    use super::{HomePage, Mode, ProjectEntry};
+    use crate::backend::Backend;
+    use crate::model::{AppModel, Scope};
+    use crate::shell::workspace::{Route, Workspace};
+
+    fn act(
+        handle: AnyWindowHandle,
+        cx: &mut TestAppContext,
+        f: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App),
+    ) {
+        cx.update_window(handle, |_, window, cx| f(window, cx))
+            .unwrap();
+        cx.run_until_parked();
+    }
+
+    #[test]
+    fn a_project_card_shows_under_all_and_connected_only() {
+        let project = |connected| ProjectEntry {
+            id: "p".into(),
+            name: "Payments".into(),
+            hosts: 3,
+            connected,
+        };
+        let filter = |show, query: &str| Filter {
+            show,
+            query: query.into(),
+        };
+        assert_eq!(project(0).stats(), "3 hosts");
+        assert_eq!(project(2).stats(), "3 hosts · 2 connected");
+        assert!(project(0).shown(&filter(Show::All, "")));
+        assert!(project(0).shown(&filter(Show::All, "pay")));
+        assert!(!project(0).shown(&filter(Show::All, "billing")));
+        assert!(!project(0).shown(&filter(Show::Connected, "")));
+        assert!(project(1).shown(&filter(Show::Connected, "")));
+        assert!(!project(1).shown(&filter(Show::Hosts, "")));
+        assert!(!project(1).shown(&filter(Show::Requests, "")));
+    }
+
+    /// Home lists the projects as cards that open them, and a host card's menu has the host's
+    /// actions (terminal, files, connect) above edit, move and delete, as the sidebar row has.
+    #[gpui_kit::test]
+    fn home_shows_projects_and_the_host_actions_on_its_cards(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = tempfile::tempdir().unwrap();
+        let (backend, _memory) = Backend::for_tests(dir.path().to_path_buf());
+        let project = backend.store.create_project("Payments").unwrap();
+        let host = backend
+            .store
+            .create_host(
+                None,
+                None,
+                &HostInput {
+                    name: "bastion".into(),
+                    hostname: "bastion.example.test".into(),
+                    port: "22".into(),
+                    username: "admin".into(),
+                    auth: AuthMethod::Agent,
+                },
+            )
+            .unwrap();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_reduce_motion(true);
+            cx.set_global(backend);
+            crate::model::init(cx);
+            crate::shell::workspace::init(cx);
+        });
+        for _ in 0..500 {
+            cx.run_until_parked();
+            if cx.read(|cx| AppModel::global(cx).read(cx).config.is_some()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let handle: AnyWindowHandle = cx
+            .add_window(|window, cx| {
+                let page = cx.new(|cx| HomePage::new(Mode::Home, window, cx));
+                Root::new(page, window, cx)
+            })
+            .into();
+        cx.run_until_parked();
+
+        let menu = ElementId::NamedChild(
+            std::sync::Arc::new(ElementId::Name(format!("card-{}", host.id).into())),
+            "menu".into(),
+        );
+        act(handle, cx, |w, cx| w.click(menu, cx));
+        act(handle, cx, |w, _| {
+            for label in ["New terminal", "Browse files", "Edit host", "Delete"] {
+                assert!(w.try_find_by_label(label).is_some(), "{label}");
+            }
+            // The card's own Connect button, and the menu's.
+            assert_eq!(w.find_all_by_label("Connect").len(), 2);
+        });
+        act(handle, cx, |w, cx| w.press("escape", cx));
+
+        act(handle, cx, |w, cx| {
+            w.find("home-new-project");
+            w.click(format!("project-card-{}", project.id), cx);
+        });
+        let (scope, route) = cx.read(|cx| {
+            (
+                AppModel::global(cx).read(cx).scope.clone(),
+                Workspace::global(cx).read(cx).route.clone(),
+            )
+        });
+        assert_eq!(scope, Scope::Project(project.id.clone()));
+        assert_eq!(route, Route::Project(project.id));
     }
 }

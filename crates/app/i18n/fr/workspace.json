@@ -20,8 +20,6 @@
     "label": "Onglets ouverts",
     "close": "Fermer {title}",
     "newTerminal": "Nouveau terminal",
-    "newOn": "Nouveau terminal sur {host} (Ctrl+Maj+T)",
-    "newHere": "Nouveau terminal sur cet hôte (Ctrl+Maj+T)",
     "selectFirst": "Sélectionnez d’abord un onglet",
     "more": "Plus ({count})",
     "hidden": "Onglets masqués"
@@ -47,5 +45,6 @@
     "quitUnsaved": "Non enregistré dans Carapace : {names}",
     "quitNotUploaded": "Non envoyé depuis votre éditeur : {names}",
     "quitYes": "Quitter sans enregistrer"
-  }
+  },
+  "closeTab": "Fermer l’onglet"
 }

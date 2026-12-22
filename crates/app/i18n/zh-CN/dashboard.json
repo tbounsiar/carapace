@@ -38,5 +38,6 @@
     "emptyHint": "向其中添加主机、请求或集合。",
     "onlyCollections": "这里只有集合",
     "actions": "集合操作"
-  }
+  },
+  "loadFailed": "无法读取配置"
 }

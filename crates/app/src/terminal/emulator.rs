@@ -211,9 +211,16 @@ impl Emulator {
         self.term.selection = None;
     }
 
+    /// Selects from the top of the scrollback to the last line with text or the cursor, so a
+    /// copy does not end with the screen's blank rows.
     pub fn select_all(&mut self) {
         let start = Point::new(self.term.topmost_line(), Column(0));
-        let end = Point::new(self.term.bottommost_line(), self.term.last_column());
+        let grid = self.term.grid();
+        let mut last = self.term.bottommost_line();
+        while last > grid.cursor.point.line && grid[last].is_clear() {
+            last -= 1;
+        }
+        let end = Point::new(last, self.term.last_column());
         let mut selection = Selection::new(SelectionType::Simple, start, Side::Left);
         selection.update(end, Side::Right);
         self.term.selection = Some(selection);
@@ -520,10 +527,28 @@ mod tests {
         emulator.select_all();
         assert_eq!(
             emulator.selection_text().as_deref(),
-            Some("echo hello world\nnext\n")
+            Some("echo hello world\nnext")
         );
         emulator.clear_selection();
         assert_eq!(emulator.selection_text(), None);
+    }
+
+    #[test]
+    fn select_all_stops_at_the_last_text_or_the_cursor() {
+        let mut emulator = Emulator::new(GridSize { cols: 20, rows: 10 });
+        emulator.advance(b"one\r\n\r\ntwo\r\n$ ");
+        emulator.select_all();
+        assert_eq!(emulator.selection_text().as_deref(), Some("one\n\ntwo\n$"));
+        // Text below the cursor (a full-screen program) is kept.
+        emulator.advance(b"\x1b[8;1Hlow\x1b[1;1H");
+        emulator.select_all();
+        let text = emulator.selection_text().unwrap();
+        assert!(text.ends_with("low"), "{text:?}");
+        // The cursor on blank rows keeps them: they are where the user is typing.
+        let mut emulator = Emulator::new(GridSize { cols: 20, rows: 10 });
+        emulator.advance(b"top\r\n\r\n\r\n");
+        emulator.select_all();
+        assert_eq!(emulator.selection_text().as_deref(), Some("top\n\n\n"));
     }
 
     #[test]

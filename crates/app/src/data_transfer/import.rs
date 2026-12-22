@@ -738,6 +738,7 @@ fn open_dialog(preview: ImportPreview, window: &mut Window, cx: &mut App) {
 /// Picks a file, previews it and opens the import dialog.
 pub fn start(cx: &mut App) {
     pick_open(
+        t("dataTransfer.import.title", "Import data"),
         |path, cx| {
             let Some(path) = path else {
                 return;
