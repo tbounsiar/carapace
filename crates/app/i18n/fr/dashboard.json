@@ -38,5 +38,6 @@
     "emptyHint": "Ajoutez-y un hôte, une requête ou une collection.",
     "onlyCollections": "Uniquement des collections ici",
     "actions": "Actions de la collection"
-  }
+  },
+  "loadFailed": "La configuration n’a pas pu être lue"
 }

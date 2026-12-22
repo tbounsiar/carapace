@@ -11,10 +11,14 @@ mod view;
 mod tests;
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::menu::ShowContextMenu;
-use gpui_kit::{App, AppContext as _, Global, KeyBinding, NoAction, SharedString, Window, actions};
+use gpui_kit::{
+    App, AppContext as _, Global, KeyBinding, KeyBindingContextPredicate, NoAction, SharedString,
+    Window, actions,
+};
 
 use crate::backend::BackendExt as _;
 use crate::shell::workspace::Workspace;
@@ -45,6 +49,8 @@ actions!(
         ZoomOut,
         /// Back to the font size from the settings.
         ZoomReset,
+        /// Opens another terminal on the active tab's host.
+        NewTerminal,
     ]
 );
 
@@ -80,6 +86,20 @@ pub fn init(cx: &mut App) {
     cx.set_global(MonoFont(family));
 
     cx.bind_keys(bindings());
+    cx.bind_keys(positional_bindings(cx));
+}
+
+/// Bindings matched on the key's position (US layout) rather than its character. On layouts
+/// where the digit row needs Shift (AZERTY: the 0 key types `à`), `ctrl-0` alone never matches.
+/// macOS reports Cmd+digit as the digit already.
+fn positional_bindings(cx: &App) -> Vec<KeyBinding> {
+    if cfg!(target_os = "macos") {
+        return Vec::new();
+    }
+    let context = KeyBindingContextPredicate::parse(CONTEXT).ok().map(Rc::new);
+    KeyBinding::load("ctrl-0", Box::new(ZoomReset), context, true, None, cx)
+        .into_iter()
+        .collect()
 }
 
 /// The terminal's keymap. Inside a terminal every key not listed here goes to the shell (see
@@ -137,6 +157,11 @@ fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-shift-w", crate::shell::CloseTab, c),
         KeyBinding::new("menu", ShowContextMenu, c),
     ]);
+    bindings.push(if cfg!(target_os = "macos") {
+        KeyBinding::new("cmd-t", NewTerminal, None)
+    } else {
+        KeyBinding::new("ctrl-shift-t", NewTerminal, None)
+    });
     bindings
 }
 
@@ -153,7 +178,6 @@ fn next_number(host_id: &str, cx: &mut App) -> usize {
     *n
 }
 
-/// Opens a new terminal tab on `host_id` (connecting first when needed).
 /// Brings the host's most recent terminal tab to the front. `false` when it has none.
 pub fn focus_existing(host_id: &str, window: &mut Window, cx: &mut App) -> bool {
     let prefix = format!("terminal:{host_id}:");
@@ -177,7 +201,24 @@ pub fn focus_existing(host_id: &str, window: &mut Window, cx: &mut App) -> bool 
     true
 }
 
-/// Always a new terminal tab, numbered per host.
+/// The host of the active tab, which a new terminal from the tab strip opens on.
+pub fn active_host(cx: &App) -> Option<String> {
+    let workspace = Workspace::global(cx);
+    let workspace = workspace.read(cx);
+    let tab = workspace.tabs.get(workspace.active?)?;
+    tab.info(cx).host_id
+}
+
+/// Opens another terminal on the active tab's host. `false` when the active tab has no host.
+pub fn open_on_active_host(window: &mut Window, cx: &mut App) -> bool {
+    let Some(host_id) = active_host(cx) else {
+        return false;
+    };
+    open(host_id, window, cx);
+    true
+}
+
+/// Opens a new terminal tab on `host_id` (connecting first when needed), numbered per host.
 pub fn open(host_id: String, window: &mut Window, cx: &mut App) {
     let number = next_number(&host_id, cx);
     let key = format!("terminal:{host_id}:{number}");

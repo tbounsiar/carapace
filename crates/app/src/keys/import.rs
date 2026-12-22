@@ -333,7 +333,7 @@ mod tests {
         );
         assert_eq!(
             error_field(&e("not_found")).unwrap(),
-            (Target::Path, "bad file".into())
+            (Target::Path, "Bad file".into())
         );
         assert!(error_field(&e("keychain_unavailable")).is_none());
     }

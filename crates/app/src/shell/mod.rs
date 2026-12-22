@@ -2,6 +2,7 @@
 
 mod contents;
 mod home;
+mod host_menu;
 mod scope_picker;
 mod sidebar;
 mod tab_strip;
@@ -109,6 +110,9 @@ pub struct Shell {
     /// Takes the focus when Settings opens, so Escape reaches it.
     settings_focus: FocusHandle,
     settings_was_open: bool,
+    /// Focused after a switch to a tab that has no focus target of its own, so the shell's
+    /// shortcuts (Ctrl+Tab, Ctrl+W) still reach it.
+    focus: FocusHandle,
 }
 
 impl Shell {
@@ -134,6 +138,7 @@ impl Shell {
             keys: cx.new(crate::keys::KeysPage::new),
             settings_focus: cx.focus_handle(),
             settings_was_open: false,
+            focus: cx.focus_handle(),
             model,
             workspace,
         }
@@ -162,6 +167,15 @@ impl Shell {
         if let Some(active) = self.workspace.read(cx).active {
             crate::editor::close_tab(&self.workspace, active, window, cx);
         }
+    }
+
+    fn new_terminal(
+        &mut self,
+        _: &crate::terminal::NewTerminal,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        crate::terminal::open_on_active_host(window, cx);
     }
 
     fn focus_filter(&mut self, _: &FocusFilter, window: &mut Window, cx: &mut Context<Self>) {
@@ -246,6 +260,9 @@ impl Render for Shell {
         if settings_open && !self.settings_was_open {
             window.focus(&self.settings_focus, cx);
         }
+        let fallback = self.focus.clone();
+        self.workspace
+            .update(cx, |w, cx| w.apply_focus(&fallback, window, cx));
         self.settings_was_open = settings_open;
         let theme = cx.theme();
         let main = if settings_open {
@@ -282,9 +299,11 @@ impl Render for Shell {
         div()
             .id("shell")
             .key_context("Shell")
+            .track_focus(&self.focus)
             .on_action(cx.listener(Self::next_tab))
             .on_action(cx.listener(Self::previous_tab))
             .on_action(cx.listener(Self::close_tab))
+            .on_action(cx.listener(Self::new_terminal))
             .on_action(cx.listener(Self::focus_filter))
             .size_full()
             .flex()

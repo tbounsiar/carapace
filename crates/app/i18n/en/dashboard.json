@@ -38,5 +38,6 @@
     "emptyHint": "Add a host, a request or a collection to it.",
     "onlyCollections": "Only collections here",
     "actions": "Collection actions"
-  }
+  },
+  "loadFailed": "The configuration could not be read"
 }

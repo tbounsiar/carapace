@@ -2,6 +2,7 @@
 //! the import preview with its result and undo.
 
 mod export;
+mod http_import;
 mod import;
 
 use std::path::PathBuf;
@@ -17,6 +18,7 @@ use gpui_kit::{App, SharedString};
 use crate::i18n::{error_text, t, tf};
 
 pub use export::open as export_data;
+pub use http_import::{import_curl, import_postman};
 pub use import::start as import_data;
 
 fn notify(note: Notification, cx: &mut App) {
@@ -69,16 +71,23 @@ fn pick_save(
 }
 
 /// The open dialog; `then` gets `None` when cancelled.
-fn pick_open(then: impl FnOnce(Option<PathBuf>, &mut App) + 'static, cx: &mut App) {
+fn pick_open(
+    prompt: SharedString,
+    then: impl FnOnce(Option<PathBuf>, &mut App) + 'static,
+    cx: &mut App,
+) {
     #[cfg(feature = "e2e-pickers")]
-    then(e2e_pick(), cx);
+    {
+        let _ = prompt;
+        then(e2e_pick(), cx);
+    }
     #[cfg(not(feature = "e2e-pickers"))]
     {
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some(t("dataTransfer.import.title", "Import data")),
+            prompt: Some(prompt),
         });
         cx.spawn(async move |cx| {
             let path = picked

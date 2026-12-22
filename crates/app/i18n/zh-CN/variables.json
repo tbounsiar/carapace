@@ -30,7 +30,8 @@
     },
     "renameWarning": "重命名机密变量会丢弃其存储的值：{names}。请重新输入值，或保留原名称。",
     "add": "添加变量",
-    "saveFailed": "变量未保存"
+    "saveFailed": "变量未保存",
+    "saved": "已保存"
   },
   "validation": {
     "nameRequired": "名称为必填项",

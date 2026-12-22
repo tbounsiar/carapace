@@ -17,7 +17,7 @@ mod environments;
 mod nodes;
 mod replace;
 mod settings;
-pub use nodes::Moved;
+pub use nodes::{Moved, TreeNode};
 pub use replace::Revision;
 
 const FILE_NAME: &str = "data.json";

@@ -1,0 +1,85 @@
+{
+  "error": {
+    "empty": "Nothing to import.",
+    "tooLarge": "The input is too large.",
+    "notCurl": "This does not start with curl.",
+    "noUrl": "The command has no URL.",
+    "unbalancedQuote": "A quote is not closed.",
+    "unsupportedMethod": "The method {method} is not supported.",
+    "invalidRequest": "The request is not valid: a URL or a value is too long, or there are too many headers.",
+    "notJson": "The file is not valid JSON.",
+    "notPostman": "The file is not a Postman collection.",
+    "unsupportedVersion": "Only Postman collections in format v2.0 and v2.1 are supported.",
+    "tooManyItems": "The collection holds more items than Carapace can store."
+  },
+  "notice": {
+    "theRequest": "the request",
+    "preRequestScript": "Pre-request script not imported: {place}",
+    "testScript": "Test script not imported: {place}",
+    "fileBody": "A body read from a file is not imported: {place}",
+    "filePart": "A file field is not imported: {place}",
+    "unsupportedAuth": "Authorization “{type}” is not imported: {place}",
+    "unsupportedBody": "Body type “{type}” is not imported: {place}",
+    "insecureTls": "-k is not supported: the certificate of the server is always verified.",
+    "dynamicVariable": "The dynamic variable {name} stays as text: {place}",
+    "ignoredOption": "The option {name} is ignored.",
+    "ignoredHeader": "The header {name} is set by Carapace and is ignored: {place}",
+    "multipleUrls": "Only the first URL is imported.",
+    "tooDeep": "Folder nested too deep, skipped: {place}",
+    "unsupportedMethod": "The method {method} is not supported, request skipped: {place}",
+    "invalidRequest": "Request not valid, skipped: {place}",
+    "variableConflict": "The variable {name} exists here with another type and is left as it is.",
+    "variableDuplicate": "The variable {name} is defined twice: the first one is used.",
+    "variableDropped": "The variable {name} is not added: there are too many variables, or its value is too long.",
+    "possibleSecret": "The body may contain a credential. Check it: {place}"
+  },
+  "source": {
+    "bearer": "Bearer token",
+    "basicPassword": "Basic auth password",
+    "header": "Header {field}",
+    "query": "Query parameter {field}",
+    "form": "Form field {field}",
+    "part": "Multipart field {field}",
+    "cookie": "Cookie",
+    "variable": "Variable of the collection"
+  },
+  "credentials": {
+    "item": "{name}: {source}",
+    "title": "{count, plural, one {# credential found} other {# credentials found}}",
+    "note": "They are not written in the requests. Each one goes into a secret variable that the requests refer to.",
+    "store": "Store these credentials in the keychain",
+    "storeNote": "Without it, the secret variables are created empty and you fill them in."
+  },
+  "summary": "{list} will be created in {place}.",
+  "noRequests": "No request in this file.",
+  "variables": {
+    "add": "Add {list} to {scope}",
+    "existing": "{count, plural, one {# variable already exists here and is kept.} other {# variables already exist here and are kept.}}"
+  },
+  "undefined": "Variables to define before sending: {names}",
+  "notices": {
+    "more": "and {count} more",
+    "title": "Not imported, or to check"
+  },
+  "done": {
+    "text": "{list} created in {place}.",
+    "title": "Import done",
+    "tooLong": "A credential is too long for the system keychain and was left empty."
+  },
+  "failed": "Import failed",
+  "curl": {
+    "label": "Paste a curl command",
+    "hint": "Bash, Windows cmd and PowerShell quoting are read. Shell variables are not expanded."
+  },
+  "submit": "Import",
+  "title": {
+    "curl": "Import curl command",
+    "postman": "Import Postman collection"
+  },
+  "readFailed": "The file could not be read.",
+  "menu": {
+    "curl": "Import curl…",
+    "postman": "Import Postman collection…",
+    "import": "Import"
+  }
+}

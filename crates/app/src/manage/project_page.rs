@@ -165,6 +165,11 @@ impl ProjectPage {
                                     Some(menu_id.clone()),
                                     None,
                                 ))
+                                .item(crate::http::import_curl_item(Some(menu_id.clone()), None))
+                                .item(crate::http::import_postman_item(
+                                    Some(menu_id.clone()),
+                                    None,
+                                ))
                                 .item(
                                     PopupMenuItem::new(t(
                                         "projectHome.menu.newCollection",

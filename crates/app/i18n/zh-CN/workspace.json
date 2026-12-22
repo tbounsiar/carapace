@@ -20,8 +20,6 @@
     "label": "打开的标签页",
     "close": "关闭 {title}",
     "newTerminal": "新建终端",
-    "newOn": "在 {host} 上新建终端（Ctrl+Shift+T）",
-    "newHere": "在此主机上新建终端（Ctrl+Shift+T）",
     "selectFirst": "请先选择一个标签页",
     "more": "更多（{count}）",
     "hidden": "隐藏的标签页"
@@ -47,5 +45,6 @@
     "quitUnsaved": "在 Carapace 中未保存：{names}",
     "quitNotUploaded": "未从您的编辑器上传：{names}",
     "quitYes": "退出且不保存"
-  }
+  },
+  "closeTab": "关闭标签页"
 }

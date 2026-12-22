@@ -38,5 +38,6 @@
     "emptyHint": "Fügen Sie einen Host, eine Anfrage oder eine Sammlung hinzu.",
     "onlyCollections": "Hier gibt es nur Sammlungen",
     "actions": "Aktionen der Sammlung"
-  }
+  },
+  "loadFailed": "Die Konfiguration konnte nicht gelesen werden"
 }

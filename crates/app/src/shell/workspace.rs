@@ -4,8 +4,8 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    AnyView, App, AppContext, Context, Entity, Global, IntoElement, Render, SharedString,
-    Subscription, Window,
+    AnyView, App, AppContext, Context, Entity, FocusHandle, Global, IntoElement, Render,
+    SharedString, Subscription, Window,
 };
 
 use crate::ui::DotStatus;
@@ -45,19 +45,31 @@ pub struct TabInfo {
 /// A view that can live in a workspace tab.
 pub trait TabItem: Render {
     fn tab_info(&self, cx: &App) -> TabInfo;
+
+    /// What takes the focus when the user switches to the tab; `None` leaves it to the shell.
+    fn focus_target(&self, _: &App) -> Option<FocusHandle> {
+        None
+    }
 }
+
+type FocusTarget = Rc<dyn Fn(&App) -> Option<FocusHandle>>;
 
 pub struct TabEntry {
     /// Identifies the tab, e.g. `terminal:{host}:{n}`: opening an existing key focuses it.
     pub key: SharedString,
     pub view: AnyView,
     info: Rc<dyn Fn(&App) -> TabInfo>,
+    focus: FocusTarget,
     _observe: Subscription,
 }
 
 impl TabEntry {
     pub fn info(&self, cx: &App) -> TabInfo {
         (self.info)(cx)
+    }
+
+    pub fn focus_target(&self, cx: &App) -> Option<FocusHandle> {
+        (self.focus)(cx)
     }
 }
 
@@ -70,6 +82,9 @@ pub struct Workspace {
     /// Set by "Manage environments…": the project page opens on the active environment's
     /// variables instead of its hosts.
     pub show_environments: bool,
+    /// Set when another tab comes to the front by the user's hand (tab click, Ctrl+Tab, closing
+    /// the active tab): the shell then moves the focus into it on its next render.
+    focus_pending: bool,
 }
 
 struct GlobalWorkspace(Entity<Workspace>);
@@ -83,6 +98,7 @@ pub fn init(cx: &mut App) {
         active: None,
         before_settings: None,
         show_environments: false,
+        focus_pending: false,
     });
     cx.set_global(GlobalWorkspace(workspace));
 }
@@ -144,8 +160,7 @@ impl Workspace {
     ) {
         let key = key.into();
         if let Some(i) = self.tabs.iter().position(|t| t.key == key) {
-            self.active = Some(i);
-            cx.notify();
+            self.activate(i, cx);
             return;
         }
         let view = build(cx);
@@ -154,6 +169,10 @@ impl Workspace {
         let info: Rc<dyn Fn(&App) -> TabInfo> = {
             let view = view.clone();
             Rc::new(move |cx| view.read(cx).tab_info(cx))
+        };
+        let focus: FocusTarget = {
+            let view = view.clone();
+            Rc::new(move |cx| view.read(cx).focus_target(cx))
         };
         let at = host
             .and_then(|host| {
@@ -169,6 +188,7 @@ impl Workspace {
                 key,
                 view: view.into(),
                 info,
+                focus,
                 _observe: observe,
             },
         );
@@ -179,8 +199,22 @@ impl Workspace {
     pub fn activate(&mut self, index: usize, cx: &mut Context<Self>) {
         if index < self.tabs.len() {
             self.active = Some(index);
+            self.focus_pending = true;
             cx.notify();
         }
+    }
+
+    /// After a tab switch, focuses the active tab's target, else `fallback` (so the shell's
+    /// shortcuts keep working). Does nothing when no switch is pending.
+    pub fn apply_focus(&mut self, fallback: &FocusHandle, window: &mut Window, cx: &mut App) {
+        if !std::mem::take(&mut self.focus_pending) {
+            return;
+        }
+        let target = self
+            .active
+            .and_then(|i| self.tabs.get(i))
+            .and_then(|tab| tab.focus_target(cx));
+        window.focus(target.as_ref().unwrap_or(fallback), cx);
     }
 
     /// Closes a tab; the next one (or the previous) becomes active, else the page shows.
@@ -189,6 +223,7 @@ impl Workspace {
             return;
         }
         self.tabs.remove(index);
+        self.focus_pending |= self.active == Some(index);
         self.active = match self.active {
             Some(a) if a == index => {
                 (!self.tabs.is_empty()).then(|| index.min(self.tabs.len() - 1))

@@ -30,7 +30,8 @@
     },
     "renameWarning": "Renaming a secret drops its stored value: {names}. Type the value again or keep the old name.",
     "add": "Add variable",
-    "saveFailed": "Variables not saved"
+    "saveFailed": "Variables not saved",
+    "saved": "Saved"
   },
   "validation": {
     "nameRequired": "Name is required",

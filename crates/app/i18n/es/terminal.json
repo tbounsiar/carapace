@@ -29,7 +29,10 @@
     "copyFailed": "Error al copiar",
     "copyFailedText": "El portapapeles no está disponible.",
     "pasteFailed": "Error al pegar",
-    "pasteFailedText": "No se pudo leer el portapapeles. Prueba con Mayús+Insert."
+    "pasteFailedText": "No se pudo leer el portapapeles. Prueba con Mayús+Insert.",
+    "zoomIn": "Ampliar",
+    "zoomOut": "Reducir",
+    "zoomReset": "Restablecer zoom"
   },
   "search": {
     "placeholder": "Buscar en el terminal",

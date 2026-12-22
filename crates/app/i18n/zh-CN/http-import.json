@@ -1,0 +1,85 @@
+{
+  "error": {
+    "empty": "没有可导入的内容。",
+    "tooLarge": "输入内容过大。",
+    "notCurl": "内容不是以 curl 开头。",
+    "noUrl": "命令中没有 URL。",
+    "unbalancedQuote": "有引号没有闭合。",
+    "unsupportedMethod": "不支持方法 {method}。",
+    "invalidRequest": "请求无效：URL 或某个值过长，或请求头过多。",
+    "notJson": "文件不是有效的 JSON。",
+    "notPostman": "文件不是 Postman 集合。",
+    "unsupportedVersion": "仅支持 v2.0 和 v2.1 格式的 Postman 集合。",
+    "tooManyItems": "集合包含的条目超过 Carapace 可存储的数量。"
+  },
+  "notice": {
+    "theRequest": "该请求",
+    "preRequestScript": "未导入请求前脚本：{place}",
+    "testScript": "未导入测试脚本：{place}",
+    "fileBody": "未导入从文件读取的请求体：{place}",
+    "filePart": "未导入文件字段：{place}",
+    "unsupportedAuth": "未导入授权方式“{type}”：{place}",
+    "unsupportedBody": "未导入请求体类型“{type}”：{place}",
+    "insecureTls": "不支持 -k：始终会验证服务器证书。",
+    "dynamicVariable": "动态变量 {name} 保留为文本：{place}",
+    "ignoredOption": "已忽略选项 {name}。",
+    "ignoredHeader": "请求头 {name} 由 Carapace 设置，已忽略：{place}",
+    "multipleUrls": "仅导入第一个 URL。",
+    "tooDeep": "文件夹嵌套过深，已跳过：{place}",
+    "unsupportedMethod": "不支持方法 {method}，已跳过请求：{place}",
+    "invalidRequest": "请求无效，已跳过：{place}",
+    "variableConflict": "变量 {name} 在此已存在且类型不同，保持不变。",
+    "variableDuplicate": "变量 {name} 被定义了两次：使用第一个。",
+    "variableDropped": "未添加变量 {name}：变量过多或其值过长。",
+    "possibleSecret": "请求体可能包含凭据，请检查：{place}"
+  },
+  "source": {
+    "bearer": "Bearer 令牌",
+    "basicPassword": "Basic 认证密码",
+    "header": "请求头 {field}",
+    "query": "查询参数 {field}",
+    "form": "表单字段 {field}",
+    "part": "Multipart 字段 {field}",
+    "cookie": "Cookie",
+    "variable": "集合变量"
+  },
+  "credentials": {
+    "item": "{name}：{source}",
+    "title": "发现 {count} 个凭据",
+    "note": "凭据不会写入请求。每个凭据存入一个秘密变量，请求引用该变量。",
+    "store": "将这些凭据存入钥匙串",
+    "storeNote": "不勾选时，秘密变量会以空值创建，由您自行填写。"
+  },
+  "summary": "将在 {place} 中创建 {list}。",
+  "noRequests": "此文件中没有请求。",
+  "variables": {
+    "add": "将 {list} 添加到 {scope}",
+    "existing": "此处已有 {count} 个变量，将保留。"
+  },
+  "undefined": "发送前需要定义的变量：{names}",
+  "notices": {
+    "more": "以及另外 {count} 项",
+    "title": "未导入或需检查"
+  },
+  "done": {
+    "text": "已在 {place} 中创建 {list}。",
+    "title": "导入完成",
+    "tooLong": "有一个凭据对系统钥匙串来说太长，已留空。"
+  },
+  "failed": "导入失败",
+  "curl": {
+    "label": "粘贴 curl 命令",
+    "hint": "支持 Bash、Windows cmd 和 PowerShell 的引号写法。不会展开 shell 变量。"
+  },
+  "submit": "导入",
+  "title": {
+    "curl": "导入 curl 命令",
+    "postman": "导入 Postman 集合"
+  },
+  "readFailed": "无法读取该文件。",
+  "menu": {
+    "curl": "导入 curl…",
+    "postman": "导入 Postman 集合…",
+    "import": "导入"
+  }
+}
