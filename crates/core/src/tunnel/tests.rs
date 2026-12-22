@@ -465,6 +465,65 @@ fn set_tunnels_keeps_ids_and_checks_ports() {
 }
 
 #[test]
+fn concurrent_tunnel_edits_all_land() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ConfigStore::new(dir.path().to_path_buf());
+    let host = store.create_host(None, None, &host_input("h")).unwrap();
+    std::thread::scope(|s| {
+        for i in 0..8u16 {
+            let (store, host_id) = (&store, &host.id);
+            s.spawn(move || {
+                store
+                    .edit_tunnels(host_id, |list| {
+                        list.push(tunnel_input(5000 + i, "localhost", "80"));
+                        Ok(())
+                    })
+                    .unwrap();
+            });
+        }
+    });
+    let saved = store
+        .snapshot()
+        .unwrap()
+        .host(&host.id)
+        .unwrap()
+        .tunnels
+        .clone();
+    let mut ports: Vec<u16> = saved.iter().map(|t| t.local_port).collect();
+    ports.sort_unstable();
+    assert_eq!(ports, (5000..5008).collect::<Vec<_>>());
+
+    // Ids are kept, a failing change saves nothing, and the result is checked like set_tunnels.
+    let first = saved[0].id.clone();
+    let after = store
+        .edit_tunnels(&host.id, |list| {
+            list[0].start_at_connect = true;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(after.tunnels[0].id, first);
+    assert!(after.tunnels[0].start_at_connect);
+    let refused = store.edit_tunnels(&host.id, |_| {
+        Err(crate::config::ConfigError::NotFound("tunnel"))
+    });
+    assert!(matches!(
+        refused,
+        Err(crate::config::ConfigError::NotFound("tunnel"))
+    ));
+    let dup = store.edit_tunnels(&host.id, |list| {
+        list.push(tunnel_input(5000, "localhost", "81"));
+        Ok(())
+    });
+    assert!(matches!(
+        dup,
+        Err(crate::config::ConfigError::InvalidInput(_))
+    ));
+    let reread = store.snapshot().unwrap();
+    assert_eq!(reread.host(&host.id).unwrap().tunnels, after.tunnels);
+    assert!(store.edit_tunnels("nope", |_| Ok(())).is_err());
+}
+
+#[test]
 fn hosts_without_tunnels_write_no_field() {
     let dir = tempfile::tempdir().unwrap();
     let store = ConfigStore::new(dir.path().to_path_buf());

@@ -86,6 +86,19 @@ pub struct TunnelInput {
     pub start_at_connect: bool,
 }
 
+impl From<&Tunnel> for TunnelInput {
+    fn from(t: &Tunnel) -> Self {
+        Self {
+            id: Some(t.id.clone()),
+            label: t.label.clone(),
+            local_port: t.local_port,
+            remote_host: t.remote_host.clone(),
+            remote_port: t.remote_port.clone(),
+            start_at_connect: t.start_at_connect,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Collection {

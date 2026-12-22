@@ -226,6 +226,30 @@ fn host_mut<'a>(cfg: &'a mut ConfigFile, id: &str) -> Result<&'a mut Host, Confi
         .ok_or(ConfigError::NotFound("host"))
 }
 
+/// Sets checked tunnels on the host. An input id that names one of the host's tunnels keeps it;
+/// any other id, a repeated one, or none gets a new one.
+fn replace_tunnels(host: &mut Host, checked: Vec<TunnelInput>) {
+    let mut kept = HashSet::new();
+    let tunnels = checked
+        .into_iter()
+        .map(|t| {
+            let id = t
+                .id
+                .filter(|id| host.tunnels.iter().any(|s| &s.id == id) && kept.insert(id.clone()))
+                .unwrap_or_else(new_id);
+            Tunnel {
+                id,
+                label: t.label,
+                local_port: t.local_port,
+                remote_host: t.remote_host,
+                remote_port: t.remote_port,
+                start_at_connect: t.start_at_connect,
+            }
+        })
+        .collect();
+    host.tunnels = tunnels;
+}
+
 fn request_mut<'a>(cfg: &'a mut ConfigFile, id: &str) -> Result<&'a mut Request, ConfigError> {
     cfg.nodes
         .iter_mut()
@@ -456,26 +480,23 @@ impl ConfigStore {
         let checked = validate::tunnels(input)?;
         self.mutate(|cfg| {
             let host = host_mut(cfg, host_id)?;
-            let mut kept = HashSet::new();
-            let tunnels = checked
-                .into_iter()
-                .map(|t| {
-                    let id =
-                        t.id.filter(|id| {
-                            host.tunnels.iter().any(|s| &s.id == id) && kept.insert(id.clone())
-                        })
-                        .unwrap_or_else(new_id);
-                    Tunnel {
-                        id,
-                        label: t.label,
-                        local_port: t.local_port,
-                        remote_host: t.remote_host,
-                        remote_port: t.remote_port,
-                        start_at_connect: t.start_at_connect,
-                    }
-                })
-                .collect();
-            host.tunnels = tunnels;
+            replace_tunnels(host, checked);
+            Ok(host.clone())
+        })
+    }
+
+    /// Applies `change` to the host's tunnels as saved, then saves the result as
+    /// [`Self::set_tunnels`] does, under one lock: two quick edits never lose one another.
+    pub fn edit_tunnels(
+        &self,
+        host_id: &str,
+        change: impl FnOnce(&mut Vec<TunnelInput>) -> Result<(), ConfigError>,
+    ) -> Result<Host, ConfigError> {
+        self.mutate(|cfg| {
+            let host = host_mut(cfg, host_id)?;
+            let mut list: Vec<TunnelInput> = host.tunnels.iter().map(TunnelInput::from).collect();
+            change(&mut list)?;
+            replace_tunnels(host, validate::tunnels(&list)?);
             Ok(host.clone())
         })
     }

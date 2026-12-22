@@ -305,6 +305,100 @@ fn the_tab_renders_its_rows_and_its_empty_state(cx: &mut TestAppContext) {
     .unwrap();
 }
 
+#[gpui_kit::test]
+fn two_quick_toggles_both_land(cx: &mut TestAppContext) {
+    let (f, cx) = setup(cx);
+    let id = f.host_id.clone();
+    cx.update(|_, cx| {
+        super::edit(
+            id.clone(),
+            |list| {
+                let mut second = list[0].clone();
+                second.id = None;
+                second.local_port = 6543;
+                list.push(second);
+                Ok(())
+            },
+            |r, _| r.unwrap(),
+            cx,
+        )
+    });
+    wait(cx, |cx| host(cx, &id).tunnels.len() == 2);
+    let ids: Vec<String> = host(cx, &id).tunnels.iter().map(|t| t.id.clone()).collect();
+    cx.update(|_, cx| {
+        super::set_at_connect(id.clone(), ids[0].clone(), true, cx);
+        super::set_at_connect(id.clone(), ids[1].clone(), true, cx);
+    });
+    wait(cx, |cx| {
+        host(cx, &id).tunnels.iter().all(|t| t.start_at_connect)
+    });
+}
+
+#[gpui_kit::test]
+fn a_finished_start_at_connect_batch_lets_go_of_its_task(cx: &mut TestAppContext) {
+    let (_dir, host_id) = base(cx);
+    let running = cx.read(|cx| super::Running::global(cx).unwrap());
+    let tunnel = cx.read(|cx| {
+        AppModel::global(cx)
+            .read(cx)
+            .host(&host_id)
+            .unwrap()
+            .tunnels[0]
+            .id
+            .clone()
+    });
+    cx.update(|cx| super::set_at_connect(host_id.clone(), tunnel.clone(), true, cx));
+    for _ in 0..500 {
+        cx.run_until_parked();
+        if cx.read(|cx| {
+            AppModel::global(cx)
+                .read(cx)
+                .host(&host_id)
+                .unwrap()
+                .tunnels[0]
+                .start_at_connect
+        }) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let info = carapace_core::ssh::ConnectionInfo {
+        connection_id: host_id.clone(),
+        host_id: host_id.clone(),
+        environment_id: None,
+        state: carapace_core::ssh::ConnectState::Connected,
+    };
+    cx.update(|cx| super::start_at_connect(&info, std::time::Instant::now(), cx));
+    assert_eq!(cx.read(|cx| running.read(cx).start_flows_for_tests()), 1);
+    // Nothing is connected, so the start fails and the batch ends.
+    for _ in 0..500 {
+        cx.run_until_parked();
+        if cx.read(|cx| running.read(cx).start_flows_for_tests()) == 0 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    cx.read(|cx| {
+        let r = running.read(cx);
+        assert_eq!(r.start_flows_for_tests(), 0);
+        assert!(r.row(&host_id, &tunnel).failed());
+    });
+}
+
+#[test]
+fn a_start_flow_replaced_by_a_newer_one_is_not_dropped_by_the_old_one() {
+    let mut r = super::Running::empty();
+    let key = ("c".to_owned(), "t".to_owned());
+    let old = r.next_task();
+    let new = r.next_task();
+    r.starts
+        .insert(key.clone(), (new, gpui_kit::Task::ready(())));
+    r.finished(&key, old);
+    assert!(r.starts.contains_key(&key));
+    r.finished(&key, new);
+    assert!(r.starts.is_empty());
+}
+
 #[test]
 fn a_row_stopped_while_the_connect_ran_is_not_started_at_connect() {
     let began = std::time::Instant::now();

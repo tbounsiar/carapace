@@ -602,10 +602,13 @@ fn bind(port: u16) -> Result<TcpListener, TunnelError> {
     TcpListener::from_std(socket.into()).map_err(|e| bind_error(port, &e))
 }
 
-/// Windows, and BSD (macOS) with `SO_REUSEADDR`, let a socket bind `127.0.0.1:port` while
-/// another program listens on `0.0.0.0:port` (the more specific address wins), which would
-/// silently take that program's local clients. A wildcard bind, never listened on, fails when
-/// another socket is bound to `0.0.0.0:port` (on Windows: to the port on any address).
+/// Windows, and macOS once the listener sets `SO_REUSEADDR`, let a socket bind `127.0.0.1:port`
+/// while another program listens on `0.0.0.0:port` (the more specific address wins), which
+/// would silently take that program's local clients. So first bind `0.0.0.0:port` without
+/// listening. On Windows that fails when the port is bound on any address. On macOS, with
+/// `SO_REUSEADDR` (so the stopped run's connections in TIME_WAIT do not count), it fails only
+/// when another socket is bound to `0.0.0.0:port` itself; one on `127.0.0.1:port` is caught by
+/// the listener's own bind, which needs that exact address.
 #[cfg(not(target_os = "linux"))]
 fn probe(port: u16) -> Result<(), TunnelError> {
     let socket = socket2::Socket::new(

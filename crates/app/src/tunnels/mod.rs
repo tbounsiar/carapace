@@ -9,7 +9,7 @@ mod tab;
 
 use std::collections::{HashMap, HashSet};
 
-use carapace_core::config::{ConfigError, Tunnel, TunnelInput};
+use carapace_core::config::{ConfigError, TunnelInput};
 use carapace_core::error::CommandError;
 use carapace_core::ssh::{ConnectionInfo, connection_id};
 use carapace_core::tunnel::{self, State, Status};
@@ -29,13 +29,15 @@ type Key = (String, String);
 pub struct Running {
     statuses: Vec<Status>,
     pending: HashMap<Key, Pending>,
-    /// Start flows under way; replaced by the next start of the same row, dropped by a stop.
-    starts: HashMap<Key, Task<()>>,
+    /// Start flows under way, numbered; replaced by the next start of the same row, dropped by a
+    /// stop, removed by themselves when done.
+    starts: HashMap<Key, (u64, Task<()>)>,
     /// When the user last stopped each row: a connect that began before that does not start
     /// the row at connect.
     stopped_at: HashMap<Key, std::time::Instant>,
-    /// Numbers start-at-connect batches, so a later batch never drops an earlier one's task.
-    batches: u64,
+    /// The last number given to a start flow. Batches use it in their key too, so a later batch
+    /// never drops an earlier one's task.
+    tasks: u64,
     _watch: Task<()>,
 }
 
@@ -67,7 +69,7 @@ impl Running {
             pending: HashMap::new(),
             starts: HashMap::new(),
             stopped_at: HashMap::new(),
-            batches: 0,
+            tasks: 0,
             _watch: Task::ready(()),
         }
     }
@@ -161,6 +163,18 @@ impl Running {
     fn starting(&self, key: &Key) -> bool {
         self.pending.get(key) == Some(&Pending::Starting)
     }
+
+    fn next_task(&mut self) -> u64 {
+        self.tasks += 1;
+        self.tasks
+    }
+
+    /// Forgets start flow `n` under `key` once it is done, unless a newer flow replaced it.
+    fn finished(&mut self, key: &Key, n: u64) {
+        if self.starts.get(key).is_some_and(|(m, _)| *m == n) {
+            self.starts.remove(key);
+        }
+    }
 }
 
 /// Whether the user stopped a row after a connect that began at `began`.
@@ -253,6 +267,7 @@ pub fn start(host_id: String, tunnel_id: String, window: &mut Window, cx: &mut A
     let connecting = crate::connect::connect(host_id.clone(), environment.clone(), window, cx);
     let task_key = key.clone();
     running.update(cx, |r, cx| {
+        let n = r.next_task();
         let task = cx.spawn(async move |this, cx| {
             let outcome = match connecting.await {
                 Ok(_) => {
@@ -264,11 +279,12 @@ pub fn start(host_id: String, tunnel_id: String, window: &mut Window, cx: &mut A
                 Err(_) => Err(cx.update(|cx| not_connected(&host_id, cx))),
             };
             let _ = this.update(cx, |r, cx| {
-                r.set_pending(key, outcome.err().map(Pending::Failed), cx);
+                r.set_pending(key.clone(), outcome.err().map(Pending::Failed), cx);
                 r.refresh(cx);
+                r.finished(&key, n);
             });
         });
-        r.starts.insert(task_key, task);
+        r.starts.insert(task_key, (n, task));
     });
 }
 
@@ -340,8 +356,9 @@ pub fn start_at_connect(info: &ConnectionInfo, began: std::time::Instant, cx: &m
     }
     let connection = info.connection_id.clone();
     running.update(cx, |r, cx| {
-        r.batches += 1;
-        let task_key = (connection.clone(), format!("#batch-{}", r.batches));
+        let n = r.next_task();
+        let task_key = (connection.clone(), format!("#batch-{n}"));
+        let done_key = task_key.clone();
         let task = cx.spawn(async move |this, cx| {
             let results = futures::future::join_all(runs).await;
             let failed = results.iter().filter(|r| r.is_err()).count();
@@ -363,8 +380,10 @@ pub fn start_at_connect(info: &ConnectionInfo, began: std::time::Instant, cx: &m
                     push(note, cx);
                 });
             }
+            // Last: removing the entry drops this task's own handle.
+            let _ = this.update(cx, |r, _| r.finished(&done_key, n));
         });
-        r.starts.insert(task_key, task);
+        r.starts.insert(task_key, (n, task));
     });
 }
 
@@ -377,19 +396,8 @@ fn push(note: Notification, cx: &mut App) {
     }
 }
 
-pub fn input_of(t: &Tunnel) -> TunnelInput {
-    TunnelInput {
-        id: Some(t.id.clone()),
-        label: t.label.clone(),
-        local_port: t.local_port,
-        remote_host: t.remote_host.clone(),
-        remote_port: t.remote_port.clone(),
-        start_at_connect: t.start_at_connect,
-    }
-}
-
-/// Rewrites the saved tunnels of `host_id` with `change` applied to the list as saved now, then
-/// reloads the model.
+/// Rewrites the saved tunnels of `host_id` with `change` applied to the list as saved, read and
+/// written under the store's lock, then reloads the model.
 pub fn edit(
     host_id: String,
     change: impl FnOnce(&mut Vec<TunnelInput>) -> Result<(), ConfigError> + Send + 'static,
@@ -399,11 +407,7 @@ pub fn edit(
     let store = cx.backend().store.clone();
     crate::manage::call(
         async move {
-            let config = store.snapshot()?;
-            let host = config.host(&host_id).ok_or(ConfigError::NotFound("host"))?;
-            let mut list: Vec<TunnelInput> = host.tunnels.iter().map(input_of).collect();
-            change(&mut list)?;
-            store.set_tunnels(&host_id, &list)?;
+            store.edit_tunnels(&host_id, change)?;
             Ok(())
         },
         then,
@@ -496,15 +500,10 @@ fn remove(host_id: String, tunnel_id: String, cx: &mut App) {
     let (store, tunnels) = (backend.store.clone(), backend.tunnels.clone());
     crate::manage::call(
         async move {
-            let config = store.snapshot()?;
-            let saved = config.host(&host_id).ok_or(ConfigError::NotFound("host"))?;
-            let list: Vec<TunnelInput> = saved
-                .tunnels
-                .iter()
-                .filter(|t| t.id != tunnel_id)
-                .map(input_of)
-                .collect();
-            store.set_tunnels(&host_id, &list)?;
+            store.edit_tunnels(&host_id, |list| {
+                list.retain(|t| t.id.as_deref() != Some(&tunnel_id));
+                Ok(())
+            })?;
             // Every instance, listening, ended or still starting, under any environment.
             tunnels.retain_saved(&store.snapshot()?).await;
             Ok(())
@@ -558,6 +557,17 @@ pub(crate) fn init_for_tests(cx: &mut App) -> Entity<Running> {
     });
     cx.set_global(GlobalRunning(running.clone()));
     running
+}
+
+#[cfg(test)]
+impl Running {
+    pub(crate) fn set_statuses_for_tests(&mut self, statuses: Vec<Status>) {
+        self.statuses = statuses;
+    }
+
+    pub(crate) fn start_flows_for_tests(&self) -> usize {
+        self.starts.len()
+    }
 }
 
 #[cfg(test)]
