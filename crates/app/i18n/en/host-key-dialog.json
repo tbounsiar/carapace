@@ -2,6 +2,7 @@
   "host": "Host",
   "algorithm": "Algorithm",
   "fingerprint": "Fingerprint",
+  "copyFingerprint": "Copy fingerprint",
   "unknown": {
     "title": "Unknown host key",
     "warning": "The authenticity of {host} cannot be established. Compare the fingerprint with one obtained from the server administrator before connecting.",

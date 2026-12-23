@@ -4,11 +4,13 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use carapace_core::error::CommandError;
 use carapace_core::ssh::{
-    ConnectState, ConnectionEvent, EndReason, connection_id, split_connection_id,
+    ConnectState, ConnectionEvent, ConnectionInfo, EndReason, connection_id, split_connection_id,
 };
 use futures::StreamExt as _;
 use futures::channel::mpsc;
+use futures::future::{LocalBoxFuture, Shared, WeakShared};
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Task};
 
 use crate::backend::BackendExt;
@@ -160,10 +162,22 @@ pub fn status_of(state: ConnState, end: Option<EndReason>) -> ConnectionStatus {
     ConnectionStatus { dot, word, busy }
 }
 
+/// A connect flow, shared by every caller waiting on the same connection.
+pub(super) type SharedFlow = Shared<LocalBoxFuture<'static, Result<ConnectionInfo, CommandError>>>;
+
+struct Running {
+    token: u64,
+    flow: WeakShared<LocalBoxFuture<'static, Result<ConnectionInfo, CommandError>>>,
+}
+
 /// The app-wide connection registry. Updated by connect, disconnect and the core's
 /// connection-ended events; views observe it.
 pub struct Connections {
     pub registry: Registry,
+    /// The connect flows under way, by connection id. Weak: a flow lives as long as a caller
+    /// waits on it.
+    running: HashMap<String, Running>,
+    last_token: u64,
     _ends: Task<()>,
 }
 
@@ -175,6 +189,8 @@ impl Connections {
     pub fn new() -> Self {
         Self {
             registry: Registry::default(),
+            running: HashMap::new(),
+            last_token: 0,
             _ends: Task::ready(()),
         }
     }
@@ -186,6 +202,50 @@ impl Connections {
     pub fn update_registry(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Registry)) {
         change(&mut self.registry);
         cx.notify();
+    }
+
+    /// The connect already under way for `connection_id`, to wait on instead of starting a
+    /// second one that would prompt the user again.
+    pub(super) fn running(&self, connection_id: &str) -> Option<SharedFlow> {
+        self.running.get(connection_id)?.flow.upgrade()
+    }
+
+    /// Marks a new connect as started; its token ends it with [`Self::finish`].
+    pub(super) fn begin(
+        &mut self,
+        host_id: &str,
+        environment_id: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        self.last_token += 1;
+        self.update_registry(cx, |r| r.start(host_id, environment_id));
+        self.last_token
+    }
+
+    pub(super) fn track(&mut self, connection_id: String, token: u64, flow: &SharedFlow) {
+        if let Some(flow) = flow.downgrade() {
+            self.running.insert(connection_id, Running { token, flow });
+        }
+    }
+
+    /// Ends the connect `token` in `state`, unless a newer connect of the same connection
+    /// took over.
+    pub(super) fn finish(
+        &mut self,
+        connection_id: &str,
+        token: u64,
+        state: ConnState,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .running
+            .get(connection_id)
+            .is_some_and(|r| r.token != token)
+        {
+            return;
+        }
+        self.running.remove(connection_id);
+        self.update_registry(cx, |r| r.set_state(connection_id, state));
     }
 
     /// Takes the core's connection-ended stream; the core keeps a single subscriber.

@@ -22,7 +22,8 @@
     "menu": {
       "copy": "Copy public key",
       "deploy": "Deploy to host…",
-      "forget": "Forget passphrase"
+      "forget": "Forget passphrase",
+      "copyFingerprint": "Copy fingerprint"
     },
     "loadError": "SSH keys could not be loaded",
     "retry": "Try again",
@@ -30,6 +31,17 @@
     "empty": {
       "title": "No SSH keys yet",
       "text": "Generate a new Ed25519 key, or import a private key you already have."
+    },
+    "status": {
+      "unused": "Not used by a host",
+      "usedBy": "{count, plural, one {Used by # host} other {Used by # hosts}}"
+    },
+    "found": {
+      "title": "Found on this computer",
+      "text": "Private keys in the keys folder or used by a host that are not in the list. Import one to deploy it.",
+      "file": "File",
+      "inKeysFolder": "In the keys folder",
+      "importOne": "Import {file}"
     }
   },
   "actions": {
@@ -52,7 +64,8 @@
     "deployedText": "Key added to authorized_keys on {host}",
     "nothingToDo": "Nothing to do",
     "presentText": "Key already present on {host}",
-    "hostNotUpdated": "Host not updated"
+    "hostNotUpdated": "Host not updated",
+    "fingerprintCopied": "Fingerprint copied"
   },
   "fields": {
     "name": "Name",

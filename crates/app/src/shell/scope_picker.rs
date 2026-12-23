@@ -163,7 +163,26 @@ pub(super) fn dashboard_route(scope: &Scope) -> Route {
 
 #[cfg(test)]
 mod tests {
-    use super::{Route, Scope, dashboard_route};
+    use std::time::Duration;
+
+    use gpui_kit::base::Root;
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{AppContext as _, TestAppContext};
+
+    use super::{Route, dashboard_route};
+    use crate::backend::Backend;
+    use crate::model::{AppModel, Scope};
+
+    fn settle(cx: &mut TestAppContext, done: impl Fn(&mut TestAppContext) -> bool) {
+        for _ in 0..500 {
+            cx.run_until_parked();
+            if done(cx) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("timed out");
+    }
 
     #[test]
     fn a_scope_leads_to_its_dashboard() {
@@ -172,5 +191,46 @@ mod tests {
             dashboard_route(&Scope::Project("p1".into())),
             Route::Project("p1".into())
         );
+    }
+
+    #[gpui_kit::test]
+    fn the_scope_menu_works_with_the_keyboard(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = tempfile::tempdir().unwrap();
+        let (backend, _memory) = Backend::for_tests(dir.path().to_path_buf());
+        let shop = backend.store.create_project("Shop").unwrap();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_reduce_motion(true);
+            cx.set_global(backend);
+            crate::settings::init(cx);
+            crate::theme::init(cx);
+            crate::model::init(cx);
+            crate::connect::init(cx);
+            crate::shell::init(cx);
+            crate::terminal::init(cx);
+            crate::files::init(cx);
+            crate::http::init(cx);
+            crate::editor::init(cx);
+        });
+        settle(cx, |cx| {
+            cx.read(|cx| AppModel::global(cx).read(cx).config.is_some())
+        });
+        let handle = cx.add_window(|window, cx| {
+            let shell = cx.new(|cx| crate::shell::Shell::new(window, cx));
+            Root::new(shell, window, cx)
+        });
+        let window: gpui_kit::AnyWindowHandle = handle.into();
+        // The menu opened in the full window moves and picks with the keyboard alone.
+        cx.update_window(window, |_, window, cx| window.click("scope-select", cx))
+            .unwrap();
+        cx.run_until_parked();
+        for key in ["down", "down", "enter"] {
+            cx.update_window(window, |_, window, cx| window.press(key, cx))
+                .unwrap();
+            cx.run_until_parked();
+        }
+        let scope = cx.read(|cx| AppModel::global(cx).read(cx).scope.clone());
+        assert_eq!(scope, Scope::Project(shop.id));
     }
 }

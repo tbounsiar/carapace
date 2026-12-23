@@ -7,6 +7,7 @@ mod error;
 mod file;
 mod location;
 mod pick;
+mod scan;
 
 pub use deploy::{Deployed, deploy};
 pub use error::KeyError;
@@ -16,6 +17,7 @@ pub use file::{
 };
 pub use location::{KeyLocation, check_location, key_dir};
 pub use pick::{PickerGuard, cancel_picker, file_start, folder_start, picked_path};
+pub use scan::{MAX_CANDIDATES, candidates as key_file_candidates};
 
 #[cfg(test)]
 mod tests;

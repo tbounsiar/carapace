@@ -2,6 +2,7 @@
   "host": "Hôte",
   "algorithm": "Algorithme",
   "fingerprint": "Empreinte",
+  "copyFingerprint": "Copier l'empreinte",
   "unknown": {
     "title": "Clé d’hôte inconnue",
     "warning": "L’authenticité de {host} ne peut pas être établie. Comparez l’empreinte avec celle obtenue auprès de l’administrateur du serveur avant de vous connecter.",

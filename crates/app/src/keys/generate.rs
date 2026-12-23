@@ -18,8 +18,9 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex};
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, Focusable as _, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Subscription, Task, Window, div, prelude::FluentBuilder as _,
+    App, AppContext as _, Context, Entity, Focusable as _, Hsla, IntoElement, ParentElement as _,
+    Render, SharedString, Styled as _, StyledText, Subscription, Task, TextRun, Window, div, font,
+    prelude::FluentBuilder as _,
 };
 use secrecy::SecretString;
 
@@ -28,6 +29,61 @@ use crate::backend::BackendExt;
 use crate::i18n::{error_text, t, tf};
 use crate::manage::form_dialog::{self, Closer};
 use crate::manage::notify_error;
+
+const NAME_START: char = '\u{E000}';
+const NAME_END: char = '\u{E001}';
+
+/// Splits a translated sentence whose file names were wrapped in [`NAME_START`] and
+/// [`NAME_END`] into its text and `(len, is_name)` byte runs. The markers are private-use
+/// characters, which a file name never holds (see `validate::file_name`).
+fn name_runs(marked: &str) -> (String, Vec<(usize, bool)>) {
+    let mut text = String::with_capacity(marked.len());
+    let mut runs: Vec<(usize, bool)> = Vec::new();
+    let mut in_name = false;
+    let mut start = 0;
+    for c in marked.chars() {
+        if c == NAME_START || c == NAME_END {
+            if text.len() > start {
+                runs.push((text.len() - start, in_name));
+            }
+            start = text.len();
+            in_name = c == NAME_START;
+        } else {
+            text.push(c);
+        }
+    }
+    if text.len() > start {
+        runs.push((text.len() - start, in_name));
+    }
+    (text, runs)
+}
+
+/// "Saved as {file} and {pub} in this folder." in the UI font, with the file names alone in
+/// the monospace one.
+fn saved_as(file: &str, ui: SharedString, mono: SharedString, color: Hsla) -> StyledText {
+    let wrap = |name: &str| format!("{NAME_START}{name}{NAME_END}");
+    let marked = tf(
+        "keys.keygen.savedAs",
+        "Saved as {file} and {pub} in this folder.",
+        &[
+            ("file", &wrap(file)),
+            ("pub", &wrap(&format!("{file}.pub"))),
+        ],
+    );
+    let (text, parts) = name_runs(&marked);
+    let runs = parts
+        .into_iter()
+        .map(|(len, is_name)| TextRun {
+            len,
+            font: font(if is_name { mono.clone() } else { ui.clone() }),
+            color,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        })
+        .collect();
+    StyledText::new(text).with_runs(runs)
+}
 
 const CHECK_DELAY: Duration = Duration::from_millis(400);
 const TYPES: [KeyType; 2] = [KeyType::Ed25519, KeyType::Rsa4096];
@@ -460,6 +516,7 @@ impl Render for GenerateForm {
         let this = cx.entity().downgrade();
         let muted = cx.theme().muted_foreground;
         let mono = cx.theme().mono_font_family.clone();
+        let ui_font = cx.theme().font_family.clone();
         let folder_text = Self::value(&self.folder, cx);
         let show_reset = !self.is_default(folder_text.trim());
         let has_passphrase = !Self::value(&self.passphrase, cx).is_empty();
@@ -542,11 +599,10 @@ impl Render for GenerateForm {
             ))
             .when(folder_valid, |f| {
                 f.child(field().child(
-                    div().text_sm().text_color(muted).font_family(mono).child(tf(
-                        "keys.keygen.savedAs",
-                        "Saved as {file} and {pub} in this folder.",
-                        &[("file", &file), ("pub", &format!("{file}.pub"))],
-                    )),
+                    div()
+                        .text_sm()
+                        .text_color(muted)
+                        .child(saved_as(&file, ui_font, mono, muted)),
                 ))
             })
             .when(self.warning(cx), |f| {
@@ -629,6 +685,21 @@ pub fn open(window: &mut Window, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_file_names_of_saved_as_are_marked_monospace() {
+        let marked =
+            format!("Saved as {NAME_START}id{NAME_END} and {NAME_START}id.pub{NAME_END} here.");
+        let (text, runs) = name_runs(&marked);
+        assert_eq!(text, "Saved as id and id.pub here.");
+        assert_eq!(
+            runs,
+            vec![(9, false), (2, true), (5, false), (6, true), (6, false)]
+        );
+        assert_eq!(runs.iter().map(|r| r.0).sum::<usize>(), text.len());
+        let text = saved_as("k", "UI".into(), "Mono".into(), Hsla::default());
+        drop(text);
+    }
 
     #[test]
     fn location_errors_go_to_their_field() {

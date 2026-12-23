@@ -2,6 +2,7 @@
   "host": "主机",
   "algorithm": "算法",
   "fingerprint": "指纹",
+  "copyFingerprint": "复制指纹",
   "unknown": {
     "title": "未知的主机密钥",
     "warning": "无法确认 {host} 的真实性。连接前，请将此指纹与从服务器管理员处获得的指纹进行比对。",

@@ -7,6 +7,8 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use futures::channel::oneshot;
+
 use carapace_core::config::model::AuthMethod;
 use carapace_core::config::{Host, HostInput, Node};
 use carapace_core::edit;
@@ -24,7 +26,7 @@ use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::select::Select;
 use gpui_kit::component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
-use gpui_kit::component::{Disableable as _, Icon, Sizable as _, WindowExt as _};
+use gpui_kit::component::{Icon, Sizable as _, WindowExt as _};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, Styled as _, Subscription, Task, Window, div,
@@ -149,6 +151,8 @@ pub struct HostEditor {
     project_id: Option<String>,
     /// The collection the host is in when the editor opened.
     parent_id: Option<String>,
+    /// The form as it opened, to tell unsaved changes.
+    initial: HostDraft,
     name: Entity<InputState>,
     hostname: Entity<InputState>,
     port: Entity<InputState>,
@@ -165,6 +169,8 @@ pub struct HostEditor {
     error: Option<SharedString>,
     saving: bool,
     save_task: Task<()>,
+    /// Told the save's outcome, for [`HostEditor::save_then`].
+    save_waiters: Vec<oneshot::Sender<bool>>,
     test: Option<TestView>,
     /// The running test; dropping it cancels the test.
     test_task: Task<()>,
@@ -229,6 +235,7 @@ impl HostEditor {
             }
         }
         let ask = || Some(t("projectTree.hostDialog.ask", "Ask when connecting"));
+        let initial = draft.clone();
         let name = text_input(draft.name, None, window, cx);
         name.update(cx, |input, cx| input.focus(window, cx));
         let hostname = text_input(draft.hostname, None, window, cx);
@@ -284,6 +291,7 @@ impl HostEditor {
             tab,
             project_id,
             parent_id,
+            initial,
             name,
             hostname,
             port,
@@ -298,6 +306,7 @@ impl HostEditor {
             error: None,
             saving: false,
             save_task: Task::ready(()),
+            save_waiters: Vec::new(),
             test: None,
             test_task: Task::ready(()),
             browsed: None,
@@ -319,6 +328,22 @@ impl HostEditor {
 
     /// Why the form cannot be tested yet; `None` when it can.
     fn test_blocker(&self, cx: &App) -> Option<SharedString> {
+        self.project_gone(cx).or_else(|| {
+            let e = self.draft(cx).check();
+            (e.hostname.is_some()
+                || e.port.is_some()
+                || e.username.is_some()
+                || e.key_path.is_some())
+            .then(|| {
+                t(
+                    "projectTree.hostDialog.blocker.invalid",
+                    "Fix the highlighted fields to test the connection.",
+                )
+            })
+        })
+    }
+
+    fn project_gone(&self, cx: &App) -> Option<SharedString> {
         if let Some(p) = &self.project_id
             && AppModel::global(cx).read(cx).project(p).is_none()
         {
@@ -327,15 +352,47 @@ impl HostEditor {
                 "This project no longer exists.",
             ));
         }
-        let e = self.draft(cx).check();
-        if e.hostname.is_some() || e.port.is_some() || e.username.is_some() || e.key_path.is_some()
-        {
-            return Some(t(
-                "projectTree.hostDialog.blocker.invalid",
-                "Fix the highlighted fields to test the connection.",
-            ));
-        }
         None
+    }
+
+    /// Whether the form differs from what it opened with, location included.
+    pub fn is_dirty(&self, cx: &App) -> bool {
+        self.draft(cx) != self.initial || location::picked(&self.location, cx) != self.parent_id
+    }
+
+    /// The host's name as typed, or the editor's title while it is empty.
+    pub fn name(&self, cx: &App) -> String {
+        let name = self.name.read(cx).value().trim().to_owned();
+        if name.is_empty() {
+            self.title.to_string()
+        } else {
+            name
+        }
+    }
+
+    /// Types a valid host named `name` into the form.
+    #[cfg(test)]
+    pub fn fill_for_tests(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        for (input, value) in [
+            (&self.name, name.to_owned()),
+            (&self.hostname, format!("{name}.example.test")),
+            (&self.username, "deploy".to_owned()),
+        ] {
+            input.update(cx, |i, cx| i.set_value(value, window, cx));
+        }
+        self.auth = AuthKind::Agent;
+    }
+
+    /// Saves like the Save button; the task tells whether the host was saved. The tab closes
+    /// on success.
+    pub fn save_then(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Task<bool> {
+        self.save(window, cx);
+        if !self.saving {
+            return Task::ready(false);
+        }
+        let (tx, rx) = oneshot::channel();
+        self.save_waiters.push(tx);
+        cx.background_spawn(async move { rx.await.unwrap_or(false) })
     }
 
     fn toggle_test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -619,6 +676,7 @@ impl HostEditor {
             });
             let _ = this.update(cx, |this, cx| {
                 this.saving = false;
+                let saved = result.is_ok();
                 match result {
                     Ok(()) => {
                         AppModel::global(cx).update(cx, |m, cx| m.reload(cx));
@@ -628,6 +686,9 @@ impl HostEditor {
                         this.conflict = true;
                     }
                     Err(e) => this.error = Some(error_text(&e)),
+                }
+                for waiter in this.save_waiters.drain(..) {
+                    let _ = waiter.send(saved);
                 }
                 cx.notify();
             });
@@ -657,7 +718,9 @@ fn labelled(
     error: Option<SharedString>,
     show: bool,
 ) -> Field {
-    let f = field().label(label).child(Input::new(input));
+    let f = field()
+        .label(label.clone())
+        .child(Input::new(input).aria_label(label));
     match error {
         Some(e) if show => f.error(e),
         _ => f,
@@ -815,10 +878,10 @@ impl Render for HostEditor {
                             .child(
                                 Button::new("host-cancel")
                                     .label(t("common.cancel", "Cancel"))
-                                    .on_click(move |_, _, cx| {
+                                    .on_click(move |_, window, cx| {
                                         if let Some(e) = cancel.upgrade() {
                                             let tab = e.read(cx).tab.clone();
-                                            close_tab(&tab, cx);
+                                            close_guarded(&tab, window, cx);
                                         }
                                     }),
                             ),
@@ -905,7 +968,11 @@ impl HostEditor {
             });
         let mut f = field()
             .label(t("projectTree.hostDialog.fields.keyPath", "Key path"))
-            .child(Input::new(&self.key_path).suffix(h_flex().gap_1().child(picker).child(browse)));
+            .child(
+                Input::new(&self.key_path)
+                    .aria_label(t("projectTree.hostDialog.fields.keyPath", "Key path"))
+                    .suffix(h_flex().gap_1().child(picker).child(browse)),
+            );
         if self.unregistered(cx).is_some() {
             f = f.description_fn(move |_, _| {
                 let this = register_this.clone();
@@ -951,7 +1018,6 @@ impl HostEditor {
             } else {
                 t("projectTree.hostDialog.test", "Test connection")
             })
-            .disabled(!testing && blocker.is_some())
             .on_click(move |_, window, cx| {
                 let _ = this.update(cx, |e, cx| e.toggle_test(window, cx));
             });
@@ -991,11 +1057,20 @@ impl HostEditor {
                     .gap_3()
                     .items_center()
                     .child(button)
-                    .when_some(blocker.filter(|_| !testing), |d, b| {
+                    .when_some(blocker.filter(|_| !testing && self.tried), |d, b| {
                         d.child(div().text_sm().text_color(muted).child(b))
                     }),
             )
             .children(result)
+    }
+}
+
+/// Closes the editor's tab, asking first when it holds unsaved changes.
+fn close_guarded(tab: &SharedString, window: &mut Window, cx: &mut App) {
+    let workspace = Workspace::global(cx);
+    let index = workspace.read(cx).tabs.iter().position(|t| &t.key == tab);
+    if let Some(index) = index {
+        crate::editor::close_tab(&workspace, index, window, cx);
     }
 }
 

@@ -8,7 +8,7 @@ use gpui_kit::{
 };
 use secrecy::ExposeSecret as _;
 
-use super::dialogs::{self, ChangedKey, HostKeyQuestion, Pending};
+use super::dialogs::{self, ChangedKey, HostKeyQuestion, Pending, SecretAsk};
 use super::prompts::{SecretKind, SecretPrompt};
 
 struct Blank;
@@ -128,6 +128,17 @@ async fn a_changed_key_is_replaced_only_on_request(cx: &mut TestAppContext) {
     settled(handle, cx).await;
     assert_eq!(answer.try_recv(), Ok(Some(false)));
 
+    // Enter answers with the focused Close, never Replace.
+    let mut answer = open(handle, cx, |w, cx| {
+        dialogs::confirm_replace(changed(), w, cx)
+    });
+    act(handle, cx, |w, cx| {
+        assert_eq!(w.find("host-key-close").focused(), Some(true));
+        w.press("enter", cx)
+    });
+    settled(handle, cx).await;
+    assert_eq!(answer.try_recv(), Ok(Some(false)));
+
     let mut answer = open(handle, cx, |w, cx| {
         dialogs::confirm_replace(changed(), w, cx)
     });
@@ -143,28 +154,122 @@ fn password() -> SecretPrompt {
     }
 }
 
+fn ask(handle: AnyWindowHandle, cx: &mut TestAppContext) -> SecretAsk {
+    let ask = cx
+        .update_window(handle, |_, w, cx| {
+            dialogs::ask_secret(password(), "me@example.test:22".into(), w, cx)
+        })
+        .unwrap();
+    cx.run_until_parked();
+    ask
+}
+
+fn shown(handle: AnyWindowHandle, cx: &mut TestAppContext, id: &'static str) -> bool {
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.try_find(id).is_some()
+    })
+    .unwrap()
+}
+
+/// The next submitted secret, if one is already there.
+fn submitted(ask: &mut SecretAsk) -> Option<Option<String>> {
+    use futures::FutureExt as _;
+    ask.next()
+        .now_or_never()
+        .map(|c| c.map(|c| c.secret.expose_secret().to_owned()))
+}
+
 #[gpui_kit::test]
 async fn the_typed_secret_comes_back_with_the_remember_choice(cx: &mut TestAppContext) {
+    use futures::FutureExt as _;
     let handle = window(cx);
-    let mut answer = open(handle, cx, |w, cx| {
-        dialogs::ask_secret(password(), "me@example.test:22".into(), w, cx)
-    });
+    let mut ask = ask(handle, cx);
     act(handle, cx, |w, cx| {
         w.input("s3cret", cx);
         w.click("credential-remember", cx);
     });
     act(handle, cx, |w, cx| w.click("credential-submit", cx));
-    settled(handle, cx).await;
-    let credential = answer.try_recv().unwrap().unwrap().unwrap();
+    let credential = ask.next().now_or_never().flatten().unwrap();
     assert_eq!(credential.secret.expose_secret(), "s3cret");
     assert!(credential.remember);
 }
 
 #[gpui_kit::test]
-async fn enter_in_the_field_submits(cx: &mut TestAppContext) {
+async fn enter_submits_and_waits_for_the_server(cx: &mut TestAppContext) {
+    let handle = window(cx);
+    let mut ask = ask(handle, cx);
+    act(handle, cx, |w, cx| {
+        w.input("pw", cx);
+        w.press("enter", cx);
+    });
+    assert_eq!(submitted(&mut ask), Some(Some("pw".to_owned())));
+    // The dialog stays open while the secret is tried; another Enter sends nothing.
+    assert!(shown(handle, cx, "dialog"));
+    act(handle, cx, |w, cx| {
+        w.input("again", cx);
+        w.press("enter", cx);
+    });
+    assert_eq!(submitted(&mut ask), None);
+
+    // Refused: the dialog says so and takes the next try.
+    act(handle, cx, |w, cx| ask.refused(w, cx));
+    assert!(ask.shows_refusal());
+    act(handle, cx, |w, cx| {
+        w.input("right", cx);
+        w.press("enter", cx);
+    });
+    assert_eq!(submitted(&mut ask), Some(Some("right".to_owned())));
+    act(handle, cx, |w, cx| ask.close(w, cx));
+    settled(handle, cx).await;
+}
+
+#[gpui_kit::test]
+async fn editing_the_field_clears_the_refusal(cx: &mut TestAppContext) {
+    let handle = window(cx);
+    let ask = ask(handle, cx);
+    assert!(ask.shows_refusal());
+    act(handle, cx, |w, cx| w.input("x", cx));
+    assert!(!ask.shows_refusal());
+    // Cleared again, the field shows only that it is required.
+    act(handle, cx, |w, cx| w.press("backspace", cx));
+    act(handle, cx, |w, cx| w.press("enter", cx));
+    assert!(ask.shows_field_error());
+    assert!(!ask.shows_refusal());
+}
+
+#[gpui_kit::test]
+async fn an_empty_secret_is_not_submitted_and_cancel_gives_none(cx: &mut TestAppContext) {
+    let handle = window(cx);
+    let mut ask = ask(handle, cx);
+    act(handle, cx, |w, cx| w.click("credential-submit", cx));
+    assert!(shown(handle, cx, "dialog"));
+    assert!(ask.shows_field_error());
+    assert_eq!(submitted(&mut ask), None);
+    act(handle, cx, |w, cx| w.press("escape", cx));
+    settled(handle, cx).await;
+    assert_eq!(submitted(&mut ask), Some(None));
+}
+
+#[gpui_kit::test]
+async fn cancel_and_connect_are_footer_buttons_of_one_size(cx: &mut TestAppContext) {
+    let handle = window(cx);
+    let _ask = ask(handle, cx);
+    cx.update_window(handle, |_, w, _| {
+        let cancel = w.find("credential-cancel").bounds();
+        let connect = w.find("credential-submit").bounds();
+        assert_eq!(cancel.size.height, connect.size.height);
+        assert!(cancel.origin.x < connect.origin.x);
+        assert!(connect.size.width < cancel.size.width * 3.);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn a_test_secret_closes_its_dialog_on_submit(cx: &mut TestAppContext) {
     let handle = window(cx);
     let mut answer = open(handle, cx, |w, cx| {
-        dialogs::ask_secret(password(), "me@example.test:22".into(), w, cx)
+        dialogs::ask_test_secret(password(), "me@example.test:22".into(), w, cx)
     });
     act(handle, cx, |w, cx| {
         w.input("pw", cx);
@@ -177,18 +282,18 @@ async fn enter_in_the_field_submits(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn an_empty_secret_is_not_submitted_and_cancel_gives_none(cx: &mut TestAppContext) {
+async fn host_key_fingerprints_can_be_copied(cx: &mut TestAppContext) {
     let handle = window(cx);
-    let mut answer = open(handle, cx, |w, cx| {
-        dialogs::ask_secret(password(), "me@example.test:22".into(), w, cx)
+    let _answer = open(handle, cx, |w, cx| dialogs::ask_host_key(question(), w, cx));
+    act(handle, cx, |w, cx| {
+        let copy = w.find("host-key-fingerprint-copy");
+        assert_eq!(copy.label(), Some("Copy fingerprint"));
+        w.click("host-key-fingerprint-copy", cx)
     });
-    act(handle, cx, |w, cx| w.click("credential-submit", cx));
-    cx.update_window(handle, |_, w, _| assert!(w.try_find("dialog").is_some()))
-        .unwrap();
-    assert!(matches!(answer.try_recv(), Ok(None)));
-    act(handle, cx, |w, cx| w.press("escape", cx));
-    settled(handle, cx).await;
-    assert!(matches!(answer.try_recv(), Ok(Some(None))));
+    let copied = cx.read_from_clipboard().and_then(|c| c.text());
+    assert_eq!(copied.as_deref(), Some("SHA256:abc"));
+    // Copying is not an answer.
+    assert!(shown(handle, cx, "dialog"));
 }
 
 #[gpui_kit::test]
@@ -217,4 +322,92 @@ async fn views_observing_the_registry_see_its_changes(cx: &mut TestAppContext) {
     assert!(seen.get() > 0);
     let dot = cx.read(|cx| connections.read(cx).registry.status("h1", None).dot);
     assert_eq!(dot, DotStatus::Lost);
+}
+
+#[test]
+fn a_closed_prompt_leaves_the_connection_idle() {
+    use carapace_core::error::CommandError;
+
+    use super::{ConnState, cancelled, final_state};
+
+    assert_eq!(final_state(&Err(cancelled())), ConnState::Idle);
+    let refused = CommandError::new("host_key_changed", "host key changed");
+    assert_eq!(final_state(&Err(refused)), ConnState::Failed);
+}
+
+#[gpui_kit::test]
+async fn a_connect_dropped_while_prompting_goes_back_to_idle(cx: &mut TestAppContext) {
+    use super::registry::init_for_tests;
+    use crate::ui::DotStatus;
+
+    let connections = cx.update(init_for_tests);
+    let token = cx.update(|cx| connections.update(cx, |c, cx| c.begin("h1", None, cx)));
+    let status =
+        |cx: &mut TestAppContext| cx.read(|cx| connections.read(cx).registry.status("h1", None));
+    assert!(status(cx).busy);
+    let unfinished = cx.update(|cx| super::Unfinished {
+        connect: Some((connections.clone(), "h1".to_owned(), token)),
+        cx: cx.to_async(),
+    });
+    drop(unfinished);
+    cx.run_until_parked();
+    let now = status(cx);
+    assert!(!now.busy);
+    assert_eq!(now.dot, DotStatus::Idle);
+}
+
+#[gpui_kit::test]
+async fn a_second_connect_joins_the_running_one(cx: &mut TestAppContext) {
+    use futures::FutureExt as _;
+
+    use super::ConnState;
+    use super::registry::{SharedFlow, init_for_tests};
+
+    let connections = cx.update(init_for_tests);
+    let first = cx.update(|cx| connections.update(cx, |c, cx| c.begin("h1", None, cx)));
+    let flow: SharedFlow = futures::future::pending().boxed_local().shared();
+    cx.update(|cx| connections.update(cx, |c, _| c.track("h1".into(), first, &flow)));
+    assert!(cx.read(|cx| connections.read(cx).running("h1").is_some()));
+
+    // An end reported by an older connect does not touch the one under way.
+    cx.update(|cx| connections.update(cx, |c, cx| c.finish("h1", first - 1, ConnState::Idle, cx)));
+    assert!(cx.read(|cx| connections.read(cx).registry.status("h1", None).busy));
+
+    // Once nobody waits on it, the flow is gone and a new connect starts its own.
+    drop(flow);
+    assert!(cx.read(|cx| connections.read(cx).running("h1").is_none()));
+    cx.update(|cx| connections.update(cx, |c, cx| c.finish("h1", first, ConnState::Failed, cx)));
+    assert!(!cx.read(|cx| connections.read(cx).registry.status("h1", None).busy));
+}
+
+#[gpui_kit::test]
+async fn a_dropped_prompt_closes_its_dialog(cx: &mut TestAppContext) {
+    let handle = window(cx);
+    let ask = ask(handle, cx);
+    assert!(shown(handle, cx, "dialog"));
+    drop(ask);
+    cx.run_until_parked();
+    assert!(!shown(handle, cx, "dialog"));
+}
+
+#[gpui_kit::test]
+async fn a_secret_being_tried_cannot_be_cancelled(cx: &mut TestAppContext) {
+    let handle = window(cx);
+    let mut ask = ask(handle, cx);
+    act(handle, cx, |w, cx| {
+        w.input("pw", cx);
+        w.press("enter", cx);
+    });
+    assert_eq!(submitted(&mut ask), Some(Some("pw".to_owned())));
+    // Escape and Cancel leave the dialog while the server answers, and send nothing.
+    act(handle, cx, |w, cx| w.press("escape", cx));
+    act(handle, cx, |w, cx| w.click("credential-cancel", cx));
+    assert!(shown(handle, cx, "dialog"));
+    assert_eq!(submitted(&mut ask), None);
+
+    // Once refused, the user can cancel again.
+    act(handle, cx, |w, cx| ask.refused(w, cx));
+    act(handle, cx, |w, cx| w.click("credential-cancel", cx));
+    assert_eq!(submitted(&mut ask), Some(None));
+    assert!(!shown(handle, cx, "dialog"));
 }
