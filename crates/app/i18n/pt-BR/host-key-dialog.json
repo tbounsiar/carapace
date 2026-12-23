@@ -2,6 +2,7 @@
   "host": "Host",
   "algorithm": "Algoritmo",
   "fingerprint": "Impressão digital",
+  "copyFingerprint": "Copiar impressão digital",
   "unknown": {
     "title": "Chave do host desconhecida",
     "warning": "Não é possível confirmar a autenticidade de {host}. Compare a impressão digital com uma obtida do administrador do servidor antes de conectar.",

@@ -38,6 +38,8 @@ pub struct Running {
     /// The last number given to a start flow. Batches use it in their key too, so a later batch
     /// never drops an earlier one's task.
     tasks: u64,
+    #[cfg(test)]
+    at_connect_runs: usize,
     _watch: Task<()>,
 }
 
@@ -70,6 +72,8 @@ impl Running {
             starts: HashMap::new(),
             stopped_at: HashMap::new(),
             tasks: 0,
+            #[cfg(test)]
+            at_connect_runs: 0,
             _watch: Task::ready(()),
         }
     }
@@ -319,6 +323,8 @@ pub fn start_at_connect(info: &ConnectionInfo, began: std::time::Instant, cx: &m
     let Some(running) = Running::global(cx) else {
         return;
     };
+    #[cfg(test)]
+    running.update(cx, |r, _| r.at_connect_runs += 1);
     let model = AppModel::global(cx);
     let Some(host) = model.read(cx).host(&info.host_id).cloned() else {
         return;
@@ -567,6 +573,10 @@ impl Running {
 
     pub(crate) fn start_flows_for_tests(&self) -> usize {
         self.starts.len()
+    }
+
+    pub(crate) fn at_connect_runs_for_tests(&self) -> usize {
+        self.at_connect_runs
     }
 }
 

@@ -7,21 +7,26 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use carapace_core::ssh::Credential;
-use futures::channel::oneshot;
+use futures::StreamExt as _;
+use futures::channel::{mpsc, oneshot};
 use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::clipboard::Clipboard;
 use gpui_kit::component::description_list::DescriptionList;
-use gpui_kit::component::dialog::{DialogAction, DialogFooter, DialogId};
-use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::{ActiveTheme as _, WindowExt as _, v_flex};
+use gpui_kit::component::dialog::{DialogFooter, DialogId};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Icon, IconName, WindowExt as _, h_flex, v_flex,
+};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, IntoElement, ParentElement as _, SharedString, Styled as _,
+    AnyElement, AnyWindowHandle, App, AppContext as _, AsyncApp, Entity, InteractiveElement as _,
+    IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
     Window, div,
 };
 use secrecy::SecretString;
 
-use super::prompts::SecretPrompt;
+use super::prompts::{SecretKind, SecretPrompt};
 use crate::i18n::{t, tf};
 
 /// An open prompt: its dialog, and the answer once given.
@@ -81,6 +86,39 @@ fn mono(text: impl Into<SharedString>, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// A fingerprint on one unbroken line, scrolled sideways when it does not fit, with a button
+/// that copies it.
+fn fingerprint(id: &'static str, value: &str, cx: &App) -> AnyElement {
+    let value = SharedString::from(value.to_owned());
+    let label = t("hostKeyDialog.copyFingerprint", "Copy fingerprint");
+    h_flex()
+        .w_full()
+        .gap_1()
+        .child(
+            div().id(id).flex_1().min_w_0().overflow_x_scroll().child(
+                div()
+                    .whitespace_nowrap()
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .child(value.clone()),
+            ),
+        )
+        .child(
+            Clipboard::new(SharedString::from(format!("{id}-copy")))
+                .value(value)
+                .tooltip(label.clone())
+                .accessibility_label(label),
+        )
+        .into_any_element()
+}
+
+/// Kit's warning alert draws its text in the warning colour, which is too light to read on
+/// the light theme: the text takes the foreground colour and the icon keeps the warning one.
+fn warning(id: &'static str, message: SharedString, cx: &App) -> Alert {
+    Alert::warning(id, message)
+        .text_color(cx.theme().foreground)
+        .icon(Icon::new(IconName::TriangleAlert).text_color(cx.theme().warning))
+}
+
 /// Unknown host key: `true` only when the user picks "Accept and connect".
 pub fn ask_host_key(question: HostKeyQuestion, window: &mut Window, cx: &mut App) -> Pending<bool> {
     let accept = t("hostKeyDialog.unknown.acceptConnect", "Accept and connect");
@@ -104,7 +142,13 @@ fn ask_host_key_to(
     cx: &mut App,
 ) -> Pending<bool> {
     let (answer, rx) = answer_channel();
-    let dialog = window.open_dialog(cx, move |dialog, _, cx| {
+    let reject = cx.focus_handle();
+    let first = Cell::new(true);
+    let dialog = window.open_dialog(cx, move |dialog, window, cx| {
+        // Reject takes the focus, ahead of the copy button above it.
+        if first.replace(false) {
+            reject.focus(window, cx);
+        }
         let host = format!("{}:{}", question.hostname, question.port);
         let accept = answer.clone();
         let ok = answer.clone();
@@ -115,13 +159,14 @@ fn ask_host_key_to(
             .child(
                 v_flex()
                     .gap_3()
-                    .child(Alert::warning(
+                    .child(warning(
                         "host-key-warning",
                         tf(
                             "hostKeyDialog.unknown.warning",
                             "The authenticity of {host} cannot be established. Compare the fingerprint with one obtained from the server administrator before connecting.",
                             &[("host", &host)],
                         ),
+                        cx,
                     ))
                     .child(
                         DescriptionList::vertical()
@@ -134,19 +179,21 @@ fn ask_host_key_to(
                             )
                             .item(
                                 t("hostKeyDialog.fingerprint", "Fingerprint"),
-                                mono(question.fingerprint.clone(), cx),
+                                fingerprint("host-key-fingerprint", &question.fingerprint, cx),
                                 1,
                             ),
                     ),
             )
             .footer(
-                // Reject comes first: it takes the focus when the dialog opens.
                 DialogFooter::new()
-                    .child(dismiss(
-                        "host-key-reject",
-                        t("hostKeyDialog.unknown.reject", "Reject"),
-                        &answer,
-                    ))
+                    .child(
+                        dismiss(
+                            "host-key-reject",
+                            t("hostKeyDialog.unknown.reject", "Reject"),
+                            &answer,
+                        )
+                        .track_focus(&reject),
+                    )
                     .child(
                         Button::new("host-key-accept")
                             .primary()
@@ -174,14 +221,24 @@ fn ask_host_key_to(
 /// Changed host key: `true` only when the user picks "Replace stored key".
 pub fn confirm_replace(changed: ChangedKey, window: &mut Window, cx: &mut App) -> Pending<bool> {
     let (answer, rx) = answer_channel();
-    let dialog = window.open_dialog(cx, move |dialog, _, cx| {
+    let close = cx.focus_handle();
+    let first = Cell::new(true);
+    let dialog = window.open_dialog(cx, move |dialog, window, cx| {
+        // Close takes the focus, ahead of the copy button above it.
+        if first.replace(false) {
+            close.focus(window, cx);
+        }
         let host = format!("{}:{}", changed.hostname, changed.port);
         let replace = answer.clone();
         let ok = answer.clone();
         let cancel = answer.clone();
         let closed = answer.clone();
         let known = v_flex()
+            .id("host-key-known")
+            .w_full()
+            .overflow_x_scroll()
             .font_family(cx.theme().mono_font_family.clone())
+            .whitespace_nowrap()
             .children(changed.known.iter().map(|f| SharedString::from(f.clone())))
             .into_any_element();
         dialog
@@ -209,16 +266,16 @@ pub fn confirm_replace(changed: ChangedKey, window: &mut Window, cx: &mut App) -
                             .item(t("hostKeyDialog.changed.known", "Known"), known, 1)
                             .item(
                                 t("hostKeyDialog.changed.presented", "Presented"),
-                                mono(changed.fingerprint.clone(), cx),
+                                fingerprint("host-key-presented", &changed.fingerprint, cx),
                                 1,
                             ),
                     ),
             )
             .footer(
-                // Close comes first: it takes the focus when the dialog opens.
                 DialogFooter::new()
                     .child(
-                        dismiss("host-key-close", t("common.close", "Close"), &answer),
+                        dismiss("host-key-close", t("common.close", "Close"), &answer)
+                            .track_focus(&close),
                     )
                     .child(
                         Button::new("host-key-replace")
@@ -243,84 +300,234 @@ pub fn confirm_replace(changed: ChangedKey, window: &mut Window, cx: &mut App) -
     Pending { dialog, answer: rx }
 }
 
-/// Password or passphrase for `subject` (`user@host:port` or a key path). `None` when the
-/// dialog is closed without submitting. The typed value leaves the field when submitted.
+/// Password or passphrase for `subject` (`user@host:port` or a key path), during a connect.
+/// The dialog stays open after a submit, showing it is busy, until the connect settles: see
+/// [`SecretAsk`]. The typed value leaves the field when submitted.
 pub fn ask_secret(
     prompt: SecretPrompt,
     subject: String,
     window: &mut Window,
     cx: &mut App,
-) -> Pending<Option<Credential>> {
-    secret_dialog(prompt, subject, false, window, cx)
+) -> SecretAsk {
+    let (tx, answers) = mpsc::unbounded();
+    let tx = RefCell::new(Some(tx));
+    let sink: Sink = Rc::new(move |value: Option<Credential>| {
+        let mut tx = tx.borrow_mut();
+        match value {
+            Some(credential) => {
+                if let Some(tx) = tx.as_ref() {
+                    let _ = tx.unbounded_send(Some(credential));
+                }
+            }
+            None => {
+                if let Some(tx) = tx.take() {
+                    let _ = tx.unbounded_send(None);
+                }
+            }
+        }
+    });
+    let state = Rc::new(SecretState::new(prompt.refused));
+    let input = cx.new(|cx| InputState::new(window, cx).masked(true));
+    let dialog = secret_dialog(
+        prompt,
+        subject,
+        false,
+        sink,
+        (state.clone(), input.clone()),
+        window,
+        cx,
+    );
+    SecretAsk {
+        dialog,
+        kind: prompt.kind,
+        answers,
+        state,
+        input,
+        window: window.window_handle(),
+        cx: cx.to_async(),
+    }
 }
 
-/// [`ask_secret`] for a connection test: the value is used once and never remembered.
+/// Password or passphrase for a connection test: the dialog closes on submit, and the value
+/// is used once and never remembered. `None` when the dialog is closed without submitting.
 pub fn ask_test_secret(
     prompt: SecretPrompt,
     subject: String,
     window: &mut Window,
     cx: &mut App,
 ) -> Pending<Option<Credential>> {
-    secret_dialog(prompt, subject, true, window, cx)
+    let (answer, rx) = answer_channel();
+    let sink: Sink = Rc::new(move |value| settle(&answer, value));
+    let state = Rc::new(SecretState::new(prompt.refused));
+    let input = cx.new(|cx| InputState::new(window, cx).masked(true));
+    let dialog = secret_dialog(prompt, subject, true, sink, (state, input), window, cx);
+    Pending { dialog, answer: rx }
+}
+
+/// Where a credential dialog sends what the user did: `Some` on submit, `None` when closed.
+type Sink = Rc<dyn Fn(Option<Credential>)>;
+
+/// What a credential dialog shows besides the field.
+struct SecretState {
+    /// The server refused the last secret; cleared once the user edits the field.
+    refused: Cell<bool>,
+    /// A submitted secret is being tried.
+    waiting: Cell<bool>,
+    /// The field's validation error.
+    error: RefCell<Option<SharedString>>,
+}
+
+impl SecretState {
+    fn new(refused: bool) -> Self {
+        Self {
+            refused: Cell::new(refused),
+            waiting: Cell::new(false),
+            error: RefCell::default(),
+        }
+    }
+}
+
+/// The open credential prompt of a connect. Each submit comes out of [`SecretAsk::next`];
+/// the dialog then waits until the connect calls [`SecretAsk::refused`] (the server said no:
+/// the dialog shows it and takes the next try) or closes it. Dropped, it closes the dialog,
+/// so a connect nobody awaits any more leaves no prompt stuck busy.
+pub struct SecretAsk {
+    pub dialog: DialogId,
+    kind: SecretKind,
+    answers: mpsc::UnboundedReceiver<Option<Credential>>,
+    state: Rc<SecretState>,
+    input: Entity<InputState>,
+    window: AnyWindowHandle,
+    cx: AsyncApp,
+}
+
+impl Drop for SecretAsk {
+    fn drop(&mut self) {
+        // The drop may run inside an update of the window: the close waits for the next turn.
+        // Closing a dialog that is already closed does nothing.
+        let (window, dialog) = (self.window, self.dialog);
+        self.cx
+            .spawn(async move |cx| {
+                let _ = cx.update_window(window, |_, window, cx| {
+                    window.close_dialog_by_id(dialog, cx)
+                });
+            })
+            .detach();
+    }
+}
+
+impl SecretAsk {
+    pub fn kind(&self) -> SecretKind {
+        self.kind
+    }
+
+    /// The next submitted secret; `None` once the dialog is closed.
+    pub async fn next(&mut self) -> Option<Credential> {
+        self.answers.next().await.flatten()
+    }
+
+    /// The server refused the secret just tried.
+    pub fn refused(&self, window: &mut Window, cx: &mut App) {
+        self.state.refused.set(true);
+        self.state.waiting.set(false);
+        self.input.update(cx, |input, cx| input.focus(window, cx));
+        window.refresh();
+    }
+
+    pub fn close(&self, window: &mut Window, cx: &mut App) {
+        window.close_dialog_by_id(self.dialog, cx);
+    }
+}
+
+#[cfg(test)]
+impl SecretAsk {
+    pub fn shows_refusal(&self) -> bool {
+        self.state.refused.get()
+    }
+
+    pub fn shows_field_error(&self) -> bool {
+        self.state.error.borrow().is_some()
+    }
 }
 
 fn secret_dialog(
     prompt: SecretPrompt,
     subject: String,
-    for_test: bool,
+    close_on_submit: bool,
+    sink: Sink,
+    (state, input): (Rc<SecretState>, Entity<InputState>),
     window: &mut Window,
     cx: &mut App,
-) -> Pending<Option<Credential>> {
-    let (answer, rx) = answer_channel();
-    let input = cx.new(|cx| InputState::new(window, cx).masked(true));
+) -> DialogId {
+    let for_test = close_on_submit;
+    // Editing the field makes the last refusal and validation error stale.
+    let edits = {
+        let state = state.clone();
+        cx.subscribe(&input, move |_, event: &InputEvent, _| {
+            if let InputEvent::Change = event {
+                state.refused.set(false);
+                state.error.borrow_mut().take();
+            }
+        })
+    };
     let remember = Rc::new(Cell::new(false));
-    let error: Rc<RefCell<Option<SharedString>>> = Rc::default();
     let first = Cell::new(true);
+    // `true` when the dialog should close.
     let submit = {
         let input = input.clone();
         let remember = remember.clone();
-        let error = error.clone();
-        let answer = answer.clone();
+        let state = state.clone();
+        let sink = sink.clone();
         Rc::new(move |window: &mut Window, cx: &mut App| -> bool {
+            if state.waiting.get() {
+                return false;
+            }
             let value = input.read(cx).value();
             if let Some(message) = prompt.validate(&value) {
-                *error.borrow_mut() = Some(message);
+                *state.error.borrow_mut() = Some(message);
                 window.refresh();
                 return false;
             }
             let secret = SecretString::from(value.to_string());
             drop(value);
             input.update(cx, |input, cx| input.set_value("", window, cx));
-            settle(
-                &answer,
-                Some(Credential {
-                    secret,
-                    remember: !for_test && remember.get(),
-                }),
-            );
-            true
+            if !close_on_submit {
+                state.waiting.set(true);
+                window.refresh();
+            }
+            sink(Some(Credential {
+                secret,
+                remember: !for_test && remember.get(),
+            }));
+            close_on_submit
         })
     };
-    let dialog = window.open_dialog(cx, move |dialog, window, cx| {
+    window.open_dialog(cx, move |dialog, window, cx| {
+        let _ = &edits;
         if first.replace(false) {
             input.update(cx, |input, cx| input.focus(window, cx));
         }
         let ok = submit.clone();
-        let cancel = answer.clone();
-        let closed = answer.clone();
+        let click = submit.clone();
+        let cancel = sink.clone();
+        let closed = sink.clone();
+        let dismiss = sink.clone();
         let toggle = remember.clone();
+        let busy = state.clone();
+        let waiting = state.waiting.get();
         let field = prompt.field();
+        let refusal = SecretPrompt {
+            refused: state.refused.get(),
+            ..prompt
+        }
+        .error();
         dialog
             .title(prompt.title())
             .child(
                 v_flex()
                     .gap_3()
                     .child(mono(subject.clone(), cx))
-                    .children(
-                        prompt
-                            .error()
-                            .map(|message| Alert::error("credential-error", message)),
-                    )
+                    .children(refusal.map(|message| Alert::error("credential-error", message)))
                     .child(
                         v_flex()
                             .gap_1()
@@ -329,10 +536,15 @@ fn secret_dialog(
                                 Input::new(&input)
                                     .id("credential-secret")
                                     .aria_label(field)
-                                    .mask_toggle(),
+                                    .mask_toggle()
+                                    .disabled(state.waiting.get()),
                             )
-                            .children(error.borrow().clone().map(|message| {
-                                div().text_sm().text_color(cx.theme().danger).child(message)
+                            .children(state.error.borrow().clone().map(|message| {
+                                div()
+                                    .id("credential-field-error")
+                                    .text_sm()
+                                    .text_color(cx.theme().danger)
+                                    .child(message)
                             })),
                     )
                     .child(if for_test {
@@ -361,29 +573,42 @@ fn secret_dialog(
             )
             .footer(
                 DialogFooter::new()
-                    .child(dismiss(
-                        "credential-cancel",
-                        t("common.cancel", "Cancel"),
-                        &answer,
-                    ))
                     .child(
-                        DialogAction::new().child(
-                            Button::new("credential-submit")
-                                .primary()
-                                .label(if for_test {
-                                    t("credentialDialog.test", "Test")
-                                } else {
-                                    t("credentialDialog.connect", "Connect")
-                                }),
-                        ),
+                        Button::new("credential-cancel")
+                            .label(t("common.cancel", "Cancel"))
+                            .disabled(waiting)
+                            .on_click(move |_, window, cx| {
+                                dismiss(None);
+                                window.close_dialog(cx);
+                            }),
+                    )
+                    .child(
+                        Button::new("credential-submit")
+                            .primary()
+                            .loading(state.waiting.get())
+                            .label(if for_test {
+                                t("credentialDialog.test", "Test")
+                            } else {
+                                t("credentialDialog.connect", "Connect")
+                            })
+                            .on_click(move |_, window, cx| {
+                                if click(window, cx) {
+                                    window.close_dialog(cx);
+                                }
+                            }),
                     ),
             )
             .on_ok(move |_, window, cx| ok(window, cx))
+            // A secret being tried cannot be called back from the server: closing now would
+            // let it connect, and store it when asked to, after the user cancelled.
+            .close_button(!waiting)
             .on_cancel(move |_, _, _| {
-                settle(&cancel, None);
+                if busy.waiting.get() {
+                    return false;
+                }
+                cancel(None);
                 true
             })
-            .on_close(move |_, _, _| settle(&closed, None))
-    });
-    Pending { dialog, answer: rx }
+            .on_close(move |_, _, _| closed(None))
+    })
 }

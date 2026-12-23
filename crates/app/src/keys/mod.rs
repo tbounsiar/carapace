@@ -17,7 +17,7 @@ use std::rc::Rc;
 
 use carapace_core::config::{KeyAlgorithm, KeyOrigin};
 use carapace_core::error::CommandError;
-use carapace_core::key_edit::{self, KeyView};
+use carapace_core::key_edit::{self, FoundKey, KeyView};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
@@ -30,13 +30,14 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::table::{Table, TableBody, TableCell, TableHead, TableHeader, TableRow};
 use gpui_kit::component::tag::Tag;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
     ActiveTheme as _, Icon, Sizable as _, StyledExt as _, WindowExt as _, h_flex, v_flex,
 };
 use gpui_kit::{
     App, AppContext as _, ClipboardItem, Context, Entity, Focusable as _, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window, div,
-    prelude::FluentBuilder as _,
+    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 
 pub use store::KeyStore;
@@ -71,9 +72,25 @@ fn notify(note: Notification, cx: &mut App) {
 }
 
 pub fn type_label(key: &KeyView) -> String {
-    match key.key.algorithm {
+    algorithm_label(key.key.algorithm, key.key.bits)
+}
+
+fn algorithm_label(algorithm: KeyAlgorithm, bits: Option<u32>) -> String {
+    match algorithm {
         KeyAlgorithm::Ed25519 => "Ed25519".to_owned(),
-        KeyAlgorithm::Rsa => format!("RSA {}", key.key.bits.unwrap_or(4096)),
+        KeyAlgorithm::Rsa => format!("RSA {}", bits.unwrap_or(4096)),
+    }
+}
+
+fn used_by_text(count: usize) -> SharedString {
+    if count == 0 {
+        t("keys.page.status.unused", "Not used by a host")
+    } else {
+        tf(
+            "keys.page.status.usedBy",
+            "{count, plural, one {Used by # host} other {Used by # hosts}}",
+            &[("count", &count.to_string())],
+        )
     }
 }
 
@@ -107,6 +124,26 @@ pub fn copy_public_key(key: &KeyView, cx: &mut App) {
     notify(
         Notification::success(key.key.name.clone())
             .title(t("keys.actions.copied", "Public key copied")),
+        cx,
+    );
+}
+
+pub fn copy_fingerprint(key: &KeyView, cx: &mut App) {
+    cx.write_to_clipboard(ClipboardItem::new_string(key.key.fingerprint.clone()));
+    notify(
+        Notification::success(key.key.name.clone())
+            .title(t("keys.actions.fingerprintCopied", "Fingerprint copied")),
+        cx,
+    );
+}
+
+/// Opens the import dialog prefilled with a key file found on this machine.
+pub fn import_found(found: &FoundKey, window: &mut Window, cx: &mut App) {
+    import::open(
+        t("keys.page.import", "Import key"),
+        Some(found.path.clone()),
+        None,
+        window,
         cx,
     );
 }
@@ -328,7 +365,8 @@ pub fn deploy(key: &KeyView, window: &mut Window, cx: &mut App) {
 /// The row actions, for the "…" button of each key.
 fn key_menu(menu: PopupMenu, key: &KeyView) -> PopupMenu {
     let item = |label: SharedString, icon: IconName| PopupMenuItem::new(label).icon(icon);
-    let (copy, dep, ren, forget, del) = (
+    let (copy, print, dep, ren, forget, del) = (
+        key.clone(),
         key.clone(),
         key.clone(),
         key.clone(),
@@ -339,6 +377,13 @@ fn key_menu(menu: PopupMenu, key: &KeyView) -> PopupMenu {
         .item(
             item(t("keys.page.menu.copy", "Copy public key"), IconName::Copy)
                 .on_click(move |_, _, cx| copy_public_key(&copy, cx)),
+        )
+        .item(
+            item(
+                t("keys.page.menu.copyFingerprint", "Copy fingerprint"),
+                IconName::Copy,
+            )
+            .on_click(move |_, _, cx| copy_fingerprint(&print, cx)),
         )
         .item(
             item(
@@ -384,6 +429,8 @@ fn action_buttons() -> [Button; 2] {
 
 pub struct KeysPage {
     store: Entity<KeyStore>,
+    /// The key whose actions menu is open, exposed as the expanded state of its button.
+    menu_open: Option<String>,
 }
 
 impl KeysPage {
@@ -391,16 +438,43 @@ impl KeysPage {
         let store = KeyStore::global(cx);
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
         store.update(cx, |s, cx| s.reload(cx));
-        Self { store }
+        Self {
+            store,
+            menu_open: None,
+        }
+    }
+
+    /// A monospace value cut to its cell, in full in a tooltip.
+    fn mono_cell(id: SharedString, value: &str, cx: &App) -> impl IntoElement {
+        let full = SharedString::from(value.to_owned());
+        let shown = full.clone();
+        div()
+            .id(id)
+            .font_family(cx.theme().mono_font_family.clone())
+            .text_xs()
+            .truncate()
+            .when(!value.is_empty(), |d| {
+                d.tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+            })
+            .child(shown)
     }
 
     fn badges(key: &KeyView, cx: &App) -> impl IntoElement {
         let danger = cx.theme().danger;
+        let muted = cx.theme().muted_foreground;
         h_flex()
             .w_full()
             .min_w_0()
             .gap_1()
             .flex_wrap()
+            .items_center()
+            .map(|d| {
+                if key.used_by > 0 {
+                    d.child(Tag::secondary().small().child(used_by_text(key.used_by)))
+                } else {
+                    d.child(div().text_xs().text_color(muted).child(used_by_text(0)))
+                }
+            })
             .when(key.key.encrypted, |d| {
                 d.child(
                     Tag::info()
@@ -453,34 +527,30 @@ impl KeysPage {
             })
     }
 
-    fn table(&self, cx: &App) -> impl IntoElement {
-        let mono = cx.theme().mono_font_family.clone();
+    fn table(&self, cx: &Context<Self>) -> impl IntoElement {
         let head =
             |key: &'static str, english: &'static str| TableHead::new().child(t(key, english));
+        let page = cx.entity().downgrade();
         let rows = self.store.read(cx).keys.iter().map(|key| {
             let id = key.key.id.clone();
+            let name = key.key.name.clone();
+            let open = self.menu_open.as_deref() == Some(id.as_str());
+            let page = page.clone();
+            let opened = id.clone();
             TableRow::new()
                 .id(SharedString::from(format!("key-row-{id}")))
-                .child(TableCell::new().child(div().font_semibold().child(key.key.name.clone())))
+                .child(TableCell::new().child(div().font_semibold().child(name.clone())))
                 .child(TableCell::new().child(type_label(key)))
-                .child(
-                    TableCell::new().child(
-                        div()
-                            .font_family(mono.clone())
-                            .text_xs()
-                            .truncate()
-                            .child(key.key.fingerprint.clone()),
-                    ),
-                )
-                .child(
-                    TableCell::new().child(
-                        div()
-                            .font_family(mono.clone())
-                            .text_xs()
-                            .truncate()
-                            .child(key.key.comment.clone()),
-                    ),
-                )
+                .child(TableCell::new().child(Self::mono_cell(
+                    format!("key-fingerprint-{id}").into(),
+                    &key.key.fingerprint,
+                    cx,
+                )))
+                .child(TableCell::new().child(Self::mono_cell(
+                    format!("key-comment-{id}").into(),
+                    &key.key.comment,
+                    cx,
+                )))
                 .child(TableCell::new().child(Self::badges(key, cx)))
                 .child(
                     TableCell::new().text_right().child(
@@ -488,11 +558,17 @@ impl KeysPage {
                             .ghost()
                             .xsmall()
                             .icon(IconName::Ellipsis)
+                            .accessibility_label(tf(
+                                "keys.page.rowMenu",
+                                "Actions for {name}",
+                                &[("name", &name)],
+                            ))
                             .tooltip(tf(
                                 "keys.page.rowMenu",
                                 "Actions for {name}",
-                                &[("name", &key.key.name)],
+                                &[("name", &name)],
                             ))
+                            .aria_expanded(open)
                             .dropdown_menu(move |menu, _, cx| {
                                 let found = KeyStore::global(cx)
                                     .read(cx)
@@ -504,6 +580,12 @@ impl KeysPage {
                                     Some(key) => key_menu(menu, &key),
                                     None => menu,
                                 }
+                            })
+                            .on_open_change(move |is_open, _, cx| {
+                                let _ = page.update(cx, |p, cx| {
+                                    p.menu_open = is_open.then(|| opened.clone());
+                                    cx.notify();
+                                });
                             }),
                     ),
                 )
@@ -528,6 +610,92 @@ impl KeysPage {
             )
             .child(TableBody::new().children(rows))
     }
+
+    /// Unregistered private keys found on this machine, each with an "Import" action. Nothing
+    /// is registered until the user imports it.
+    fn found_section(&self, cx: &App) -> impl IntoElement {
+        let muted = cx.theme().muted_foreground;
+        let head =
+            |key: &'static str, english: &'static str| TableHead::new().child(t(key, english));
+        let rows = self
+            .store
+            .read(cx)
+            .found
+            .iter()
+            .enumerate()
+            .map(|(ix, found)| {
+                let file = validate::base_name(&found.path).to_owned();
+                let status = match (found.in_keys_dir, found.used_by) {
+                    (true, 0) => t("keys.page.found.inKeysFolder", "In the keys folder"),
+                    (_, count) => used_by_text(count),
+                };
+                let key = found.clone();
+                TableRow::new()
+                    .id(SharedString::from(format!("found-key-{ix}")))
+                    .child(TableCell::new().child(Self::mono_cell(
+                        format!("found-key-path-{ix}").into(),
+                        &found.path,
+                        cx,
+                    )))
+                    .child(TableCell::new().child(algorithm_label(found.algorithm, found.bits)))
+                    .child(TableCell::new().child(Self::mono_cell(
+                        format!("found-key-fingerprint-{ix}").into(),
+                        &found.fingerprint,
+                        cx,
+                    )))
+                    .child(TableCell::new().child(div().text_xs().text_color(muted).child(status)))
+                    .child(
+                        TableCell::new().text_right().child(
+                            Button::new(SharedString::from(format!("found-key-import-{ix}")))
+                                .xsmall()
+                                .icon(IconName::FileInput)
+                                .label(t("keys.import.submit", "Import"))
+                                .accessibility_label(tf(
+                                    "keys.page.found.importOne",
+                                    "Import {file}",
+                                    &[("file", &file)],
+                                ))
+                                .on_click(move |_, window, cx| import_found(&key, window, cx)),
+                        ),
+                    )
+            });
+        v_flex()
+            .gap_2()
+            .child(
+                v_flex()
+                    .gap_0p5()
+                    .child(
+                        div()
+                            .text_base()
+                            .font_semibold()
+                            .child(t("keys.page.found.title", "Found on this computer")),
+                    )
+                    .child(div().text_sm().text_color(muted).child(t(
+                        "keys.page.found.text",
+                        "Private keys in the keys folder or used by a host that are not in the list. Import one to deploy it.",
+                    ))),
+            )
+            .child(
+                Table::new()
+                    .small()
+                    .accessibility_label(t("keys.page.found.title", "Found on this computer"))
+                    .child(
+                        TableHeader::new().child(
+                            TableRow::new()
+                                .child(head("keys.page.found.file", "File"))
+                                .child(head("keys.page.columns.type", "Type"))
+                                .child(head("keys.page.columns.fingerprint", "Fingerprint"))
+                                .child(head("keys.page.columns.status", "Status"))
+                                .child(
+                                    TableHead::new()
+                                        .text_right()
+                                        .child(t("keys.page.columns.actions", "Actions")),
+                                ),
+                        ),
+                    )
+                    .child(TableBody::new().children(rows)),
+            )
+    }
 }
 
 impl Render for KeysPage {
@@ -535,37 +703,46 @@ impl Render for KeysPage {
         let muted = cx.theme().muted_foreground;
         let store = self.store.read(cx);
         let has_keys = !store.keys.is_empty();
+        let has_found = !store.found.is_empty();
         let body = if has_keys {
-            self.table(cx).into_any_element()
+            Some(self.table(cx).into_any_element())
         } else if store.loading && !store.loaded {
-            div()
-                .flex()
-                .justify_center()
-                .p_8()
-                .child(Spinner::new())
-                .into_any_element()
+            Some(
+                div()
+                    .flex()
+                    .justify_center()
+                    .p_8()
+                    .child(Spinner::new())
+                    .into_any_element(),
+            )
         } else if let Some(error) = &store.error {
             let reload = self.store.clone();
-            EmptyState::new(t("keys.page.loadError", "SSH keys could not be loaded"))
-                .icon(IconName::TriangleAlert)
-                .description(error_text(error))
-                .child(
-                    Button::new("keys-retry")
-                        .small()
-                        .icon(IconName::RefreshCw)
-                        .label(t("keys.page.retry", "Try again"))
-                        .on_click(move |_, _, cx| reload.update(cx, |s, cx| s.reload(cx))),
-                )
-                .into_any_element()
+            Some(
+                EmptyState::new(t("keys.page.loadError", "SSH keys could not be loaded"))
+                    .icon(IconName::TriangleAlert)
+                    .description(error_text(error))
+                    .child(
+                        Button::new("keys-retry")
+                            .small()
+                            .icon(IconName::RefreshCw)
+                            .label(t("keys.page.retry", "Try again"))
+                            .on_click(move |_, _, cx| reload.update(cx, |s, cx| s.reload(cx))),
+                    )
+                    .into_any_element(),
+            )
+        } else if has_found {
+            None
         } else {
-            EmptyState::new(t("keys.page.empty.title", "No SSH keys yet"))
-                .icon(IconName::KeyRound)
-                .description(t(
-                    "keys.page.empty.text",
-                    "Generate a new Ed25519 key, or import a private key you already have.",
-                ))
-                .children(action_buttons())
-                .into_any_element()
+            Some(
+                EmptyState::new(t("keys.page.empty.title", "No SSH keys yet"))
+                    .icon(IconName::KeyRound)
+                    .description(t(
+                        "keys.page.empty.text",
+                        "Generate a new Ed25519 key, or import a private key you already have.",
+                    ))
+                    .children(action_buttons())
+                    .into_any_element(),
+            )
         };
         div().id("keys-page").size_full().overflow_y_scrollbar().child(
             v_flex()
@@ -590,11 +767,12 @@ impl Render for KeysPage {
                                     "Generate or import private keys, then deploy their public key to a host. Private keys never leave this machine.",
                                 ))),
                         )
-                        .when(has_keys, |d| {
+                        .when(has_keys || has_found, |d| {
                             d.child(h_flex().gap_2().children(action_buttons()))
                         }),
                 )
-                .child(body),
+                .children(body)
+                .when(has_found, |d| d.child(self.found_section(cx))),
         )
     }
 }

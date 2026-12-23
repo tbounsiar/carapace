@@ -22,7 +22,8 @@
     "menu": {
       "copy": "Copier la clé publique",
       "deploy": "Déployer sur un hôte…",
-      "forget": "Oublier la phrase secrète"
+      "forget": "Oublier la phrase secrète",
+      "copyFingerprint": "Copier l’empreinte"
     },
     "loadError": "Impossible de charger les clés SSH",
     "retry": "Réessayer",
@@ -30,6 +31,17 @@
     "empty": {
       "title": "Aucune clé SSH pour l’instant",
       "text": "Générez une nouvelle clé Ed25519 ou importez une clé privée que vous possédez déjà."
+    },
+    "status": {
+      "unused": "Utilisée par aucun hôte",
+      "usedBy": "{count, plural, one {Utilisée par # hôte} other {Utilisée par # hôtes}}"
+    },
+    "found": {
+      "title": "Trouvées sur cet ordinateur",
+      "text": "Clés privées du dossier des clés ou utilisées par un hôte qui ne sont pas dans la liste. Importez-en une pour la déployer.",
+      "file": "Fichier",
+      "inKeysFolder": "Dans le dossier des clés",
+      "importOne": "Importer {file}"
     }
   },
   "actions": {
@@ -52,7 +64,8 @@
     "deployedText": "Clé ajoutée à authorized_keys sur {host}",
     "nothingToDo": "Rien à faire",
     "presentText": "Clé déjà présente sur {host}",
-    "hostNotUpdated": "Hôte non mis à jour"
+    "hostNotUpdated": "Hôte non mis à jour",
+    "fingerprintCopied": "Empreinte copiée"
   },
   "fields": {
     "name": "Nom",

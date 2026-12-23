@@ -105,6 +105,8 @@ pub struct Shell {
     global_variables: Entity<crate::manage::GlobalVariablesPage>,
     edited_files: Entity<crate::external::EditedFilesPage>,
     project: Option<Entity<crate::manage::ProjectPage>>,
+    /// Pages of other projects left with unsaved variables, reused when they show again.
+    kept_projects: Vec<Entity<crate::manage::ProjectPage>>,
     collection: Option<Entity<home::HomePage>>,
     keys: Entity<crate::keys::KeysPage>,
     /// Takes the focus when Settings opens, so Escape reaches it.
@@ -119,7 +121,14 @@ impl Shell {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let model = AppModel::global(cx);
         let workspace = Workspace::global(cx);
-        cx.observe(&model, |_, _, cx| cx.notify()).detach();
+        cx.observe(&model, |this: &mut Self, model, cx| {
+            // A deleted project's unsaved variables have nowhere to go.
+            let model = model.read(cx);
+            this.kept_projects
+                .retain(|p| model.project(p.read(cx).project_id()).is_some());
+            cx.notify();
+        })
+        .detach();
         cx.observe(&workspace, |_, _, cx| cx.notify()).detach();
         // Following the system appearance needs the window: Windows reports it per window.
         crate::editor::guard_quit(window, cx);
@@ -134,6 +143,7 @@ impl Shell {
             global_variables: cx.new(|cx| crate::manage::GlobalVariablesPage::new(window, cx)),
             edited_files: cx.new(crate::external::EditedFilesPage::new),
             project: None,
+            kept_projects: Vec::new(),
             collection: None,
             keys: cx.new(crate::keys::KeysPage::new),
             settings_focus: cx.focus_handle(),
@@ -239,6 +249,21 @@ impl Shell {
         {
             return page.clone();
         }
+        if let Some(old) = self.project.take()
+            && old.read(cx).is_dirty(cx)
+        {
+            self.kept_projects.push(old);
+        }
+        self.kept_projects.retain(|p| p.read(cx).is_dirty(cx));
+        if let Some(i) = self
+            .kept_projects
+            .iter()
+            .position(|p| p.read(cx).project_id() == id)
+        {
+            let page = self.kept_projects.remove(i);
+            self.project = Some(page.clone());
+            return page;
+        }
         let hosts =
             cx.new(|cx| home::HomePage::new(home::Mode::ProjectHosts(id.clone()), window, cx));
         let requests =
@@ -312,5 +337,80 @@ impl Render for Shell {
             .text_color(theme.foreground)
             .child(self.title_bar.clone())
             .child(main)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use gpui_kit::{TestAppContext, VisualTestContext};
+
+    use super::Shell;
+    use crate::backend::Backend;
+    use crate::model::AppModel;
+
+    fn wait(cx: &mut VisualTestContext, done: impl Fn(&mut VisualTestContext) -> bool) {
+        for _ in 0..500 {
+            cx.run_until_parked();
+            if done(cx) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("timed out");
+    }
+
+    #[gpui_kit::test]
+    fn a_project_with_unsaved_variables_is_kept_until_deleted(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = tempfile::tempdir().unwrap();
+        let (backend, _memory) = Backend::for_tests(dir.path().to_path_buf());
+        let shop = backend.store.create_project("Shop").unwrap();
+        let blog = backend.store.create_project("Blog").unwrap();
+        let store = backend.store.clone();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_reduce_motion(true);
+            cx.set_global(backend);
+            crate::settings::init(cx);
+            crate::theme::init(cx);
+            crate::model::init(cx);
+            crate::connect::init(cx);
+            crate::shell::init(cx);
+            crate::terminal::init(cx);
+            crate::files::init(cx);
+            crate::http::init(cx);
+            crate::editor::init(cx);
+        });
+        let (shell, cx) = cx.add_window_view(Shell::new);
+        wait(cx, |cx| {
+            cx.read(|cx| AppModel::global(cx).read(cx).project(&blog.id).is_some())
+        });
+        let page = |id: &str, cx: &mut VisualTestContext| {
+            let id = id.to_owned();
+            cx.update(|window, cx| shell.update(cx, |s, cx| s.project_page(id, window, cx)))
+        };
+
+        let first = page(&shop.id, cx);
+        let editor =
+            cx.update(|window, cx| first.update(cx, |p, cx| p.editor_for_tests(window, cx)));
+        wait(cx, |cx| !editor.read_with(cx, |e, _| e.is_loading()));
+        cx.update(|window, cx| {
+            editor.update(cx, |e, cx| e.add_named_for_tests("region", window, cx))
+        });
+        page(&blog.id, cx);
+        assert_eq!(page(&shop.id, cx), first, "kept with its unsaved edits");
+        page(&blog.id, cx);
+        shell.read_with(cx, |s, _| assert_eq!(s.kept_projects.len(), 1));
+        drop((first, editor));
+
+        store.delete_project(&shop.id).unwrap();
+        cx.update(|_, cx| AppModel::global(cx).update(cx, |m, cx| m.reload(cx)));
+        wait(cx, |cx| {
+            cx.read(|cx| AppModel::global(cx).read(cx).project(&shop.id).is_none())
+        });
+        shell.read_with(cx, |s, _| assert!(s.kept_projects.is_empty()));
+        cx.read(|cx| assert!(crate::manage::variables::OpenEditors::dirty(cx).is_empty()));
     }
 }

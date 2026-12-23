@@ -2,13 +2,15 @@
 //! file state. Reloaded after every key action.
 
 use carapace_core::error::CommandError;
-use carapace_core::key_edit::{self, KeyView};
+use carapace_core::key_edit::{self, FoundKey, KeyView};
 use gpui_kit::{App, AppContext as _, Context, Entity, Global};
 
 use crate::backend::BackendExt;
 
 pub struct KeyStore {
     pub keys: Vec<KeyView>,
+    /// Unregistered private keys of the keys folder or of hosts, offered for import.
+    pub found: Vec<FoundKey>,
     /// Set when the last load failed, so an empty list is not shown as "no keys".
     pub error: Option<CommandError>,
     pub loading: bool,
@@ -27,6 +29,7 @@ impl KeyStore {
         }
         let store = cx.new(|_| KeyStore {
             keys: Vec::new(),
+            found: Vec::new(),
             error: None,
             loading: false,
             loaded: false,
@@ -43,7 +46,17 @@ impl KeyStore {
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         let backend = cx.backend();
         let (store, secrets) = (backend.store.clone(), backend.secrets.clone());
-        let read = backend.blocking(move || key_edit::list(&store, &secrets));
+        let read = backend.blocking(move || {
+            // A failed scan only hides the suggestions; the list itself is what must load.
+            key_edit::list(&store, &secrets).map(|keys| {
+                let found = key_edit::found(&store).unwrap_or_else(|e| {
+                    // The code only: the message may name a path.
+                    log::warn!("keys folder scan failed: {}", e.code);
+                    Vec::new()
+                });
+                (keys, found)
+            })
+        });
         self.loading = true;
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -56,8 +69,9 @@ impl KeyStore {
             let _ = this.update(cx, |s, cx| {
                 s.loading = false;
                 match result {
-                    Ok(keys) => {
+                    Ok((keys, found)) => {
                         s.keys = keys;
+                        s.found = found;
                         s.error = None;
                         s.loaded = true;
                     }

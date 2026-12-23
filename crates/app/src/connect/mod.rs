@@ -24,21 +24,23 @@ use futures::stream::FuturesUnordered;
 use futures::{FutureExt as _, StreamExt as _};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::notification::Notification;
-use gpui_kit::{App, AsyncWindowContext, Entity, SharedString, Task, Window};
+use gpui_kit::{App, AsyncApp, AsyncWindowContext, Entity, SharedString, Task, Window};
 
 use crate::backend::BackendExt;
 use crate::i18n::t;
 use crate::model::AppModel;
 use crate::ui::DotStatus;
-use dialogs::ChangedKey;
+use dialogs::{ChangedKey, SecretAsk};
 use prompts::Next;
+use registry::SharedFlow;
 
 pub use dialogs::{HostKeyQuestion, ask_test_host_key, ask_test_secret};
 pub use registry::{ConnState, ConnectionStatus, Connections, init};
 
 /// Connects `host_id` under `environment_id` (none: no environment), or returns the open
 /// connection. Prompts the user when the core asks. A prompt the user closes ends with
-/// `cancelled`.
+/// `cancelled`. A connect already under way for the same connection is joined, not repeated.
+/// The flow stops once every caller dropped its task.
 pub fn connect(
     host_id: String,
     environment_id: Option<String>,
@@ -47,13 +49,21 @@ pub fn connect(
 ) -> Task<Result<ConnectionInfo, CommandError>> {
     let connections = Connections::global(cx);
     let id = connection_id(&host_id, environment_id.as_deref());
-    let began = std::time::Instant::now();
-    if let Some(c) = &connections {
-        c.update(cx, |c, cx| {
-            c.update_registry(cx, |r| r.start(&host_id, environment_id.as_deref()))
-        });
+    if let Some(flow) = connections.as_ref().and_then(|c| c.read(cx).running(&id)) {
+        return cx.spawn(async move |_| flow.await);
     }
-    window.spawn(cx, async move |cx| {
+    // Rows the user stops after this point are not started at connect.
+    let began = std::time::Instant::now();
+    let started = connections.clone().map(|c| {
+        let token = c.update(cx, |c, cx| c.begin(&host_id, environment_id.as_deref(), cx));
+        (c, token)
+    });
+    let mut unfinished = Unfinished {
+        connect: started.clone().map(|(c, token)| (c, id.clone(), token)),
+        cx: cx.to_async(),
+    };
+    let tracked = id.clone();
+    let task = window.spawn(cx, async move |cx| {
         let flow = Flow {
             host_id,
             environment_id,
@@ -61,15 +71,11 @@ pub fn connect(
             connections,
         };
         let result = flow.run(cx).await;
-        // Only a connection this call opened starts its tunnels: one already open has them.
+        // Only a connection this flow opened starts its tunnels: one already open has them.
+        // Callers that join a running flow share its result and never start them again.
         let fresh = matches!(result, Ok((_, true)));
         let result = result.map(|(info, _)| info);
-        let state = if result.is_ok() {
-            ConnState::Connected
-        } else {
-            ConnState::Failed
-        };
-        flow.set_state(state, cx);
+        unfinished.end(final_state(&result), cx);
         if let Ok(info) = &result {
             // Changes saved while the host was unreachable go up now.
             let conn = info.connection_id.clone();
@@ -86,7 +92,49 @@ pub fn connect(
             }
         }
         result
-    })
+    });
+    let flow: SharedFlow = task.boxed_local().shared();
+    if let Some((c, token)) = started {
+        c.update(cx, |c, _| c.track(tracked, token, &flow));
+    }
+    cx.spawn(async move |_| flow.await)
+}
+
+/// The state a connect leaves: idle when the user closed one of its prompts.
+fn final_state(result: &Result<ConnectionInfo, CommandError>) -> ConnState {
+    match result {
+        Ok(_) => ConnState::Connected,
+        Err(err) if err.code == cancelled().code => ConnState::Idle,
+        Err(_) => ConnState::Failed,
+    }
+}
+
+/// A connect that has not ended yet. Dropped unended (every caller dropped its task while a
+/// prompt was open), it puts the connection back to idle so no screen keeps showing it busy.
+struct Unfinished {
+    connect: Option<(Entity<Connections>, String, u64)>,
+    cx: AsyncApp,
+}
+
+impl Unfinished {
+    fn end(&mut self, state: ConnState, cx: &mut AsyncWindowContext) {
+        if let Some((connections, id, token)) = self.connect.take() {
+            connections.update(cx, |c, cx| c.finish(&id, token, state, cx));
+        }
+    }
+}
+
+impl Drop for Unfinished {
+    fn drop(&mut self) {
+        // The drop may run inside an update of the app: the reset waits for the next turn.
+        if let Some((connections, id, token)) = self.connect.take() {
+            self.cx
+                .spawn(async move |cx| {
+                    connections.update(cx, |c, cx| c.finish(&id, token, ConnState::Idle, cx));
+                })
+                .detach();
+        }
+    }
 }
 
 /// Closes the connection of `host_id` under `environment_id`, with its terminals and panes.
@@ -214,6 +262,21 @@ impl Flow {
         &self,
         cx: &mut AsyncWindowContext,
     ) -> Result<(ConnectionInfo, bool), CommandError> {
+        let mut asking: Option<SecretAsk> = None;
+        let result = self.run_asking(&mut asking, cx).await;
+        if let Some(ask) = asking {
+            let _ = cx.update(|window, cx| ask.close(window, cx));
+        }
+        result
+    }
+
+    /// The connect loop. A credential prompt stays open in `asking` while its secret is tried,
+    /// so a refusal shows in the same dialog.
+    async fn run_asking(
+        &self,
+        asking: &mut Option<SecretAsk>,
+        cx: &mut AsyncWindowContext,
+    ) -> Result<(ConnectionInfo, bool), CommandError> {
         let mut credential: Option<Credential> = None;
         loop {
             let Attempt { result, changed } = self.attempt(credential.take(), cx).await?;
@@ -229,27 +292,48 @@ impl Flow {
                         .map(|h| h.auth.clone())
                 })
                 .map_err(|_| cancelled())?;
-            match prompts::after_failure(auth.as_ref(), err.code, changed.is_some()) {
+            let next = prompts::after_failure(auth.as_ref(), err.code, changed.is_some());
+            let reuse = match (&next, asking.as_ref()) {
+                (Next::Ask(prompt), Some(ask)) => ask.kind() == prompt.kind,
+                _ => false,
+            };
+            if !reuse && let Some(ask) = asking.take() {
+                let _ = cx.update(|window, cx| ask.close(window, cx));
+            }
+            match next {
                 Next::ConfirmReplace => {
                     let Some(changed) = changed else {
                         return Err(err);
                     };
+                    self.set_state(ConnState::AwaitingHostKey, cx);
                     if !self.replace_key(changed, cx).await? {
                         return Err(err);
                     }
                     self.set_state(ConnState::Connecting, cx);
                 }
                 Next::Ask(prompt) => {
-                    let subject = self.subject(prompt.kind, cx).await?;
-                    let pending = cx
-                        .update(|window, cx| dialogs::ask_secret(prompt, subject, window, cx))
-                        .map_err(|_| cancelled())?;
-                    match pending.answer.await {
-                        Ok(Some(typed)) => {
+                    let ask = match asking {
+                        Some(ask) => {
+                            cx.update(|window, cx| ask.refused(window, cx))
+                                .map_err(|_| cancelled())?;
+                            ask
+                        }
+                        None => {
+                            let subject = self.subject(prompt.kind, cx).await?;
+                            let opened = cx
+                                .update(|window, cx| {
+                                    dialogs::ask_secret(prompt, subject, window, cx)
+                                })
+                                .map_err(|_| cancelled())?;
+                            asking.insert(opened)
+                        }
+                    };
+                    match ask.next().await {
+                        Some(typed) => {
                             self.set_state(ConnState::Connecting, cx);
                             credential = Some(typed);
                         }
-                        _ => return Err(cancelled()),
+                        None => return Err(cancelled()),
                     }
                 }
                 Next::Notify => {
