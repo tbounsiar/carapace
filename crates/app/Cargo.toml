@@ -32,6 +32,7 @@ tokio = { version = "1.54.1", features = ["rt-multi-thread", "sync", "time"] }
 [dev-dependencies]
 carapace-core = { path = "../core", features = ["test-support"] }
 gpui-kit = { version = "1.0.0", features = ["test-support"] }
+rustc-hash = "2.1"
 tempfile = "3.27.0"
 
 [features]

@@ -171,7 +171,7 @@ mod tests {
         TestAppContext, Window, div,
     };
 
-    use crate::backend::Backend;
+    use crate::backend::{Backend, BackendExt as _};
     use crate::model::AppModel;
     use crate::shell::Shell;
     use crate::shell::workspace::{TabInfo, TabItem, Workspace};
@@ -357,9 +357,29 @@ mod tests {
             "{keys:?}"
         );
         assert_ne!(keys[0], keys[1]);
+        let new_focus = cx
+            .read(|cx| Workspace::global(cx).read(cx).tabs[1].focus_target(cx))
+            .expect("a terminal has a focus target");
         assert!(
-            !focused(&terminal_focus, window, cx),
+            focused(&new_focus, window, cx),
             "the new terminal has the focus"
         );
+        assert!(!focused(&terminal_focus, window, cx));
+
+        // Once its host is deleted, "+" and the shortcut open nothing.
+        cx.update(|cx| {
+            cx.backend().store.delete_host(&host.id).unwrap();
+            AppModel::global(cx).update(cx, |m, cx| m.reload(cx));
+        });
+        settle(cx, |cx| {
+            cx.read(|cx| AppModel::global(cx).read(cx).host(&host.id).is_none())
+        });
+        let opened = cx
+            .update_window(window, |_, window, cx| {
+                crate::terminal::open_on_active_host(window, cx)
+            })
+            .unwrap();
+        assert!(!opened);
+        assert_eq!(tab_keys(cx).len(), 3);
     }
 }
