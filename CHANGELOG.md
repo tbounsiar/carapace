@@ -22,6 +22,8 @@
 - Files: a transfer saved with **Keep both** shows its final name (`a (1).txt`) in the transfer list, and **Show in pane** selects that file.
 - Files: a pane shows a spinner with "Loading…" or "Deleting…" while it works. Delete during a deletion says to wait instead of doing nothing.
 - Files: when the folder a pane last showed cannot be opened, the pane says so above the home folder it shows instead.
+- Home: when the configuration cannot be read, the reason starts with a capital like other error messages.
+- Dashboards: the Hosts or Requests filter with an empty search says "No hosts yet" or "No requests yet" when there are none, instead of "Nothing matches".
 
 ## 0.4.0 (2026-12-18)
 

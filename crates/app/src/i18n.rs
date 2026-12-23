@@ -393,6 +393,10 @@ mod tests {
                 }
                 let source = std::fs::read_to_string(&path).unwrap();
                 for (key, english) in call_sites(&source) {
+                    let Some(english) = english else {
+                        wrong.push(format!("{}: {key} is not a plain literal", path.display()));
+                        continue;
+                    };
                     match en.get(key) {
                         None => wrong.push(format!("{}: {key} is missing", path.display())),
                         Some(text) if *text != english => {
@@ -406,29 +410,75 @@ mod tests {
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
-    /// `(key, english)` of every `t("key", "english"` and `tf("key", "english"` in `source`.
-    fn call_sites(source: &str) -> Vec<(&str, String)> {
+    /// `(key, english)` of every `t("key", "english"` and `tf("key", "english"` in `source`,
+    /// including calls rustfmt wrapped over several lines. `english` is `None` when it is not a
+    /// plain string literal this test can read (a raw string, an unknown escape).
+    fn call_sites(source: &str) -> Vec<(&str, Option<String>)> {
         let mut out = Vec::new();
-        for (at, _) in source.match_indices("t(\"") {
-            let rest = &source[at + 3..];
+        for (at, _) in source.match_indices('(') {
+            let name = source[..at]
+                .rsplit(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .next()
+                .unwrap_or_default();
+            if name != "t" && name != "tf" {
+                continue;
+            }
+            let Some(rest) = source[at + 1..].trim_start().strip_prefix('"') else {
+                continue;
+            };
             let Some(end) = rest.find('"') else { continue };
             let key = &rest[..end];
-            let after = rest[end + 1..].trim_start();
-            let Some(after) = after.strip_prefix(',') else {
+            let is_key = key.contains('.')
+                && key
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '.' | '_' | '-'));
+            if !is_key {
                 continue;
-            };
-            let Some(after) = after.trim_start().strip_prefix('"') else {
-                continue;
-            };
-            let Ok(english) = serde_json::from_str::<String>(&format!("\"{}\"", literal(after)))
-            else {
-                continue;
-            };
-            if key.contains('.') {
-                out.push((key, english));
             }
+            let Some(after) = rest[end + 1..].trim_start().strip_prefix(',') else {
+                continue;
+            };
+            let english = after
+                .trim_start()
+                .strip_prefix('"')
+                .and_then(|after| unescape(literal(after)));
+            out.push((key, english));
         }
         out
+    }
+
+    #[test]
+    fn call_sites_finds_wrapped_calls() {
+        // Written with `T`/`TF` so the catalog check above, which scans this file, skips it.
+        let source = r#"
+            let a = T("one.k", "One");
+            let b = TF(
+                "two.k",
+                "Two {n}",
+                &[("n", n)],
+            );
+            let c = i18n::T(
+                "three.k", "Three");
+            let d = TF("four.k", "Line\u{a0}one \
+                            two\n\"quoted\"");
+            let e = T("five.k", r"raw");
+            let g = T("six.k", "bad \q escape");
+            let h = format("not.a.call", "No");
+            let f = sT("not.mine", "No");
+        "#
+        .replace("TF(", "tf(")
+        .replace("T(", "t(");
+        assert_eq!(
+            call_sites(&source),
+            vec![
+                ("one.k", Some("One".to_string())),
+                ("two.k", Some("Two {n}".to_string())),
+                ("three.k", Some("Three".to_string())),
+                ("four.k", Some("Line\u{a0}one two\n\"quoted\"".to_string())),
+                ("five.k", None),
+                ("six.k", None),
+            ]
+        );
     }
 
     /// The body of the string literal `s` starts inside (up to its closing quote).
@@ -442,5 +492,36 @@ mod tests {
             }
         }
         s
+    }
+
+    /// The text of a Rust string literal body, `None` for an escape it does not know.
+    fn unescape(body: &str) -> Option<String> {
+        let mut out = String::new();
+        let mut chars = body.chars().peekable();
+        while let Some(c) = chars.next() {
+            if c != '\\' {
+                out.push(c);
+                continue;
+            }
+            match chars.next()? {
+                'n' => out.push('\n'),
+                'r' => out.push('\r'),
+                't' => out.push('\t'),
+                '0' => out.push('\0'),
+                c @ ('\\' | '"' | '\'') => out.push(c),
+                '\n' | '\r' => while chars.next_if(|c| c.is_whitespace()).is_some() {},
+                'x' => {
+                    let hex: String = chars.by_ref().take(2).collect();
+                    out.push(char::from(u8::from_str_radix(&hex, 16).ok()?));
+                }
+                'u' => {
+                    chars.next_if_eq(&'{')?;
+                    let hex: String = chars.by_ref().take_while(|c| *c != '}').collect();
+                    out.push(char::from_u32(u32::from_str_radix(&hex, 16).ok()?)?);
+                }
+                _ => return None,
+            }
+        }
+        Some(out)
     }
 }

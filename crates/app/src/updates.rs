@@ -101,7 +101,7 @@ fn notice(info: UpdateInfo, cx: &mut App) {
     ))
     .title(tf(
         "updates.notice.availableTitle",
-        "Carapace {version} is available",
+        "Carapace\u{a0}{version} is available",
         &[("version", &version)],
     ))
     .action(move |_, _, _| {
@@ -405,22 +405,22 @@ pub fn open_dialog(info: UpdateInfo, window: &mut Window, cx: &mut App) {
         let title = match phase {
             Phase::Downloading(_) => tf(
                 "updates.notice.downloadingTitle",
-                "Downloading Carapace {version}",
+                "Downloading Carapace\u{a0}{version}",
                 &[("version", &version)],
             ),
             Phase::Ready => tf(
                 "updates.notice.readyTitle",
-                "Carapace {version} is ready to install",
+                "Carapace\u{a0}{version} is ready to install",
                 &[("version", &version)],
             ),
             Phase::Installing => tf(
                 "updates.notice.installingTitle",
-                "Installing Carapace {version}…",
+                "Installing Carapace\u{a0}{version}…",
                 &[("version", &version)],
             ),
             _ => tf(
                 "updates.notice.availableTitle",
-                "Carapace {version} is available",
+                "Carapace\u{a0}{version} is available",
                 &[("version", &version)],
             ),
         };
@@ -625,7 +625,7 @@ pub fn settings_group() -> SettingGroup {
                         .primary()
                         .label(tf(
                             "updates.notice.availableTitle",
-                            "Carapace {version} is available",
+                            "Carapace\u{a0}{version} is available",
                             &[("version", &found.version)],
                         ))
                         .on_click(move |_, window, cx| open_dialog(found.clone(), window, cx)),
