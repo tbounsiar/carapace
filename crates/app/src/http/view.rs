@@ -8,6 +8,7 @@ use carapace_core::config::model::{
     RequestSettings, Row,
 };
 use carapace_core::error::CommandError;
+use carapace_core::http::format::{self as pretty, Refusal, TextFormat};
 use carapace_core::http::requests::{self, Preview};
 use carapace_core::http::{self, HttpResult};
 use gpui_kit::component::input::{EditorState, InputEvent, InputState};
@@ -128,7 +129,14 @@ pub struct RequestView {
     pub(super) response_tab: ResponseTab,
     pub(super) phase: Phase,
     pub(super) pretty: bool,
+    /// The response's formatted body, keyed by response id; `None` inside when it does not
+    /// format. Formatting runs off the UI thread.
+    pretty_body: Option<(String, Option<String>)>,
+    format_task: Task<()>,
     pub(super) response_body: Entity<EditorState>,
+    /// The format a Format click on the Text body could not parse; cleared on the next edit.
+    pub(super) format_failed: Option<(TextFormat, Refusal)>,
+    body_format_task: Task<()>,
     pub(super) saving: bool,
     pub(super) save_error: Option<SharedString>,
     pub(super) saved_once: bool,
@@ -244,13 +252,15 @@ impl RequestView {
                     cx.subscribe(input, |this: &mut Self, _, event: &InputEvent, cx| {
                         if let InputEvent::Change = event {
                             this.save_error = None;
+                            this.format_failed = None;
                             cx.notify();
                         }
                     })
                 })
                 .collect();
-        watch.push(cx.subscribe(&body_text, |_, _, event: &InputEvent, cx| {
+        watch.push(cx.subscribe(&body_text, |this, _, event: &InputEvent, cx| {
             if let InputEvent::Change = event {
+                this.format_failed = None;
                 cx.notify();
             }
         }));
@@ -310,7 +320,11 @@ impl RequestView {
             response_tab: ResponseTab::Body,
             phase: Phase::Idle,
             pretty: true,
+            pretty_body: None,
+            format_task: Task::ready(()),
             response_body,
+            format_failed: None,
+            body_format_task: Task::ready(()),
             saving: false,
             save_error: None,
             saved_once: false,
@@ -473,6 +487,7 @@ impl RequestView {
 
     pub fn set_body_kind(&mut self, kind: BodyKind, cx: &mut Context<Self>) {
         self.body_kind = kind;
+        self.format_failed = None;
         cx.notify();
     }
 
@@ -492,33 +507,68 @@ impl RequestView {
         cx.notify();
     }
 
-    /// Formats a JSON body; references stay where they were.
-    pub fn format_body(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.body_text.read(cx).value().to_string();
-        if let Some(pretty) = format::format_json_template(&text) {
-            self.body_text
-                .update(cx, |editor, cx| editor.set_value(pretty, window, cx));
-            cx.notify();
+    /// The format the Text body is in: its content type, or the text itself when that is
+    /// blank or `text/plain` (the default, often left as is when pasting JSON or XML).
+    pub(super) fn raw_body_format(&self, cx: &App) -> Option<TextFormat> {
+        let content_type = self.content_type.read(cx).value();
+        let essence = content_type.split(';').next().unwrap_or("").trim();
+        if essence.is_empty() || essence.eq_ignore_ascii_case("text/plain") {
+            pretty::sniff(&self.body_text.read(cx).value())
+        } else {
+            pretty::from_content_type(&content_type)
         }
     }
 
-    /// The body text of the response as the code view shows it.
+    /// Formats a JSON or Text body; references stay where they were. A Text body that does
+    /// cannot be formatted is left as typed and `format_failed` says why.
+    pub fn format_body(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let format = match self.body_kind {
+            BodyKind::Json => TextFormat::Json,
+            BodyKind::Raw => match self.raw_body_format(cx) {
+                Some(f) if f.editable() => f,
+                _ => return,
+            },
+            _ => return,
+        };
+        let text = self.body_text.read(cx).value().to_string();
+        let source = text.clone();
+        let formatting = cx
+            .background_executor()
+            .spawn(async move { pretty::format_template(format, &source) });
+        self.body_format_task = cx.spawn_in(window, async move |this, cx| {
+            let formatted = formatting.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                // Typed over while it ran: the result no longer fits the text.
+                if this.body_text.read(cx).value() != text.as_str() {
+                    return;
+                }
+                match formatted {
+                    Ok(formatted) => {
+                        this.body_text
+                            .update(cx, |editor, cx| editor.set_value(formatted, window, cx));
+                        this.format_failed = None;
+                    }
+                    Err(refusal) => this.format_failed = Some((format, refusal)),
+                }
+                cx.notify();
+            });
+        });
+    }
+
+    /// The body text of the response as the code view shows it: formatted once Pretty is on
+    /// and the formatter has finished, as received otherwise.
     pub fn shown_body(&self) -> Option<String> {
         let Phase::Done(result) = &self.phase else {
             return None;
         };
-        let http::BodyView::Text {
-            text, content_type, ..
-        } = &result.body
-        else {
+        let http::BodyView::Text { text, .. } = &result.body else {
             return None;
         };
         if self.pretty
-            && (format::is_json(content_type.as_deref())
-                || text.trim_start().starts_with(['{', '[']))
-            && let Some(pretty) = format::pretty_json(text)
+            && let Some((id, Some(formatted))) = &self.pretty_body
+            && *id == result.response_id
         {
-            return Some(pretty);
+            return Some(formatted.clone());
         }
         Some(text.clone())
     }
@@ -527,6 +577,44 @@ impl RequestView {
         let text = self.shown_body().unwrap_or_default();
         self.response_body
             .update(cx, |editor, cx| editor.set_value(text, window, cx));
+        if !self.pretty {
+            return;
+        }
+        let Phase::Done(result) = &self.phase else {
+            self.format_task = Task::ready(());
+            return;
+        };
+        let http::BodyView::Text {
+            text, content_type, ..
+        } = &result.body
+        else {
+            self.format_task = Task::ready(());
+            return;
+        };
+        if self
+            .pretty_body
+            .as_ref()
+            .is_some_and(|(id, _)| *id == result.response_id)
+        {
+            return;
+        }
+        self.format_task = Task::ready(());
+        let Some(format) = pretty::detect(content_type.as_deref(), text) else {
+            return;
+        };
+        let id = result.response_id.clone();
+        let text = text.clone();
+        let formatting = cx
+            .background_executor()
+            .spawn(async move { pretty::pretty(format, &text) });
+        self.format_task = cx.spawn_in(window, async move |this, cx| {
+            let formatted = formatting.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.pretty_body = Some((id, formatted));
+                this.show_body(window, cx);
+                cx.notify();
+            });
+        });
     }
 
     pub fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {

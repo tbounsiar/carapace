@@ -5,6 +5,7 @@ mod body;
 mod build;
 mod client;
 mod error;
+pub mod format;
 pub mod import;
 mod redact;
 pub mod requests;

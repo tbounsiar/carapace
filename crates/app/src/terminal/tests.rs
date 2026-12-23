@@ -6,9 +6,11 @@ use futures::channel::mpsc;
 use gpui_kit::base::Root;
 use gpui_kit::test::{TestInput, TestWindowExt as _};
 use gpui_kit::{
-    AppContext as _, Bounds, ElementInputHandler, Entity, KeyBinding, TestAppContext, WindowHandle,
-    point, px, size,
+    AppContext as _, Bounds, DummyKeyboardMapper, ElementInputHandler, Entity, KeyBinding,
+    KeybindingKeystroke, Keystroke, OperatingSystem, PlatformKeyboardMapper, TestAppContext,
+    WindowHandle, point, px, size,
 };
+use rustc_hash::FxHashMap;
 
 use super::view::{Phase, TerminalView};
 use crate::shell::workspace::TabItem as _;
@@ -352,18 +354,87 @@ fn new_terminal_shortcut_reaches_the_app_not_the_shell(cx: &mut TestAppContext) 
     assert!(sent(&f, cx).is_empty());
 }
 
-#[gpui_kit::test]
-fn zoom_reset_is_also_bound_by_key_position(cx: &mut TestAppContext) {
-    let bindings = cx.update(|cx| super::positional_bindings(cx));
+/// A layout whose 0 key types `à`, as GPUI's macOS table has it for AZERTY. Like GPUI's
+/// mappers, it maps only when asked to use key equivalents.
+struct AzertyMapper;
+
+impl PlatformKeyboardMapper for AzertyMapper {
+    fn map_key_equivalent(&self, mut stroke: Keystroke, equivalents: bool) -> KeybindingKeystroke {
+        if equivalents && stroke.key == "0" {
+            stroke.key = "à".into();
+        }
+        KeybindingKeystroke::from_keystroke(stroke)
+    }
+
+    fn get_key_equivalents(&self) -> Option<&FxHashMap<char, char>> {
+        None
+    }
+}
+
+fn host_os() -> OperatingSystem {
     if cfg!(target_os = "macos") {
-        assert!(bindings.is_empty());
+        OperatingSystem::Mac
+    } else if cfg!(target_os = "windows") {
+        OperatingSystem::Windows
+    } else {
+        OperatingSystem::Linux
+    }
+}
+
+fn unparsed(strokes: Vec<(&'static str, bool, KeybindingKeystroke)>) -> Vec<String> {
+    strokes
+        .iter()
+        .map(|(_, _, k)| k.inner().unparse(host_os()))
+        .collect()
+}
+
+#[test]
+fn zoom_reset_follows_the_key_position_on_azerty() {
+    let reset = if cfg!(target_os = "macos") {
+        "cmd-à"
+    } else {
+        "ctrl-à"
+    };
+    assert_eq!(
+        unparsed(super::positional_keystrokes(&AzertyMapper, host_os())),
+        [reset]
+    );
+}
+
+#[test]
+fn zoom_reset_adds_no_binding_where_the_0_key_types_0() {
+    let expected: &[&str] = if cfg!(any(target_os = "macos", target_os = "windows")) {
+        &[]
+    } else {
+        // GPUI on Linux does not map keys: the AZERTY 0 key is bound by its character.
+        &["ctrl-à"]
+    };
+    assert_eq!(
+        unparsed(super::positional_keystrokes(
+            &DummyKeyboardMapper,
+            host_os()
+        )),
+        expected
+    );
+}
+
+#[gpui_kit::test]
+fn positional_zoom_reset_is_bound_once_and_resets_the_zoom(cx: &mut TestAppContext) {
+    use carapace_core::config::DEFAULT_FONT_SIZE;
+    let f = open(cx);
+    let count =
+        |cx: &mut TestAppContext| cx.update(|cx| cx.key_bindings().borrow().bindings().count());
+    let before = count(cx);
+    // What a keyboard layout change runs: nothing new to bind for the same layout.
+    cx.update(super::bind_positional);
+    assert_eq!(count(cx), before);
+    if cfg!(any(target_os = "macos", target_os = "windows")) {
         return;
     }
-    // The test platform maps keys as the US layout does; on AZERTY the same binding is the
-    // key that types `à`.
-    assert_eq!(bindings.len(), 1);
-    let stroke = &bindings[0].keystrokes()[0];
-    assert_eq!(stroke.key(), "0");
-    assert!(stroke.modifiers().control && !stroke.modifiers().shift);
-    assert!(bindings[0].action().partial_eq(&super::ZoomReset));
+    let size = |cx: &mut TestAppContext| f.view.read_with(cx, |v, cx| v.font_size(cx));
+    press(&f, &["ctrl-="], cx);
+    assert_eq!(size(cx), DEFAULT_FONT_SIZE + 1);
+    press(&f, &["ctrl-à"], cx);
+    assert_eq!(size(cx), DEFAULT_FONT_SIZE);
+    assert!(sent(&f, cx).is_empty());
 }

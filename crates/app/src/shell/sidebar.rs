@@ -28,7 +28,7 @@ use crate::backend::BackendExt as _;
 use crate::connect::{self, Connections};
 use crate::i18n::{t, tf};
 use crate::manage;
-use crate::model::{AppModel, Scope};
+use crate::model::AppModel;
 use crate::ui::StatusDot;
 
 fn saved_filter(cx: &App) -> Option<SidebarFilter> {
@@ -259,7 +259,7 @@ impl Sidebar {
 impl Sidebar {
     /// The current scope's dashboard: the way back to it while tabs are open.
     fn dashboard_link(&self, model: &AppModel, cx: &App) -> SidebarMenuItem {
-        let route = dashboard_route(&model.scope);
+        let route = super::scope_picker::dashboard_route(&model.scope);
         let workspace = self.workspace.read(cx);
         let showing = workspace.active.is_none() && workspace.route == route;
         let target = self.workspace.clone();
@@ -306,14 +306,6 @@ impl Sidebar {
             };
             tag.small().child(count.to_string()).into_any_element()
         })
-    }
-}
-
-/// The page a scope's dashboard is on.
-fn dashboard_route(scope: &Scope) -> Route {
-    match scope {
-        Scope::Home => Route::Home,
-        Scope::Project(id) => Route::Project(id.clone()),
     }
 }
 

@@ -1,4 +1,5 @@
 use carapace_core::error::CommandError;
+use carapace_core::http::format::Refusal;
 use carapace_core::http::requests::{self, PreviewState, Problem};
 use carapace_core::vars::Level;
 use gpui_kit::assets::IconName;
@@ -588,23 +589,78 @@ impl RequestView {
             BodyKind::None => {
                 note(t("requests.body.none", "This request has no body."), cx).into_any_element()
             }
-            BodyKind::Raw => v_flex()
-                .gap_2()
-                .flex_1()
-                .min_h(px(160.))
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .items_center()
-                        .child(note(t("requests.body.contentType", "Content type"), cx))
-                        .child(
+            BodyKind::Raw => {
+                let text = self.body_text.read(cx).value();
+                let format = self.raw_body_format(cx).filter(|f| f.editable());
+                let blocked = if text.trim().is_empty() {
+                    Some(None)
+                } else if text.len() > carapace_core::http::format::PRETTY_CAP {
+                    Some(Some(t(
+                        "requests.body.formatTooLarge",
+                        "Formatting off for bodies over 1 MB",
+                    )))
+                } else if format.is_none() {
+                    Some(Some(t(
+                        "requests.body.formatUnsupported",
+                        "No formatter for this content type",
+                    )))
+                } else {
+                    None
+                };
+                let this = cx.entity().downgrade();
+                v_flex()
+                    .gap_2()
+                    .flex_1()
+                    .min_h(px(160.))
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(note(t("requests.body.contentType", "Content type"), cx))
+                            .child(
+                                div()
+                                    .w(px(240.))
+                                    .child(Input::new(&self.content_type).small()),
+                            )
+                            .child(
+                                Button::new("req-body-format")
+                                    .small()
+                                    .ghost()
+                                    .label(t("requests.body.format", "Format"))
+                                    .disabled(blocked.is_some())
+                                    .when_some(blocked.flatten(), |b, why| b.tooltip(why))
+                                    .on_click(move |_, window, cx| {
+                                        let _ = this.update(cx, |v, cx| v.format_body(window, cx));
+                                    }),
+                            ),
+                    )
+                    .when_some(self.format_failed, |d, (failed, why)| {
+                        let message = match why {
+                            Refusal::Invalid => tf(
+                                "requests.body.formatFailed",
+                                "Not valid {format}. Nothing was changed.",
+                                &[("format", failed.name())],
+                            ),
+                            Refusal::Unsafe => tf(
+                                "requests.body.formatUnsafe",
+                                "This {format} cannot be formatted without changing its content. Nothing was changed.",
+                                &[("format", failed.name())],
+                            ),
+                            Refusal::GaveUp => t(
+                                "requests.body.formatGaveUp",
+                                "Formatting stopped: too slow, nested too deeply, or other bodies are still formatting. Nothing was changed.",
+                            ),
+                        };
+                        d.child(
                             div()
-                                .w(px(240.))
-                                .child(Input::new(&self.content_type).small()),
-                        ),
-                )
-                .child(self.body_editor(cx))
-                .into_any_element(),
+                                .text_xs()
+                                .text_color(cx.theme().warning)
+                                .child(message),
+                        )
+                    })
+                    .child(self.body_editor(cx))
+                    .into_any_element()
+            }
             BodyKind::Json => {
                 let text = self.body_text.read(cx).value();
                 let error = format::json_error_line(&text);

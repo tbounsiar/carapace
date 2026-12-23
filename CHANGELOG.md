@@ -5,10 +5,11 @@
 ### Features
 
 - Find in the terminal: Ctrl+Shift+F or Ctrl+Shift+R (Cmd+F on macOS), or **Find** in the terminal menu, opens a search bar over the scrollback. Enter or F3 goes to the older match, Shift+Enter or Shift+F3 to the newer one, Esc closes it. Matches on screen are highlighted.
-- Ctrl+= / Ctrl+- / Ctrl+0 (Cmd on macOS) change the font size of the current terminal. Ctrl+Shift+K (Cmd+K) clears the scrollback.
+- Ctrl+= / Ctrl+- / Ctrl+0 (Cmd on macOS) change the font size of the current terminal. Ctrl+Shift+K (Cmd+K) clears the scrollback. On AZERTY keyboards, where the 0 key types `à`, that key resets the zoom too. On Linux this covers French and Belgian AZERTY only, and Ctrl+à also resets the zoom on layouts that have `à` on another key. After switching keyboard layout while Carapace runs, the new layout's key is bound and the previous one keeps resetting the zoom.
 - **New system terminal** in a host's sidebar menu opens the host in the operating system's terminal (Windows Terminal or PowerShell, Terminal.app, or a supported Linux terminal) running the installed `ssh`. Carapace passes the user, hostname, port and key path only; that `ssh` asks for passwords itself and uses `~/.ssh/known_hosts` and `~/.ssh/config`. See [Getting started](docs/getting-started.md#open-a-host-in-your-system-terminal).
 - HTTP requests can be sent through a saved host of their project: pick it next to **Send** (**Direct** sends from this computer). The request goes over that host's SSH connection for the active environment as a forwarding channel, opened with the usual prompts when not connected; nothing listens on a local port, and HTTPS is still verified against the URL's host. The response shows `via <host> · <environment>`. Redirects are followed only to the same host and port. The server must allow TCP forwarding. See [HTTP requests](docs/http-requests.md#send-through-a-host).
 - SSH tunnels: a host keeps a list of local port forwards (local port on `127.0.0.1` only, remote host and port as seen from the server, `${var}` allowed in both). **Tunnels** in a host's menu opens a tab to add, edit, start and stop them, with their state, open connections and bytes. A tunnel runs on the host's connection for the active environment, connects first with the usual prompts, can start each time the host connects, and stops with the connection. A local port already in use is refused, never replaced by another one. Tunnels are saved in `data.json` and included in export and import. See [SSH tunnels](docs/tunnels.md). Older versions of Carapace read a `data.json` that holds tunnels but drop the tunnels the next time they save it.
+- HTTP responses are formatted by type, not only JSON: XML (SOAP, Atom, RSS, SVG), HTML, CSS and form bodies, picked from `Content-Type` or the first characters of the body. **Format** works on Text bodies in JSON, XML, HTML or CSS and keeps `${name}` references. Formatting only changes whitespace (CSS may also get the optional `;` before a `}`); a body that does not parse is shown as received. See [HTTP requests](docs/http-requests.md#responses).
 - Import requests from a curl command or a Postman collection (v2.0 and v2.1). **Import curl…** creates one request from a pasted command in bash, cmd or PowerShell quoting. **Import Postman collection…** creates a collection tree with its requests and can add the collection's variables to the project. Credentials are moved into secret variables and are stored in the keychain only after you confirm; scripts, file bodies and other unsupported parts are listed in the preview before anything is written. See [HTTP requests](docs/http-requests.md).
 
 ### Changes
@@ -19,10 +20,13 @@
 ### Fixes
 
 - Tab and Shift+Tab reach the shell in a terminal (completion) instead of moving the focus.
+- The new-terminal button and Ctrl+Shift+T (Cmd+T) do nothing when the active tab's host was deleted.
 - Files: pressing Enter in the Rename or New folder dialog with a name that is already taken keeps the dialog open and shows why, as the button did; before, the dialog closed and nothing was renamed.
 - Files: a transfer saved with **Keep both** shows its final name (`a (1).txt`) in the transfer list, and **Show in pane** selects that file.
 - Files: a pane shows a spinner with "Loading…" or "Deleting…" while it works. Delete during a deletion says to wait instead of doing nothing.
 - Files: when the folder a pane last showed cannot be opened, the pane says so above the home folder it shows instead.
+- Home: when the configuration cannot be read, the reason starts with a capital like other error messages.
+- Dashboards: the Hosts or Requests filter with an empty search says "No hosts yet" or "No requests yet" when there are none, instead of "Nothing matches".
 
 ## 0.4.0 (2026-12-18)
 
