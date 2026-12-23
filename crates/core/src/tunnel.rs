@@ -966,8 +966,9 @@ where
         if n == 0 {
             return to.shutdown().await;
         }
-        to.write_all(&buf[..n]).await?;
+        // Counted before passing on, so the other side never sees bytes the count misses.
         count.fetch_add(n as u64, Ordering::Relaxed);
+        to.write_all(&buf[..n]).await?;
     }
 }
 
