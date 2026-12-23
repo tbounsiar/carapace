@@ -9,6 +9,7 @@ use gpui_kit::{AssetSource, Result, SharedString};
 icon_assets!(
     AppIcons,
     [
+        ArrowRightLeft,
         CircleCheck,
         CircleX,
         Construction,
@@ -35,6 +36,7 @@ icon_assets!(
         Loader,
         LockOpen,
         Pencil,
+        Play,
         Plug,
         PlugZap,
         Plus,
@@ -43,6 +45,7 @@ icon_assets!(
         Save,
         Send,
         Server,
+        Square,
         SquareTerminal,
         SunMoon,
         Trash,

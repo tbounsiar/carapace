@@ -15,6 +15,7 @@ use carapace_core::sftp::SftpManager;
 use carapace_core::ssh::{SshManager, Target};
 use carapace_core::terminal::TerminalManager;
 use carapace_core::transfer::{self, Connections, RemoteFuture, TransferManager};
+use carapace_core::tunnel::Tunnels;
 use carapace_core::updates::ops::{self as updates, AppUpdates};
 use carapace_core::{keychain, native_text, resolve};
 use futures::channel::oneshot;
@@ -30,6 +31,7 @@ pub struct Backend {
     pub sftp: Arc<SftpManager>,
     pub transfers: Arc<TransferManager>,
     pub http: Arc<HttpState>,
+    pub tunnels: Tunnels,
     pub edits: ExternalEdits,
     pub analytics: Analytics,
     pub updates: Arc<AppUpdates>,
@@ -139,6 +141,7 @@ impl Backend {
             sftp,
             transfers,
             http: Arc::new(HttpState::default()),
+            tunnels: Tunnels::default(),
             edits,
             analytics,
             updates: Arc::new(updates::app_updates(VERSION)),
@@ -191,6 +194,7 @@ impl Backend {
             sftp,
             transfers,
             http: Arc::new(HttpState::default()),
+            tunnels: Tunnels::default(),
             edits,
             analytics: Analytics::granted_for_tests(),
             updates: Arc::new(AppUpdates::new(

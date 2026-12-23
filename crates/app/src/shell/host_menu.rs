@@ -1,4 +1,4 @@
-//! The actions on a host: terminals, files, connect or disconnect. The sidebar row and the
+//! The actions on a host: terminals, files, tunnels, connect or disconnect. The sidebar row and the
 //! dashboard card put them above the edit, move and delete items, so both menus match.
 
 use gpui_kit::App;
@@ -9,8 +9,8 @@ use crate::connect::{self, Connections};
 use crate::i18n::{t, tf};
 use crate::model::AppModel;
 
-/// Open a terminal (in the app or the system's), browse files, connect or disconnect under the
-/// active environment, and disconnect the host's other environments.
+/// Open a terminal (in the app or the system's), browse files, open the tunnels, connect or
+/// disconnect under the active environment, and disconnect the host's other environments.
 pub struct HostMenu {
     host_id: String,
     environment_id: Option<String>,
@@ -57,6 +57,7 @@ impl HostMenu {
     pub fn build(&self, menu: PopupMenu) -> PopupMenu {
         let terminal = self.host_id.clone();
         let files = self.host_id.clone();
+        let tunnels = self.host_id.clone();
         let host = self.host_id.clone();
         let env = self.environment_id.clone();
         let mut menu = menu
@@ -75,6 +76,13 @@ impl HostMenu {
                 PopupMenuItem::new(t("sidebar.menu.openFiles", "Browse files"))
                     .icon(IconName::FolderOpen)
                     .on_click(move |_, window, cx| crate::files::open(files.clone(), window, cx)),
+            )
+            .item(
+                PopupMenuItem::new(t("tunnels.title", "Tunnels"))
+                    .icon(IconName::ArrowRightLeft)
+                    .on_click(move |_, window, cx| {
+                        crate::tunnels::open(tunnels.clone(), window, cx)
+                    }),
             );
         menu = if self.connected {
             menu.item(

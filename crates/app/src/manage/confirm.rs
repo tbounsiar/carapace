@@ -101,6 +101,15 @@ pub fn descendants<'a>(nodes: &'a [Node], id: &str) -> Vec<&'a Node> {
     out
 }
 
+/// What deleting these hosts also stops or closes: running tunnels, open tabs, files open in an
+/// external editor. Empty when nothing.
+fn taken_along(ids: &HashSet<String>, cx: &App) -> String {
+    let mut lines = crate::tunnels::delete_line(ids, cx);
+    lines.push_str(&tab_line(ids, cx));
+    lines.push_str(&edited_line(ids, cx));
+    lines
+}
+
 /// The workspace tabs of these hosts: closed with them.
 fn tab_line(ids: &HashSet<String>, cx: &App) -> String {
     let count = Workspace::global(cx)
@@ -203,8 +212,7 @@ pub fn delete_project(project_id: String, window: &mut Window, cx: &mut App) {
         )
         .to_string()
     };
-    content.push_str(&tab_line(&ids, cx));
-    content.push_str(&edited_line(&ids, cx));
+    content.push_str(&taken_along(&ids, cx));
     confirm_then(
         t("projectTree.actions.deleteProject.label", "Delete project?"),
         content,
@@ -292,8 +300,7 @@ pub fn delete_node(node_id: String, window: &mut Window, cx: &mut App) {
         Node::Request(_) => return,
     };
     let is_host = matches!(node, Node::Host(_));
-    content.push_str(&tab_line(&ids, cx));
-    content.push_str(&edited_line(&ids, cx));
+    content.push_str(&taken_along(&ids, cx));
     confirm_then(
         title,
         content,
@@ -343,5 +350,39 @@ mod tests {
         assert_eq!(c(0, 1, 0).text(), "1 host");
         assert_eq!(c(2, 1, 0).text(), "2 collections and 1 host");
         assert_eq!(c(1, 12, 5).text(), "1 collection, 12 hosts and 5 requests");
+    }
+
+    #[gpui_kit::test]
+    fn deleting_hosts_names_their_running_tunnels(cx: &mut gpui_kit::TestAppContext) {
+        use carapace_core::tunnel::{State, Status};
+        let dir = tempfile::tempdir().unwrap();
+        let (backend, _memory) = crate::backend::Backend::for_tests(dir.path().to_path_buf());
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(backend);
+            crate::model::init(cx);
+            crate::shell::workspace::init(cx);
+            let running = crate::tunnels::init_for_tests(cx);
+            let listening = |tunnel: &str| Status {
+                connection_id: "h1".into(),
+                host_id: "h1".into(),
+                tunnel_id: tunnel.into(),
+                local_port: 5432,
+                target: "db:5432".into(),
+                state: State::Listening,
+                open: 0,
+                bytes_in: 0,
+                bytes_out: 0,
+                fault: None,
+            };
+            running.update(cx, |r, _| {
+                r.set_statuses_for_tests(vec![listening("t1"), listening("t2")]);
+            });
+        });
+        cx.read(|cx| {
+            let ids = HashSet::from(["h1".to_owned(), "c1".to_owned()]);
+            assert_eq!(taken_along(&ids, cx), " 2 running tunnels will stop.");
+            assert_eq!(taken_along(&HashSet::from(["h2".to_owned()]), cx), "");
+        });
     }
 }

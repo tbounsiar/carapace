@@ -52,6 +52,8 @@ pub fn connect(
     if let Some(flow) = connections.as_ref().and_then(|c| c.read(cx).running(&id)) {
         return cx.spawn(async move |_| flow.await);
     }
+    // Rows the user stops after this point are not started at connect.
+    let began = std::time::Instant::now();
     let started = connections.clone().map(|c| {
         let token = c.update(cx, |c, cx| c.begin(&host_id, environment_id.as_deref(), cx));
         (c, token)
@@ -69,6 +71,10 @@ pub fn connect(
             connections,
         };
         let result = flow.run(cx).await;
+        // Only a connection this flow opened starts its tunnels: one already open has them.
+        // Callers that join a running flow share its result and never start them again.
+        let fresh = matches!(result, Ok((_, true)));
+        let result = result.map(|(info, _)| info);
         unfinished.end(final_state(&result), cx);
         if let Ok(info) = &result {
             // Changes saved while the host was unreachable go up now.
@@ -80,6 +86,10 @@ pub fn connect(
                         .spawn(async move { edits.connection_up(&conn).await }),
                 );
             });
+            if fresh {
+                let info = info.clone();
+                let _ = cx.update(|_, cx| crate::tunnels::start_at_connect(&info, began, cx));
+            }
         }
         result
     });
@@ -215,7 +225,8 @@ struct Flow {
 
 /// One connect call: what it returned and, when it failed on a changed host key, that key.
 struct Attempt {
-    result: Result<ConnectionInfo, CommandError>,
+    /// The connection, and whether this attempt opened it.
+    result: Result<(ConnectionInfo, bool), CommandError>,
     changed: Option<ChangedKey>,
 }
 
@@ -247,7 +258,10 @@ impl Flow {
         }
     }
 
-    async fn run(&self, cx: &mut AsyncWindowContext) -> Result<ConnectionInfo, CommandError> {
+    async fn run(
+        &self,
+        cx: &mut AsyncWindowContext,
+    ) -> Result<(ConnectionInfo, bool), CommandError> {
         let mut asking: Option<SecretAsk> = None;
         let result = self.run_asking(&mut asking, cx).await;
         if let Some(ask) = asking {
@@ -262,7 +276,7 @@ impl Flow {
         &self,
         asking: &mut Option<SecretAsk>,
         cx: &mut AsyncWindowContext,
-    ) -> Result<ConnectionInfo, CommandError> {
+    ) -> Result<(ConnectionInfo, bool), CommandError> {
         let mut credential: Option<Credential> = None;
         loop {
             let Attempt { result, changed } = self.attempt(credential.take(), cx).await?;
@@ -359,7 +373,7 @@ impl Flow {
                     let connected = core
                         .connect_timed(&target, credential, &current, emit)
                         .await?;
-                    Ok::<_, CommandError>(connected.info)
+                    Ok::<_, CommandError>((connected.info, connected.opened.is_some()))
                 });
                 (cx.spawn(async move |_| run.await), ssh)
             })

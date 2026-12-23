@@ -1,0 +1,65 @@
+{
+  "title": "隧道",
+  "add": "添加隧道",
+  "edit": "编辑隧道",
+  "connectsFirst": "启动隧道时会先建立连接。",
+  "columns": {
+    "tunnel": "隧道",
+    "status": "状态",
+    "atConnect": "连接时",
+    "actions": "操作"
+  },
+  "state": {
+    "stopped": "已停止",
+    "starting": "正在启动…",
+    "listening": "正在监听",
+    "failed": "失败"
+  },
+  "activity": "{open} 个打开 · 接收 {in} · 发送 {out}",
+  "closed": "连接关闭时已停止。",
+  "refused": "{host} 不允许端口转发。",
+  "unreachable": "上次连接失败：{host} 无法访问 {target}。",
+  "notConnected": "未启动：{host} 未连接。",
+  "resolvesIn": "在 {env} 中解析为 {address}",
+  "start": "启动",
+  "stop": "停止",
+  "menu": {
+    "edit": "编辑…",
+    "duplicate": "复制",
+    "delete": "删除…",
+    "actionsFor": "{name} 的操作"
+  },
+  "startWhen": "{host} 连接时启动",
+  "otherEnv": "{count, plural, other {{env} 中有 # 个隧道正在运行。}}",
+  "stopThem": "全部停止",
+  "count": "{count, plural, other {# 个隧道}}",
+  "empty": {
+    "title": "还没有隧道",
+    "text": "将本地端口转发到 {host} 可访问的服务，例如服务器上的数据库。"
+  },
+  "fields": {
+    "localPort": "本地端口",
+    "localPortHint": "仅监听 127.0.0.1。",
+    "remoteHost": "远程主机",
+    "remoteHostHint": "从 {host} 看到的地址。localhost 即服务器本身。",
+    "remotePort": "远程端口",
+    "label": "标签",
+    "labelPlaceholder": "Postgres"
+  },
+  "runningNote": "正在运行。更改将在下次启动时生效。",
+  "errors": {
+    "localPort": "请输入 1 到 65535 之间的端口。",
+    "portTaken": "{host} 的另一个隧道已使用端口 {port}。",
+    "remotePort": "请输入端口号或变量，例如 ${db_port}。"
+  },
+  "notSaved": "隧道未保存",
+  "notDeleted": "隧道未删除",
+  "deleteTitle": "删除隧道 {name}？",
+  "deleteRunning": "它会先被停止，其打开的连接会关闭。",
+  "copyLabel": "{name} 副本",
+  "notStarted": {
+    "title": "隧道未启动",
+    "text": "{count, plural, other {{host} 有 # 个隧道未启动。}}请查看其隧道标签页。"
+  },
+  "hostDeleteLine": "{count, plural, other {# 个正在运行的隧道将停止。}}"
+}

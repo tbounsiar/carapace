@@ -917,6 +917,7 @@ fn v2_fields_are_copied_one_by_one() {
                 key_path: "~/.ssh/id".into(),
                 passphrase: Some("${s}".into()),
             },
+            tunnels: Vec::new(),
         })]
     );
     let key = &cfg.keys[0];

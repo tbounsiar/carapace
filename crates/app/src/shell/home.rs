@@ -65,6 +65,9 @@ impl HomePage {
         if let Some(connections) = Connections::global(cx) {
             cx.observe(&connections, |_, _, cx| cx.notify()).detach();
         }
+        if let Some(running) = crate::tunnels::Running::global(cx) {
+            cx.observe(&running, |_, _, cx| cx.notify()).detach();
+        }
         let placeholder = search_placeholder(&mode);
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         cx.subscribe(&search, |this, input, event: &InputEvent, cx| {

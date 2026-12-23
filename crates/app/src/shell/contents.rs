@@ -199,7 +199,10 @@ fn host_card(host: &Host, cx: &App) -> AnyElement {
     .min_w(px(CARD_MIN_WIDTH))
     .max_w(px(CARD_MAX_WIDTH))
     .status(status.dot, status.word.clone())
-    .details(auth_label(&host.auth))
+    .details(match crate::tunnels::card_details(&host.id, cx) {
+        Some(tunnels) => SharedString::from(format!("{} · {tunnels}", auth_label(&host.auth))),
+        None => auth_label(&host.auth),
+    })
     .menu(
         tf(
             "dashboard.card.actionsFor",

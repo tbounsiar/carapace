@@ -191,6 +191,7 @@ pub fn draft_target(
         port: valid.port,
         username: valid.username,
         auth: valid.auth,
+        tunnels: Vec::new(),
     };
     let resolved = resolve_host(&host, Layers::of(&config, project, environment)).complete()?;
     build(

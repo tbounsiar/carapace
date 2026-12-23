@@ -130,6 +130,7 @@ pub(super) fn from_v2(raw: &[u8], version: u32) -> Result<ConfigFile, serde_json
                     port: h.port,
                     username: h.username,
                     auth: h.auth,
+                    tunnels: Vec::new(),
                 })
             }));
             Project::new(p.id, p.name, p.variables)

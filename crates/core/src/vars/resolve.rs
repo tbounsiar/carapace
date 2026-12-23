@@ -298,6 +298,30 @@ pub fn resolve_host(host: &Host, layers: Layers<'_>) -> Resolution {
     }
 }
 
+/// The target of a saved tunnel, as the SSH server will be asked to reach it: plain variables
+/// only, like the host's own fields.
+pub fn resolve_forward(
+    tunnel: &crate::config::model::Tunnel,
+    layers: Layers<'_>,
+) -> Result<(String, u16), ResolveError> {
+    let mut r = Resolver {
+        layers,
+        missing: Vec::new(),
+        errors: Vec::new(),
+    };
+    let host = r.plain("remote host", &tunnel.remote_host);
+    let host = r.checked(host, |v| validate::hostname(v).map(|_| v.to_owned()));
+    let port = r.plain("remote port", &tunnel.remote_port);
+    let port = r.checked(port, validate::port);
+    if !r.missing.is_empty() {
+        return Err(ResolveError::Missing(r.missing));
+    }
+    match (host, port) {
+        (Some(h), Some(p)) if r.errors.is_empty() => Ok((h, p)),
+        _ => Err(ResolveError::Invalid(r.errors)),
+    }
+}
+
 /// One invalid field gives its own text; several give a list of texts in `errors`.
 impl Localized for ResolveError {
     fn text(&self) -> Text {
@@ -349,6 +373,7 @@ mod tests {
             port: port.into(),
             username: username.into(),
             auth,
+            tunnels: Vec::new(),
         }
     }
 

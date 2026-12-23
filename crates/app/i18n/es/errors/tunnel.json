@@ -1,0 +1,9 @@
+{
+  "notConnected": "no iniciado: {host} no está conectado",
+  "alreadyRunning": "este túnel ya está en marcha",
+  "portInUse": "el puerto {port} ya está en uso en este equipo; libérelo o elija otro puerto local",
+  "portUsedByTunnel": "el puerto {port} ya lo usa {tunnel} en {host}",
+  "portPrivileged": "el puerto {port} requiere permisos de administrador; elija un puerto por encima de 1023",
+  "bind": "no se pudo escuchar en el puerto {port} ({kind})",
+  "cancelled": "el túnel se detuvo mientras se iniciaba"
+}

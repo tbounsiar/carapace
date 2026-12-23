@@ -411,3 +411,128 @@ async fn a_secret_being_tried_cannot_be_cancelled(cx: &mut TestAppContext) {
     assert_eq!(submitted(&mut ask), Some(None));
     assert!(!shown(handle, cx, "dialog"));
 }
+
+#[gpui_kit::test]
+fn callers_joining_one_connect_start_its_tunnels_once(cx: &mut TestAppContext) {
+    use carapace_core::config::model::AuthMethod;
+    use carapace_core::config::{HostInput, TunnelInput};
+    use carapace_core::ssh::test_server::{Connected, manager_for, start_server};
+
+    use crate::backend::{Backend, NoLauncher};
+    use crate::model::AppModel;
+
+    cx.executor().allow_parking();
+    let runtime = Backend::test_runtime();
+    let server = runtime.block_on(start_server(94));
+    let Connected {
+        _dir: keys,
+        manager,
+        secrets,
+        ..
+    } = manager_for(&server, "unused");
+    let home = tempfile::tempdir().unwrap();
+    let backend = Backend::for_tests_with(
+        home.path().to_path_buf(),
+        runtime,
+        secrets,
+        manager,
+        std::sync::Arc::new(NoLauncher),
+    );
+    let host = backend
+        .store
+        .create_host(
+            None,
+            None,
+            &HostInput {
+                name: "db-1".into(),
+                hostname: "127.0.0.1".into(),
+                port: server.port.to_string(),
+                username: "me".into(),
+                auth: AuthMethod::Key {
+                    key_path: keys.path().join("id_ed25519").to_string_lossy().into(),
+                    passphrase: None,
+                },
+            },
+        )
+        .unwrap();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    backend
+        .store
+        .set_tunnels(
+            &host.id,
+            &[TunnelInput {
+                id: None,
+                label: None,
+                local_port: port,
+                remote_host: "127.0.0.1".into(),
+                remote_port: "9".into(),
+                start_at_connect: true,
+            }],
+        )
+        .unwrap();
+    let handle = window(cx);
+    let running = cx.update(|cx| {
+        cx.set_global(backend);
+        crate::model::init(cx);
+        super::registry::init_for_tests(cx);
+        crate::tunnels::init_for_tests(cx)
+    });
+    let poll = |cx: &mut TestAppContext, done: &dyn Fn(&mut TestAppContext) -> bool| {
+        for _ in 0..500 {
+            cx.run_until_parked();
+            if done(cx) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("timed out");
+    };
+    poll(cx, &|cx| {
+        cx.read(|cx| AppModel::global(cx).read(cx).host(&host.id).is_some())
+    });
+
+    // Three callers before the connection is up: the last two join the first one's flow.
+    let calls: Vec<_> = (0..3)
+        .map(|_| {
+            cx.update_window(handle, |_, window, cx| {
+                super::connect(host.id.clone(), None, window, cx)
+            })
+            .unwrap()
+        })
+        .collect();
+    let joined: Vec<_> = calls
+        .into_iter()
+        .map(|call| cx.spawn(async move |_| call.await))
+        .collect();
+    poll(cx, &|cx| {
+        cx.read(|cx| running.read(cx).listening_on(&host.id)) == 1
+    });
+    for call in joined {
+        let info = cx.foreground_executor().block_test(call).unwrap();
+        assert_eq!(info.host_id, host.id);
+    }
+    assert_eq!(
+        cx.read(|cx| running.read(cx).at_connect_runs_for_tests()),
+        1
+    );
+
+    // A connect on the open connection reuses it and starts nothing.
+    let again = cx
+        .update_window(handle, |_, window, cx| {
+            super::connect(host.id.clone(), None, window, cx)
+        })
+        .unwrap();
+    let again = cx.spawn(async move |_| again.await);
+    poll(cx, &|_| true);
+    cx.foreground_executor().block_test(again).unwrap();
+    assert_eq!(
+        cx.read(|cx| running.read(cx).at_connect_runs_for_tests()),
+        1
+    );
+    assert_eq!(cx.read(|cx| running.read(cx).listening_on(&host.id)), 1);
+    drop(server);
+}

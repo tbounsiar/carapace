@@ -1,0 +1,65 @@
+{
+  "title": "Tunnel",
+  "add": "Tunnel hinzufügen",
+  "edit": "Tunnel bearbeiten",
+  "connectsFirst": "Beim Starten eines Tunnels wird zuerst verbunden.",
+  "columns": {
+    "tunnel": "Tunnel",
+    "status": "Status",
+    "atConnect": "Beim Verbinden",
+    "actions": "Aktionen"
+  },
+  "state": {
+    "stopped": "Gestoppt",
+    "starting": "Startet…",
+    "listening": "Lauscht",
+    "failed": "Fehlgeschlagen"
+  },
+  "activity": "{open} offen · {in} empfangen · {out} gesendet",
+  "closed": "Gestoppt, als die Verbindung geschlossen wurde.",
+  "refused": "{host} erlaubt keine Portweiterleitung.",
+  "unreachable": "Letzte Verbindung fehlgeschlagen: {host} konnte {target} nicht erreichen.",
+  "notConnected": "Nicht gestartet: {host} ist nicht verbunden.",
+  "resolvesIn": "Wird zu {address} in {env} aufgelöst",
+  "start": "Starten",
+  "stop": "Stoppen",
+  "menu": {
+    "edit": "Bearbeiten…",
+    "duplicate": "Duplizieren",
+    "delete": "Löschen…",
+    "actionsFor": "Aktionen für {name}"
+  },
+  "startWhen": "Starten, wenn {host} verbunden wird",
+  "otherEnv": "{count, plural, one {# Tunnel läuft in {env}.} other {# Tunnel laufen in {env}.}}",
+  "stopThem": "Stoppen",
+  "count": "{count, plural, one {# Tunnel} other {# Tunnel}}",
+  "empty": {
+    "title": "Noch keine Tunnel",
+    "text": "Leiten Sie einen lokalen Port an einen Dienst weiter, den {host} erreicht, etwa eine Datenbank auf dem Server."
+  },
+  "fields": {
+    "localPort": "Lokaler Port",
+    "localPortHint": "Lauscht nur auf 127.0.0.1.",
+    "remoteHost": "Entfernter Host",
+    "remoteHostHint": "Aus Sicht von {host}. localhost ist der Server selbst.",
+    "remotePort": "Entfernter Port",
+    "label": "Bezeichnung",
+    "labelPlaceholder": "Postgres"
+  },
+  "runningNote": "Läuft gerade. Änderungen gelten beim nächsten Start.",
+  "errors": {
+    "localPort": "Geben Sie einen Port von 1 bis 65535 ein.",
+    "portTaken": "Ein anderer Tunnel von {host} nutzt Port {port}.",
+    "remotePort": "Geben Sie eine Portnummer oder eine Variable wie ${db_port} ein."
+  },
+  "notSaved": "Tunnel nicht gespeichert",
+  "notDeleted": "Tunnel nicht gelöscht",
+  "deleteTitle": "Tunnel {name} löschen?",
+  "deleteRunning": "Er wird zuerst gestoppt, seine offenen Verbindungen werden geschlossen.",
+  "copyLabel": "{name} Kopie",
+  "notStarted": {
+    "title": "Tunnel nicht gestartet",
+    "text": "{count, plural, one {# Tunnel von {host} wurde nicht gestartet.} other {# Tunnel von {host} wurden nicht gestartet.}} Siehe den Tab Tunnel."
+  },
+  "hostDeleteLine": "{count, plural, one {# laufender Tunnel wird gestoppt.} other {# laufende Tunnel werden gestoppt.}}"
+}

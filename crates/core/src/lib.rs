@@ -22,5 +22,6 @@ pub mod system_terminal;
 pub mod terminal;
 pub mod text;
 pub mod transfer;
+pub mod tunnel;
 pub mod updates;
 pub mod vars;

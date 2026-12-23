@@ -1,0 +1,65 @@
+{
+  "title": "Tunnels",
+  "add": "Add tunnel",
+  "edit": "Edit tunnel",
+  "connectsFirst": "Starting a tunnel connects first.",
+  "columns": {
+    "tunnel": "Tunnel",
+    "status": "Status",
+    "atConnect": "At connect",
+    "actions": "Actions"
+  },
+  "state": {
+    "stopped": "Stopped",
+    "starting": "Starting…",
+    "listening": "Listening",
+    "failed": "Failed"
+  },
+  "activity": "{open} open · {in} in · {out} out",
+  "closed": "Stopped when the connection closed.",
+  "refused": "{host} does not allow port forwarding.",
+  "unreachable": "Last connection failed: {host} could not reach {target}.",
+  "notConnected": "Not started: {host} is not connected.",
+  "resolvesIn": "Resolves to {address} in {env}",
+  "start": "Start",
+  "stop": "Stop",
+  "menu": {
+    "edit": "Edit…",
+    "duplicate": "Duplicate",
+    "delete": "Delete…",
+    "actionsFor": "Actions for {name}"
+  },
+  "startWhen": "Start when {host} connects",
+  "otherEnv": "{count, plural, one {# tunnel running in {env}.} other {# tunnels running in {env}.}}",
+  "stopThem": "Stop them",
+  "count": "{count, plural, one {# tunnel} other {# tunnels}}",
+  "empty": {
+    "title": "No tunnels yet",
+    "text": "Forward a local port to a service reachable from {host}, such as a database on the server."
+  },
+  "fields": {
+    "localPort": "Local port",
+    "localPortHint": "Listens on 127.0.0.1 only.",
+    "remoteHost": "Remote host",
+    "remoteHostHint": "Seen from {host}. localhost is the server itself.",
+    "remotePort": "Remote port",
+    "label": "Label",
+    "labelPlaceholder": "Postgres"
+  },
+  "runningNote": "Running now. Changes apply the next time it starts.",
+  "errors": {
+    "localPort": "Enter a port from 1 to 65535.",
+    "portTaken": "Another tunnel of {host} uses port {port}.",
+    "remotePort": "Enter a port number or a variable such as ${db_port}."
+  },
+  "notSaved": "Tunnel not saved",
+  "notDeleted": "Tunnel not deleted",
+  "deleteTitle": "Delete tunnel {name}?",
+  "deleteRunning": "It is stopped first and its open connections close.",
+  "copyLabel": "{name} copy",
+  "notStarted": {
+    "title": "Tunnels not started",
+    "text": "{count, plural, one {# tunnel of {host} did not start.} other {# tunnels of {host} did not start.}} See its Tunnels tab."
+  },
+  "hostDeleteLine": "{count, plural, one {# running tunnel will stop.} other {# running tunnels will stop.}}"
+}
