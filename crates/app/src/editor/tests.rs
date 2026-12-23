@@ -9,6 +9,7 @@ use super::choice::ChoiceKind;
 use super::tab::Phase;
 use super::*;
 use crate::backend::Backend;
+use crate::manage::host_editor::HostEditor;
 use crate::shell::workspace::TabItem as _;
 
 fn wait(cx: &mut TestAppContext, done: impl Fn(&mut TestAppContext) -> bool) {
@@ -246,10 +247,113 @@ fn a_remote_file_is_read_and_saved_over_sftp(cx: &mut TestAppContext) {
 
 #[test]
 fn the_quit_warning_names_what_would_be_lost() {
-    assert_eq!(quit_warning(&[], &[]), None);
+    assert_eq!(quit_warning(&[], &[], 0), None);
     let unsaved = vec!["a".to_owned(), "b".into(), "c".into(), "d".into()];
     assert_eq!(
-        quit_warning(&unsaved, &["x.env".into()]).unwrap(),
+        quit_warning(&unsaved, &["x.env".into()], 0).unwrap(),
         "Unsaved in Carapace: a, b, c and 1 more\nNot uploaded from your editor: x.env"
     );
+    assert_eq!(
+        quit_warning(&[], &[], 1).unwrap(),
+        "1 transfer is still running. Quitting stops it."
+    );
+    assert_eq!(
+        quit_warning(&["a".into()], &[], 3).unwrap(),
+        "Unsaved in Carapace: a\n3 transfers are still running. Quitting stops them."
+    );
+}
+
+/// A window over the workspace with a New host tab open in it.
+fn host_tab(cx: &mut TestAppContext) -> (Entity<HostEditor>, AnyWindowHandle, tempfile::TempDir) {
+    cx.executor().allow_parking();
+    let home = tempfile::tempdir().unwrap();
+    let (backend, _) = Backend::for_tests(home.path().to_path_buf());
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        cx.set_reduce_motion(true);
+        cx.set_global(backend);
+        crate::model::init(cx);
+        crate::shell::workspace::init(cx);
+        init(cx);
+    });
+    let handle = cx.add_window(|window, cx| {
+        crate::manage::new_host(None, None, window, cx);
+        let view = Workspace::global(cx).read(cx).tabs[0].view.clone();
+        Root::new(view, window, cx)
+    });
+    let editor = cx.read(|cx| {
+        Workspace::global(cx).read(cx).tabs[0]
+            .view
+            .clone()
+            .downcast::<HostEditor>()
+            .unwrap()
+    });
+    (editor, handle.into(), home)
+}
+
+fn tab_count(cx: &mut TestAppContext) -> usize {
+    cx.read(|cx| Workspace::global(cx).read(cx).tabs.len())
+}
+
+fn close_first(handle: AnyWindowHandle, cx: &mut TestAppContext) {
+    cx.update_window(handle, |_, window, cx| {
+        close_tab(&Workspace::global(cx), 0, window, cx)
+    })
+    .unwrap();
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn a_pristine_new_host_tab_closes_without_asking(cx: &mut TestAppContext) {
+    let (editor, handle, _home) = host_tab(cx);
+    editor.read_with(cx, |e, cx| assert!(!e.is_dirty(cx)));
+    close_first(handle, cx);
+    assert_eq!(tab_count(cx), 0);
+}
+
+#[gpui_kit::test]
+fn closing_a_filled_new_host_tab_asks_first(cx: &mut TestAppContext) {
+    let (editor, handle, _home) = host_tab(cx);
+    cx.update_window(handle, |_, window, cx| {
+        editor.update(cx, |e, cx| e.fill_for_tests("web-1", window, cx))
+    })
+    .unwrap();
+    editor.read_with(cx, |e, cx| assert!(e.is_dirty(cx)));
+    cx.read(|cx| assert_eq!(modified(cx), ["web-1"]));
+
+    close_first(handle, cx);
+    assert_eq!(tab_count(cx), 1, "kept until answered");
+    // Cancel keeps the tab and what was typed.
+    cx.update_window(handle, |_, window, cx| {
+        window.click(("editor-choice", 0usize), cx)
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(tab_count(cx), 1);
+
+    close_first(handle, cx);
+    // Don't save drops it.
+    cx.update_window(handle, |_, window, cx| {
+        window.click(("editor-choice", 1usize), cx)
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(tab_count(cx), 0);
+}
+
+#[gpui_kit::test]
+fn save_in_the_close_question_saves_the_host_then_closes(cx: &mut TestAppContext) {
+    let (editor, handle, home) = host_tab(cx);
+    cx.update_window(handle, |_, window, cx| {
+        editor.update(cx, |e, cx| e.fill_for_tests("web-1", window, cx))
+    })
+    .unwrap();
+    close_first(handle, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.click(("editor-choice", 2usize), cx)
+    })
+    .unwrap();
+    wait(cx, |cx| tab_count(cx) == 0);
+    let data = std::fs::read_to_string(home.path().join("data.json")).unwrap();
+    assert!(data.contains("web-1.example.test"));
 }

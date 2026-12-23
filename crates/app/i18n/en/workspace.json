@@ -44,7 +44,10 @@
     "quitTitle": "Quit with unsaved changes?",
     "quitUnsaved": "Unsaved in Carapace: {names}",
     "quitNotUploaded": "Not uploaded from your editor: {names}",
-    "quitYes": "Quit without saving"
+    "quitYes": "Quit without saving",
+    "quitTransfers": "{count, plural, one {# transfer is} other {# transfers are}} still running. Quitting stops {count, plural, one {it} other {them}}.",
+    "quitTransfersTitle": "Quit during transfers?",
+    "quitTransfersYes": "Quit and stop transfers"
   },
   "closeTab": "Close tab"
 }

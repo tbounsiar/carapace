@@ -44,7 +44,10 @@
     "quitTitle": "Quitter avec des modifications non enregistrées ?",
     "quitUnsaved": "Non enregistré dans Carapace : {names}",
     "quitNotUploaded": "Non envoyé depuis votre éditeur : {names}",
-    "quitYes": "Quitter sans enregistrer"
+    "quitYes": "Quitter sans enregistrer",
+    "quitTransfers": "{count, plural, one {# transfert est} other {# transferts sont}} encore en cours. Quitter {count, plural, one {l'arrête} other {les arrête}}.",
+    "quitTransfersTitle": "Quitter pendant des transferts ?",
+    "quitTransfersYes": "Quitter et arrêter les transferts"
   },
   "closeTab": "Fermer l’onglet"
 }

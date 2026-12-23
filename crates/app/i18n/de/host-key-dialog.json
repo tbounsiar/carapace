@@ -2,6 +2,7 @@
   "host": "Host",
   "algorithm": "Algorithmus",
   "fingerprint": "Fingerabdruck",
+  "copyFingerprint": "Fingerabdruck kopieren",
   "unknown": {
     "title": "Unbekannter Host-Schlüssel",
     "warning": "Die Echtheit von {host} kann nicht festgestellt werden. Vergleichen Sie den Fingerabdruck vor dem Verbinden mit einem, den Sie vom Serveradministrator erhalten haben.",

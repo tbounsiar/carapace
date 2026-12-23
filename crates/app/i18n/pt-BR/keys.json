@@ -22,7 +22,8 @@
     "menu": {
       "copy": "Copiar chave pública",
       "deploy": "Implantar no host…",
-      "forget": "Esquecer frase secreta"
+      "forget": "Esquecer frase secreta",
+      "copyFingerprint": "Copiar impressão digital"
     },
     "loadError": "Não foi possível carregar as chaves SSH",
     "retry": "Tentar novamente",
@@ -30,6 +31,17 @@
     "empty": {
       "title": "Nenhuma chave SSH ainda",
       "text": "Gere uma nova chave Ed25519 ou importe uma chave privada que você já tenha."
+    },
+    "status": {
+      "unused": "Nenhum host usa",
+      "usedBy": "{count, plural, one {Usada por # host} other {Usada por # hosts}}"
+    },
+    "found": {
+      "title": "Encontradas neste computador",
+      "text": "Chaves privadas da pasta de chaves ou usadas por um host que não estão na lista. Importe uma para implantá-la.",
+      "file": "Arquivo",
+      "inKeysFolder": "Na pasta de chaves",
+      "importOne": "Importar {file}"
     }
   },
   "actions": {
@@ -52,7 +64,8 @@
     "deployedText": "Chave adicionada a authorized_keys em {host}",
     "nothingToDo": "Nada a fazer",
     "presentText": "Chave já presente em {host}",
-    "hostNotUpdated": "Host não atualizado"
+    "hostNotUpdated": "Host não atualizado",
+    "fingerprintCopied": "Impressão digital copiada"
   },
   "fields": {
     "name": "Nome",
