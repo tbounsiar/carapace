@@ -1,4 +1,7 @@
-//! Text helpers of the request tab: durations, sizes, JSON.
+//! Text helpers of the request tab: durations, sizes, automatic headers. Body formatting
+//! lives in `carapace_core::http::format`.
+
+pub use carapace_core::http::format::{PRETTY_CAP, json_error_line};
 
 /// "124 ms", "1.2 s" from a second.
 pub fn duration(ms: u64) -> String {
@@ -23,153 +26,6 @@ pub fn size(bytes: u64) -> String {
     } else {
         format!("{value:.1} {}", UNITS[unit])
     }
-}
-
-/// Bodies over this size are shown as received, never reformatted.
-pub const PRETTY_CAP: usize = 1024 * 1024;
-
-/// `text` indented with two spaces when it is JSON and not too large.
-pub fn pretty_json(text: &str) -> Option<String> {
-    if text.len() > PRETTY_CAP || text.trim().is_empty() {
-        return None;
-    }
-    serde_json::from_str::<serde_json::Value>(text).ok()?;
-    Some(reindent(text))
-}
-
-/// Re-indents valid JSON with two spaces, keys and numbers kept as written.
-fn reindent(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() * 2);
-    let mut depth = 0usize;
-    let mut in_string = false;
-    let mut escaped = false;
-    let newline = |out: &mut String, depth: usize| {
-        out.push('\n');
-        out.extend(std::iter::repeat_n("  ", depth));
-    };
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        if in_string {
-            out.push(c);
-            match c {
-                '\\' if !escaped => escaped = true,
-                '"' if !escaped => in_string = false,
-                _ => escaped = false,
-            }
-            continue;
-        }
-        match c {
-            '"' => {
-                in_string = true;
-                out.push(c);
-            }
-            '{' | '[' => {
-                out.push(c);
-                while chars.peek().is_some_and(|n| n.is_whitespace()) {
-                    chars.next();
-                }
-                if chars.peek().is_some_and(|n| matches!(n, '}' | ']')) {
-                    out.push(chars.next().unwrap_or(' '));
-                } else {
-                    depth += 1;
-                    newline(&mut out, depth);
-                }
-            }
-            '}' | ']' => {
-                depth = depth.saturating_sub(1);
-                newline(&mut out, depth);
-                out.push(c);
-            }
-            ',' => {
-                out.push(c);
-                newline(&mut out, depth);
-            }
-            ':' => out.push_str(": "),
-            c if c.is_whitespace() => {}
-            c => out.push(c),
-        }
-    }
-    out
-}
-
-/// Whether a content type is JSON (`application/json`, `application/problem+json`...).
-pub fn is_json(content_type: Option<&str>) -> bool {
-    content_type.is_some_and(|c| {
-        let essence = c
-            .split(';')
-            .next()
-            .unwrap_or("")
-            .trim()
-            .to_ascii_lowercase();
-        essence == "application/json" || essence.ends_with("+json")
-    })
-}
-
-fn is_name_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-')
-}
-
-/// Replaces each `${name}` outside a JSON string with what `with` returns for its index and
-/// name, and gives the names in order. `$$` stays as written.
-fn swap_references(text: &str, with: impl Fn(usize, &str) -> String) -> (String, Vec<String>) {
-    let mut out = String::with_capacity(text.len());
-    let mut names = Vec::new();
-    let mut in_string = false;
-    let mut escaped = false;
-    let mut rest = text;
-    while let Some(c) = rest.chars().next() {
-        if in_string {
-            out.push(c);
-            match c {
-                '\\' if !escaped => escaped = true,
-                '"' if !escaped => in_string = false,
-                _ => escaped = false,
-            }
-            rest = &rest[c.len_utf8()..];
-            continue;
-        }
-        if c == '"' {
-            in_string = true;
-        } else if let Some(after) = rest.strip_prefix("${")
-            && let Some(end) = after.find('}')
-            && end > 0
-            && after[..end].chars().all(is_name_char)
-        {
-            let name = &after[..end];
-            out.push_str(&with(names.len(), name));
-            names.push(name.to_owned());
-            rest = &after[end + 1..];
-            continue;
-        }
-        out.push(c);
-        rest = &rest[c.len_utf8()..];
-    }
-    (out, names)
-}
-
-/// The 1-based line of the first JSON syntax error, references taken as values; `None` when
-/// it parses or is blank.
-pub fn json_error_line(text: &str) -> Option<usize> {
-    if text.trim().is_empty() {
-        return None;
-    }
-    let (replaced, _) = swap_references(text, |_, _| "0".into());
-    match serde_json::from_str::<serde_json::Value>(&replaced) {
-        Ok(_) => None,
-        Err(e) => Some(e.line().max(1)),
-    }
-}
-
-/// A request body formatted with two spaces, its references kept unquoted where they were.
-/// `None` when it does not parse.
-pub fn format_json_template(text: &str) -> Option<String> {
-    let marker = |i: usize| format!("\"__carapace_ref_{i}__\"");
-    let (replaced, names) = swap_references(text, |i, _| marker(i));
-    let mut pretty = pretty_json(&replaced)?;
-    for (i, name) in names.iter().enumerate() {
-        pretty = pretty.replacen(&marker(i), &format!("${{{name}}}"), 1);
-    }
-    Some(pretty)
 }
 
 /// A header the send adds unless the request sets its own.
@@ -278,29 +134,6 @@ mod tests {
         assert_eq!(size(512), "512 B");
         assert_eq!(size(1536), "1.5 KB");
         assert_eq!(size(3 * 1024 * 1024), "3.0 MB");
-    }
-
-    #[test]
-    fn json_is_recognized_and_indented() {
-        assert!(is_json(Some("application/json; charset=utf-8")));
-        assert!(is_json(Some("application/problem+json")));
-        assert!(!is_json(Some("text/plain")));
-        assert!(!is_json(None));
-        assert_eq!(pretty_json("{\"a\":1}").unwrap(), "{\n  \"a\": 1\n}");
-        assert_eq!(pretty_json("not json"), None);
-    }
-
-    #[test]
-    fn template_bodies_keep_their_references() {
-        let text = "{\"id\":${id},\"name\":\"${name}\",\"n\":[${a.b}]}";
-        assert_eq!(json_error_line(text), None);
-        assert_eq!(
-            format_json_template(text).unwrap(),
-            "{\n  \"id\": ${id},\n  \"name\": \"${name}\",\n  \"n\": [\n    ${a.b}\n  ]\n}"
-        );
-        assert_eq!(json_error_line("{\n\"a\": 1,\n}"), Some(3));
-        assert_eq!(format_json_template("{\"a\": }"), None);
-        assert_eq!(json_error_line("   "), None);
     }
 
     #[test]
