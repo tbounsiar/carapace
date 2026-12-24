@@ -381,6 +381,7 @@ mod tests {
     #[gpui_kit::test]
     fn deleting_hosts_names_their_running_tunnels(cx: &mut gpui_kit::TestAppContext) {
         use carapace_core::tunnel::{State, Status};
+        cx.executor().allow_parking();
         let dir = tempfile::tempdir().unwrap();
         let (backend, _memory) = crate::backend::Backend::for_tests(dir.path().to_path_buf());
         cx.update(|cx| {
