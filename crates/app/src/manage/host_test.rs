@@ -552,10 +552,14 @@ fn unresolved_view(e: RouteFailure, auth: &AuthMethod) -> TestView {
     match hop {
         Some(place) => failure(
             error.code,
-            t(
-                "hostTest.failure.missingVariables.title",
-                "Missing variables",
-            ),
+            if error.code == "missing_variables" {
+                t(
+                    "hostTest.failure.missingVariables.title",
+                    "Missing variables",
+                )
+            } else {
+                t("hostTest.failure.failed.title", "Test failed")
+            },
             unresolved(&place, &error),
         ),
         None => {
