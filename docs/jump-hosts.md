@@ -44,12 +44,14 @@ Known host keys are stored by address and port. Two servers with the same privat
 - **The jump host does not allow port forwarding**: its SSH server refuses forwarding (`AllowTcpForwarding no` or a `PermitOpen` rule in OpenSSH).
 - **The jump host could not reach the address**: the next host is down, or its address is not valid from the jump host's network.
 - **The jump host was edited since it connected**: disconnect it, then connect again.
+- **The host changed while connecting**: it was edited while a password or host key prompt was open. What you typed was not sent; connect again.
 
 ## Limits
 
 - **New system terminal** is not available for a host with a jump host.
+- A host behind a jump host that sends data faster than it is used slows down once 8 MB are waiting. If less than 64 KB is used in 10 seconds after that, its connection is closed, so that it does not block the other hosts behind the same jump host.
 - Jump hosts from `~/.ssh/config` are not read, and a jump host cannot be typed by hand.
 
 ## Data
 
-The jump host is saved in `data.json` and is part of export and import. Files that hold a jump host use a newer format version, which older versions of Carapace refuse instead of connecting directly. An imported host whose jump host is not in the file or the target project is imported with **Host missing**. When an import removes the jump host of hosts you have, the import dialog names them and asks you to accept direct connections.
+The jump host is saved in `data.json` and is part of export and import. Files that hold a jump host use a newer format version, which older versions of Carapace refuse instead of connecting directly. An imported host whose jump host is not in the file or the target project is imported with **Host missing**. The import dialog lists every host whose jump host changes, and every request whose **Send through** host does. When they would connect directly from now on, it asks you to accept that first. Connected hosts that an import disconnects are named too, the ones behind a deleted jump host included.
