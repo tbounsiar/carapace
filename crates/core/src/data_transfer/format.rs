@@ -723,6 +723,7 @@ fn check_nodes(file: &DataFile, out: &mut Messages) {
                     port: h.port.clone(),
                     username: h.username.clone(),
                     auth: h.auth.clone(),
+                    jump_host_id: None,
                 };
                 if let Err(e) = validate::host(&input) {
                     out.push(item_error(who, e));

@@ -196,6 +196,7 @@ pub struct ValidHost {
     pub port: Template,
     pub username: Template,
     pub auth: AuthMethod,
+    pub jump_host_id: Option<String>,
 }
 
 pub fn host(input: &HostInput) -> Result<ValidHost, ConfigError> {
@@ -220,6 +221,7 @@ pub fn host(input: &HostInput) -> Result<ValidHost, ConfigError> {
         port: input.port.clone(),
         username: input.username.clone(),
         auth: input.auth.clone(),
+        jump_host_id: input.jump_host_id.clone(),
     })
 }
 

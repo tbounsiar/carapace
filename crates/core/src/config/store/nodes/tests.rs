@@ -17,6 +17,7 @@ fn input(name: &str) -> HostInput {
         port: "22".into(),
         username: "deploy".into(),
         auth: AuthMethod::Agent,
+        jump_host_id: None,
     }
 }
 
@@ -659,4 +660,117 @@ fn a_request_is_sent_through_a_host_of_its_own_scope_only() {
     assert_eq!(direct.definition.via_host_id, None);
     let raw = fs::read_to_string(_d.path().join(FILE_NAME)).unwrap();
     assert!(!raw.contains("viaHostId"));
+}
+
+fn through(name: &str, jump: &str) -> HostInput {
+    HostInput {
+        jump_host_id: Some(jump.into()),
+        ..input(name)
+    }
+}
+
+fn refused<T: std::fmt::Debug>(r: Result<T, ConfigError>, key: &str) {
+    match r {
+        Err(ConfigError::InvalidInput(t)) => assert_eq!(t.key, Some(key)),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn version(d: &tempfile::TempDir) -> u64 {
+    let v: serde_json::Value = serde_json::from_slice(&raw(d)).unwrap();
+    v["version"].as_u64().unwrap()
+}
+
+#[test]
+fn a_jump_host_is_checked_when_it_is_saved() {
+    let w = world();
+    let bastion =
+        w.s.create_host(Some(&w.pay), None, &input("bastion"))
+            .unwrap();
+    let home = w.s.create_host(None, None, &input("home")).unwrap();
+    let db =
+        w.s.create_host(Some(&w.pay), None, &through("db", &bastion.id))
+            .unwrap();
+    assert_eq!(db.jump_host_id.as_deref(), Some(bastion.id.as_str()));
+
+    let create = |jump: &str| w.s.create_host(Some(&w.pay), None, &through("x", jump));
+    refused(create(&home.id), "errors.config.jumpHostScope");
+    refused(create("gone"), "errors.config.jumpHostScope");
+    refused(create(""), "errors.config.jumpHostScope");
+    let update = |id: &str, name: &str, jump: &str| w.s.update_host(id, &through(name, jump));
+    refused(
+        update(&bastion.id, "bastion", &db.id),
+        "errors.config.jumpHostLoop",
+    );
+    refused(update(&db.id, "db", &db.id), "errors.config.jumpHostLoop");
+    let direct = w.s.update_host(&db.id, &input("db")).unwrap();
+    assert_eq!(direct.jump_host_id, None);
+}
+
+#[test]
+fn a_fifth_jump_host_is_refused() {
+    let w = world();
+    let mut last = w.s.create_host(None, None, &input("h0")).unwrap().id;
+    for i in 1..=4 {
+        last =
+            w.s.create_host(None, None, &through(&format!("h{i}"), &last))
+                .unwrap()
+                .id;
+    }
+    refused(
+        w.s.create_host(None, None, &through("h5", &last)),
+        "errors.config.jumpHostTooLong",
+    );
+}
+
+#[test]
+fn a_host_whose_jump_host_is_gone_keeps_the_reference_and_its_other_edits() {
+    let w = world();
+    let gw = w.s.create_host(None, None, &input("gw")).unwrap();
+    let db = w.s.create_host(None, None, &through("db", &gw.id)).unwrap();
+    w.s.delete_host(&gw.id).unwrap();
+    let renamed = w.s.update_host(&db.id, &through("db2", &gw.id)).unwrap();
+    assert_eq!(renamed.jump_host_id.as_deref(), Some(gw.id.as_str()));
+    // Moving apart and back repairs the link: the id is kept.
+    let gw = w.s.create_host(None, None, &input("gw")).unwrap();
+    w.s.update_host(&db.id, &through("db2", &gw.id)).unwrap();
+    w.s.move_node(&gw.id, Some(&w.pay), None, |_| {}).unwrap();
+    let cfg = w.s.snapshot().unwrap();
+    assert_eq!(cfg.host(&db.id).unwrap().jump_host_id, Some(gw.id.clone()));
+}
+
+#[test]
+fn only_a_file_with_a_jump_host_has_the_version_older_builds_refuse() {
+    let w = world();
+    let gw = w.s.create_host(None, None, &input("gw")).unwrap();
+    assert_eq!(version(&w.d), 5);
+    let db = w.s.create_host(None, None, &through("db", &gw.id)).unwrap();
+    assert_eq!(version(&w.d), 6);
+    assert_eq!(
+        w.s.snapshot().unwrap().host(&db.id).unwrap().jump_host_id,
+        Some(gw.id)
+    );
+    w.s.update_host(&db.id, &input("db")).unwrap();
+    assert_eq!(version(&w.d), 5);
+    assert!(!String::from_utf8(raw(&w.d)).unwrap().contains("jumpHostId"));
+}
+
+#[test]
+fn a_looping_file_loads() {
+    let w = world();
+    let a = w.s.create_host(None, None, &input("a")).unwrap();
+    let b = w.s.create_host(None, None, &through("b", &a.id)).unwrap();
+    let mut v: serde_json::Value = serde_json::from_slice(&raw(&w.d)).unwrap();
+    for n in v["nodes"].as_array_mut().unwrap() {
+        if n["id"] == a.id.as_str() {
+            n["jumpHostId"] = b.id.as_str().into();
+        }
+    }
+    fs::write(w.d.path().join(FILE_NAME), v.to_string()).unwrap();
+    let cfg = w.s.snapshot().unwrap();
+    let route = crate::config::jump::Routes::of(&cfg).jumps(cfg.host(&b.id).unwrap());
+    assert!(matches!(
+        route,
+        Err(crate::config::jump::RouteError::Loop { .. })
+    ));
 }

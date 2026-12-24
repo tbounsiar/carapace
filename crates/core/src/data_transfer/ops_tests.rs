@@ -39,6 +39,7 @@ fn host(name: &str) -> HostInput {
         auth: AuthMethod::Password {
             password: Some("${pw}".into()),
         },
+        jump_host_id: None,
     }
 }
 

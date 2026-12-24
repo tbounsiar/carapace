@@ -1,5 +1,6 @@
 pub mod app_settings;
 mod home;
+pub mod jump;
 mod migrate;
 pub mod model;
 mod settings;

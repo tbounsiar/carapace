@@ -759,6 +759,7 @@ mod tests {
             port: "22".into(),
             username: "deploy".into(),
             auth: carapace_core::config::model::AuthMethod::Agent,
+            jump_host_id: None,
         };
         store.create_host(None, Some(&mixed.id), &host).unwrap();
         cx.update(|cx| {

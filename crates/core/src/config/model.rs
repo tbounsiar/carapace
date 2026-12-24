@@ -50,6 +50,10 @@ pub struct Host {
     pub port: Template,
     pub username: Template,
     pub auth: AuthMethod,
+    /// The host of the same scope this one is reached through; `None` connects directly. May
+    /// name a host that is gone: connecting is refused then, never direct (see `config::jump`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jump_host_id: Option<String>,
     /// Saved local port forwards. Absent in files written before tunnels existed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tunnels: Vec<Tunnel>,
@@ -367,6 +371,8 @@ pub struct HostInput {
     pub port: Template,
     pub username: Template,
     pub auth: AuthMethod,
+    #[serde(default)]
+    pub jump_host_id: Option<String>,
 }
 
 /// Accepts a number too, so a literal port typed as a number is not a deserialization error.

@@ -173,6 +173,7 @@ fn host(name: &str, password: Option<&str>) -> HostInput {
         auth: AuthMethod::Password {
             password: password.map(str::to_owned),
         },
+        jump_host_id: None,
     }
 }
 

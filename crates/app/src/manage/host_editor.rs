@@ -127,6 +127,7 @@ impl HostDraft {
         let auth = match self.auth {
             AuthKind::Password => AuthMethod::Password {
                 password: reference(&self.password),
+                jump_host_id: None,
             },
             AuthKind::Key => AuthMethod::Key {
                 key_path: self.key_path.trim().to_owned(),
@@ -140,6 +141,7 @@ impl HostDraft {
             port: self.port.trim().to_owned(),
             username: self.username.trim().to_owned(),
             auth,
+            jump_host_id: None,
         }
     }
 }
@@ -590,6 +592,7 @@ impl HostEditor {
             port: input.port,
             username: input.username,
             auth: AuthMethod::Agent,
+            jump_host_id: None,
             tunnels: Vec::new(),
         };
         match AppModel::global(cx).read(cx).address(&host) {

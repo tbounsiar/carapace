@@ -57,6 +57,7 @@ fn host_input(name: &str) -> HostInput {
         auth: AuthMethod::Password {
             password: Some("${pw}".into()),
         },
+        jump_host_id: None,
     }
 }
 
@@ -912,6 +913,7 @@ mod races {
             port: port.to_string(),
             username: "me".into(),
             auth: AuthMethod::Password { password: None },
+            jump_host_id: None,
         }
     }
 

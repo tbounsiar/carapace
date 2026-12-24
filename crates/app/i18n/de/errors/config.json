@@ -68,5 +68,9 @@
   "variableName": "Variablennamen beginnen mit einem Buchstaben oder „_“ und enthalten nur Buchstaben, Ziffern, „_“, „.“ und „-“ (höchstens {max} Zeichen)",
   "variableTwice": "die Variable {name} ist zweimal definiert",
   "viaHostBlank": "der Host zum Senden ist leer",
-  "viaHostScope": "eine Anfrage kann nur über einen Host ihres eigenen Projekts gesendet werden"
+  "viaHostScope": "eine Anfrage kann nur über einen Host ihres eigenen Projekts gesendet werden",
+  "jumpHostScope": "der Jump-Host muss ein Host desselben Projekts sein",
+  "jumpHostBroken": "der Jump-Host kann nicht verwendet werden: sein eigener Jump-Host fehlt",
+  "jumpHostLoop": "ein Host kann nicht über sich selbst erreicht werden",
+  "jumpHostTooLong": "eine Route enthält höchstens {max} Jump-Hosts"
 }

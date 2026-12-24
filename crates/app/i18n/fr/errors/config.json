@@ -68,5 +68,9 @@
   "variableName": "Le nom d’une variable commence par une lettre ou « _ » et ne contient que des lettres, des chiffres, « _ », « . » et « - » ({max} caractères au plus)",
   "variableTwice": "La variable {name} est définie deux fois",
   "viaHostBlank": "l’hôte d’envoi est vide",
-  "viaHostScope": "une requête ne peut passer que par un hôte de son propre projet"
+  "viaHostScope": "une requête ne peut passer que par un hôte de son propre projet",
+  "jumpHostScope": "l’hôte de rebond doit être un hôte du même projet",
+  "jumpHostBroken": "l’hôte de rebond n’est pas utilisable : son propre hôte de rebond est introuvable",
+  "jumpHostLoop": "un hôte ne peut pas être joint à travers lui-même",
+  "jumpHostTooLong": "un trajet comporte au plus {max} hôtes de rebond"
 }

@@ -295,6 +295,7 @@ fn delete_clears_the_active_choice_and_lists_every_host_of_the_project() {
         port: "22".into(),
         username: "u".into(),
         auth: crate::config::model::AuthMethod::Agent,
+        jump_host_id: None,
     };
     let root = s.create_host(Some(&p.id), None, &input("a")).unwrap();
     let deep = s

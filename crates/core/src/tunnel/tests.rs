@@ -352,6 +352,7 @@ fn host_input(name: &str) -> HostInput {
         port: "22".into(),
         username: "me".into(),
         auth: AuthMethod::Agent,
+        jump_host_id: None,
     }
 }
 

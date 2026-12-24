@@ -16,6 +16,7 @@ pub(crate) fn host(n: u32, name: &str, project: Option<u32>, parent: Option<u32>
         port: "22".into(),
         username: "u".into(),
         auth: AuthMethod::Agent,
+        jump_host_id: None,
         tunnels: Vec::new(),
     })
 }

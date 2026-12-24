@@ -287,6 +287,7 @@ mod tests {
             auth: AuthMethod::Password {
                 password: Some("${missing_secret}".into()),
             },
+            jump_host_id: None,
             tunnels: Vec::new(),
         }
     }

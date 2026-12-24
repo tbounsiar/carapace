@@ -292,6 +292,7 @@ async fn deploy_to(
             auth: AuthMethod::Key {
                 key_path: key.key.path.clone(),
                 passphrase: None,
+                jump_host_id: None,
             },
         };
         cx.update(|cx| {
@@ -358,6 +359,7 @@ mod tests {
             port: "22".into(),
             username: "u".into(),
             auth: AuthMethod::Agent,
+            jump_host_id: None,
             tunnels: Vec::new(),
         });
         let nodes = vec![

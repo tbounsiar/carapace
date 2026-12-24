@@ -37,6 +37,7 @@ fn input(auth: AuthMethod) -> HostInput {
         port: "${port}".into(),
         username: "${user}".into(),
         auth,
+        jump_host_id: None,
     }
 }
 
