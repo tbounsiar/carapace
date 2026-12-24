@@ -394,3 +394,18 @@ fn merging_a_file_that_cannot_hold_jump_hosts_keeps_the_ones_here() {
     let out = run(&here, &f, Strategy::Merge);
     assert_eq!(h(&out.result, "db").jump_host_id, None);
 }
+
+#[test]
+fn every_host_made_direct_is_named_however_long_the_plan() {
+    let mut here = vec![host(1, "bastion", None, None)];
+    let mut there = here.clone();
+    for i in 0..600 {
+        let name = format!("db{i}");
+        here.push(via(host(1000 + i, &name, None, None), 1));
+        there.push(host(1000 + i, &name, None, None));
+    }
+    let out = run(&home(here), &home_file(there), Strategy::Replace);
+    assert!(out.plan.more_items > 0);
+    assert_eq!(out.plan.made_direct.len(), 600);
+    assert_eq!(out.plan.made_direct[0].from, to_host("bastion"));
+}

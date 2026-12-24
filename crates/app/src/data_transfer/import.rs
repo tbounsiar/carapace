@@ -29,6 +29,8 @@ pub struct ImportView {
     preview: ImportPreview,
     strategy: Strategy,
     trust: bool,
+    /// Hosts losing their jump host were accepted.
+    direct: bool,
     busy: bool,
     /// The data changed since the preview, which was computed again.
     refreshed: bool,
@@ -84,7 +86,7 @@ impl ImportView {
         }
     }
 
-    /// Nothing blocks it, and secrets sent to new servers were trusted.
+    /// Nothing blocks it, and what sends secrets or connections elsewhere was accepted.
     fn can_apply(&self) -> bool {
         let plan = self.plan();
         !self.busy
@@ -92,6 +94,7 @@ impl ImportView {
             && plan.blocking.is_empty()
             && !nothing(plan)
             && (plan.secrets_sent_to.is_empty() || self.trust)
+            && (plan.made_direct.is_empty() || self.direct)
     }
 
     fn render_preview(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -147,6 +150,7 @@ impl ImportView {
                     .on_click(cx.listener(|this, index: &usize, _, cx| {
                         this.strategy = Strategy::ALL[*index];
                         this.trust = false;
+                        this.direct = false;
                         cx.notify();
                     })),
             );
@@ -305,6 +309,39 @@ impl ImportView {
                     ),
             );
         }
+        if !plan.made_direct.is_empty() {
+            let direct = ChangeValue::Jump(JumpView::None);
+            let lines = plan.made_direct.iter().map(|m| {
+                div()
+                    .text_sm()
+                    .child(jump_line(&m.location, &m.host, &m.from, &direct))
+            });
+            body = body.child(
+                v_flex()
+                    .gap_1()
+                    .child(Alert::warning(
+                        "import-made-direct",
+                        t(
+                            "dataTransfer.import.directWarning",
+                            "These hosts will connect directly, without their jump host",
+                        ),
+                    ))
+                    .children(lines)
+                    .child(
+                        Checkbox::new("import-direct")
+                            .self_start()
+                            .checked(self.direct)
+                            .label(t(
+                                "dataTransfer.import.direct",
+                                "Connect these hosts directly",
+                            ))
+                            .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                this.direct = *checked;
+                                cx.notify();
+                            })),
+                    ),
+            );
+        }
         body.child(div().text_sm().text_color(muted).child(t(
             "dataTransfer.import.backupNote",
             "A backup of your current data is saved first.",
@@ -405,16 +442,23 @@ fn jump_changes(plan: &ImportPlan) -> Vec<SharedString> {
     plan.items
         .iter()
         .flat_map(|i| i.changes.iter().map(move |c| (i, c)))
-        .filter(|(_, c)| c.field == Field::JumpHost)
-        .map(|(i, c)| {
-            let detail = tf(
-                "dataTransfer.detail.jumpHost",
-                "Jump host: {from} → {to}",
-                &[("from", &jump_text(&c.from)), ("to", &jump_text(&c.to))],
-            );
-            format!("{} — {detail}", place(&i.location, &i.name)).into()
-        })
+        .filter(|(_, c)| c.field == Field::JumpHost && !c.makes_direct())
+        .map(|(i, c)| jump_line(&i.location, &i.name, &c.from, &c.to))
         .collect()
+}
+
+fn jump_line(
+    location: &[String],
+    host: &str,
+    from: &ChangeValue,
+    to: &ChangeValue,
+) -> SharedString {
+    let detail = tf(
+        "dataTransfer.detail.jumpHost",
+        "Jump host: {from} → {to}",
+        &[("from", &jump_text(from)), ("to", &jump_text(to))],
+    );
+    format!("{} — {detail}", place(location, host)).into()
 }
 
 /// "deploy@10.0.0.5:22 via bastion → app-gw". `addresses` adds where each jump host is.
@@ -647,6 +691,7 @@ fn refresh(view: Entity<ImportView>, cx: &mut App) {
                 v.busy = false;
                 v.refreshed = true;
                 v.trust = false;
+                v.direct = false;
                 cx.notify();
             }),
             Err(e) => {
@@ -767,6 +812,7 @@ fn open_dialog(preview: ImportPreview, window: &mut Window, cx: &mut App) {
         preview,
         strategy: Strategy::Merge,
         trust: false,
+        direct: false,
         busy: false,
         refreshed: false,
         result: None,

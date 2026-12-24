@@ -177,6 +177,8 @@
     "refreshed": "Tus datos cambiaron desde esta vista previa. La vista previa se actualizó.",
     "secretsWarning": "Los secretos guardados irán a servidores nuevos",
     "trust": "Confío en estos servidores",
+    "directWarning": "Estos hosts se conectarán directamente, sin su host de salto",
+    "direct": "Conectar estos hosts directamente",
     "backupNote": "Primero se guarda una copia de seguridad de tus datos actuales.",
     "submit": "Importar",
     "submitReplace": "Reemplazar…",

@@ -177,6 +177,8 @@
     "refreshed": "Your data changed since this preview. The preview was updated.",
     "secretsWarning": "Saved secrets will go to new servers",
     "trust": "I trust these servers",
+    "directWarning": "These hosts will connect directly, without their jump host",
+    "direct": "Connect these hosts directly",
     "backupNote": "A backup of your current data is saved first.",
     "submit": "Import",
     "submitReplace": "Replace…",

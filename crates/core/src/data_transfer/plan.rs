@@ -136,6 +136,12 @@ pub struct Change {
     pub to: ChangeValue,
 }
 
+impl Change {
+    pub fn makes_direct(&self) -> bool {
+        self.to == ChangeValue::Jump(JumpView::None)
+    }
+}
+
 /// A string for every field but `auth`, which is the authentication as the host stores it, and
 /// `jumpHost`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -288,7 +294,17 @@ pub struct ImportPlan {
     /// Hosts that will not connect after the import because their jump host is not in their
     /// scope: those the file placed, and those here that lose it.
     pub missing_jump_hosts: Vec<MissingJumpHost>,
+    /// Hosts here that lose their jump host and connect directly after the import, all of them.
+    pub made_direct: Vec<MadeDirect>,
     pub blocking: Vec<Text>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MadeDirect {
+    pub host: String,
+    pub location: Vec<String>,
+    pub from: ChangeValue,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -2696,6 +2712,16 @@ pub fn plan(ctx: &Context<'_>, strategy: Strategy) -> Outcome {
 
     let mut items = std::mem::take(&mut b.items);
     items.sort_by_key(group);
+    let made_direct = items
+        .iter()
+        .flat_map(|i| i.changes.iter().map(move |c| (i, c)))
+        .filter(|(_, c)| c.makes_direct())
+        .map(|(i, c)| MadeDirect {
+            host: i.name.clone(),
+            location: i.location.clone(),
+            from: c.from.clone(),
+        })
+        .collect();
     let skipped: Vec<PlanItem> = items
         .iter()
         .filter(|i| i.action == Action::Skip)
@@ -2720,6 +2746,7 @@ pub fn plan(ctx: &Context<'_>, strategy: Strategy) -> Outcome {
         removed_environment_ids: b.removed_environments.clone(),
         secrets_sent_to,
         missing_jump_hosts,
+        made_direct,
         blocking,
     };
     Outcome {

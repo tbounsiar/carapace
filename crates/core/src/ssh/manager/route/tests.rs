@@ -257,7 +257,7 @@ async fn a_jump_host_that_is_not_connected_is_never_replaced_by_a_direct_connect
     let c = chain(156, 3).await;
     let err = c.connect(2).await.unwrap_err();
     assert_eq!(err.code(), "jump_ended");
-    assert_eq!(err.to_string(), "The connection to C1 ended.");
+    assert_eq!(err.to_string(), "The connection to C0 ended.");
     let mut ticket = c.manager.start_test("t").unwrap();
     assert_eq!(
         c.last_probe(&mut ticket).await.unwrap_err().code(),
@@ -265,7 +265,8 @@ async fn a_jump_host_that_is_not_connected_is_never_replaced_by_a_direct_connect
     );
     // The nearest jump host only: the one before the host is still missing.
     c.connect(0).await.unwrap();
-    assert_eq!(c.connect(2).await.unwrap_err().code(), "jump_ended");
+    let err = c.connect(2).await.unwrap_err();
+    assert_eq!(err.to_string(), "The connection to C1 ended.");
     assert_eq!(c.servers[1].accepted() + c.servers[2].accepted(), 0);
     assert!(c.servers[0].forwards().is_empty());
 }
@@ -686,8 +687,28 @@ async fn a_saved_password_is_not_sent_through_another_route() {
     c.connect_with(1, None, quiet()).await.unwrap();
     c.manager.disconnect("c1").await.unwrap();
     let sent = c.servers[1].passwords().len();
-    c.targets[1].route[0].hostname = "bastion.elsewhere".into();
+    c.manager.disconnect("c0").await.unwrap();
+    c.targets[0].username = "other".into();
+    c.targets[1].route = vec![hop(&c.targets[0])];
+    c.connect(0).await.unwrap();
     let err = c.connect_with(1, None, quiet()).await.unwrap_err();
     assert_eq!(err.code(), "secret_required");
     assert_eq!(c.servers[1].passwords().len(), sent);
+}
+
+#[tokio::test]
+async fn a_jump_host_edited_since_it_connected_carries_nothing_new() {
+    let mut c = chain(208, 3).await;
+    c.connect(0).await.unwrap();
+    c.connect(1).await.unwrap();
+    // The farther of the two is as before; the one it goes through is not.
+    c.targets[0].username = "other".into();
+    c.targets[2].route[0] = hop(&c.targets[0]);
+    let err = c.connect(2).await.unwrap_err();
+    assert!(matches!(err, SshError::JumpChanged { jump } if jump == "C0"));
+    assert_eq!(c.servers[2].accepted(), 0);
+    c.manager.disconnect("c0").await.unwrap();
+    c.targets[1].route = vec![hop(&c.targets[0])];
+    c.targets[2].route = c.targets[..2].iter().map(hop).collect();
+    c.connect_all().await;
 }

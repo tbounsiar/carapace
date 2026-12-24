@@ -26,17 +26,31 @@ use crate::model::AppModel;
 pub(super) struct Failure {
     pub error: CommandError,
     pub quiet: bool,
+    /// The user refused to go on: like a cancel, the jump hosts it opened are closed.
+    pub declined: bool,
 }
 
 impl Failure {
     pub(super) fn quiet(error: CommandError) -> Self {
-        Self { error, quiet: true }
+        Self {
+            error,
+            quiet: true,
+            declined: false,
+        }
+    }
+
+    pub(super) fn declined(error: CommandError) -> Self {
+        Self {
+            declined: true,
+            ..Self::quiet(error)
+        }
     }
 
     pub(super) fn loud(error: CommandError) -> Self {
         Self {
             error,
             quiet: false,
+            declined: false,
         }
     }
 
@@ -132,11 +146,17 @@ impl Drop for Unfinished {
 const CLOSE_TRIES: u32 = 40;
 const CLOSE_WAIT: Duration = Duration::from_millis(50);
 
+/// The same once that did not suffice: a host test can borrow the jump host for minutes.
+const CLOSE_WAIT_LONG: Duration = Duration::from_secs(1);
+
 /// The jump hosts a connect opened. Dropped unless kept (cancelled, or nobody waits any more), it
 /// closes the ones nothing else needs, the farthest first.
 struct Opened {
     /// (connection id, host id), in connect order.
     hops: Vec<(String, String)>,
+    /// The leg waited for: it may end just as the connect is cancelled.
+    pending: Option<SharedLeg>,
+    kept: bool,
     /// The connect's own claim on its route, not counted as a need.
     token: Option<u64>,
     connections: Option<Entity<Connections>>,
@@ -145,20 +165,28 @@ struct Opened {
 
 impl Opened {
     fn keep(&mut self) {
-        self.hops.clear();
+        self.kept = true;
     }
 }
 
 impl Drop for Opened {
     fn drop(&mut self) {
-        let hops = std::mem::take(&mut self.hops);
-        let Some(connections) = self.connections.take().filter(|_| !hops.is_empty()) else {
+        let mut hops = std::mem::take(&mut self.hops);
+        if let Some(Some(Ok((info, true)))) = self.pending.take().map(|leg| leg.now_or_never()) {
+            hops.push((info.connection_id, info.host_id));
+        }
+        let Some(connections) = self.connections.take() else {
             return;
         };
-        let token = self.token;
+        let (token, kept) = (self.token, self.kept);
+        // The drop may run inside an update of the app.
         self.cx
             .spawn(async move |cx| {
-                for (id, host_id) in hops.into_iter().rev() {
+                let left = connections.update(cx, |c, _| c.take_handed_over(token));
+                if kept {
+                    return;
+                }
+                for (id, host_id) in left.into_iter().chain(hops).rev() {
                     close_unused(&connections, token, &id, &host_id, cx).await;
                 }
             })
@@ -173,9 +201,10 @@ async fn close_unused(
     host_id: &str,
     cx: &mut AsyncApp,
 ) {
-    for _ in 0..CLOSE_TRIES {
+    for tries in 0u32.. {
         let closing = cx.update(|cx| {
-            if connections.read(cx).needs(id, token) {
+            // Another connect goes through it: closing it is now up to that one.
+            if connections.update(cx, |c, _| c.hand_over(id, host_id, token)) {
                 return None;
             }
             // The jump host's own start-at-connect tunnels came with it, nobody asked for them.
@@ -183,14 +212,22 @@ async fn close_unused(
             let ssh = cx.backend().ssh.clone();
             let id = id.to_owned();
             Some(cx.backend().spawn(async move {
-                !ssh.is_connected(&id).await || ssh.disconnect_if_unused(&id, own).await
+                !ssh.is_connected(&id).await
+                    || ssh.disconnect_if_unused(&id, own).await
+                    // Hosts connected through it keep it, as after any connect.
+                    || !ssh.behind(&id).await.is_empty()
             }))
         });
         let Some(closing) = closing else { return };
         if closing.await != Some(false) {
             return;
         }
-        cx.background_executor().timer(CLOSE_WAIT).await;
+        let wait = if tries < CLOSE_TRIES {
+            CLOSE_WAIT
+        } else {
+            CLOSE_WAIT_LONG
+        };
+        cx.background_executor().timer(wait).await;
     }
 }
 
@@ -217,6 +254,8 @@ pub(super) fn start(
     };
     let mut opened = Opened {
         hops: Vec::new(),
+        pending: None,
+        kept: false,
         token,
         connections: connections.clone(),
         cx: cx.to_async(),
@@ -242,7 +281,7 @@ pub(super) fn start(
             Err(failure) => {
                 // Jump hosts that connected stay open after a failure, so a retry does not ask
                 // for their passwords again.
-                if !failure.is_cancel() {
+                if !failure.is_cancel() && !failure.declined {
                     opened.keep();
                 }
                 if !failure.quiet && !failure.is_cancel() {
@@ -281,8 +320,11 @@ impl Route {
         cx: &mut AsyncWindowContext,
     ) -> Result<ConnectionInfo, Failure> {
         let Some(Planned { legs, up }) = self.plan(cx).await? else {
-            let (info, _) = self.leg(self.host_id.clone(), None, None, cx)?.await?;
-            return Ok(info);
+            let leg = self.leg(self.host_id.clone(), None, None, cx)?;
+            opened.pending = Some(leg.clone());
+            let result = leg.await;
+            opened.pending = None;
+            return Ok(result?.0);
         };
         let total = legs.len();
         self.update(cx, |c, _| {
@@ -312,15 +354,16 @@ impl Route {
                     c.update_registry(cx, |r| r.set_progress(&self.connection_id, progress))
                 });
             }
-            let (info, fresh) = self
-                .leg(
-                    leg.target.host_id.clone(),
-                    hop,
-                    Some(leg.target.route.clone()),
-                    cx,
-                )?
-                .await
-                .map_err(|e| e.at(&place))?;
+            let leg = self.leg(
+                leg.target.host_id.clone(),
+                hop,
+                Some(leg.target.route.clone()),
+                cx,
+            )?;
+            opened.pending = Some(leg.clone());
+            let result = leg.await;
+            opened.pending = None;
+            let (info, fresh) = result.map_err(|e| e.at(&place))?;
             if i + 1 == total {
                 return Ok(info);
             }

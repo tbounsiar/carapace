@@ -36,5 +36,6 @@
   "jumpHostTooLong": "Não conectado: a rota de {host} tem mais de {max} hosts de salto.",
   "jumpProhibited": "{jump} não permite o encaminhamento de portas, necessário para um host de salto.",
   "jumpUnreachable": "{jump} não conseguiu alcançar {address}.",
-  "jumpEnded": "A conexão com {jump} foi encerrada."
+  "jumpEnded": "A conexão com {jump} foi encerrada.",
+  "jumpChanged": "{jump} foi editado depois de se conectar. Desconecte-o e tente novamente."
 }

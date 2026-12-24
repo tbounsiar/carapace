@@ -55,6 +55,20 @@ impl PartialEq for Hop {
 
 impl Eq for Hop {}
 
+impl Hop {
+    fn endpoint(&self) -> String {
+        super::endpoint(&self.hostname, self.port, &self.username)
+    }
+}
+
+impl super::Connection {
+    /// Whether it was made to `endpoint` through the jump hosts of `route`.
+    fn is_at(&self, endpoint: &str, route: &[Hop]) -> bool {
+        self.identity.endpoint == endpoint
+            && self.path.iter().eq(route.iter().map(|h| &h.connection_id))
+    }
+}
+
 /// The live connection that carries another one.
 #[derive(Clone)]
 pub(super) struct Carrier {
@@ -67,6 +81,17 @@ pub(super) struct Carrier {
 }
 
 impl Carrier {
+    fn of(connection_id: &str, conn: &super::Connection) -> Self {
+        let mut path = conn.path.clone();
+        path.push(connection_id.to_owned());
+        Self {
+            handle: conn.handle.clone(),
+            ended: conn.ended.subscribe(),
+            path,
+            _user: conn.users.clone(),
+        }
+    }
+
     fn is_live(&self) -> bool {
         !self.handle.is_closed() && self.ended.borrow().is_none()
     }
@@ -232,29 +257,24 @@ fn ended(hop: &Hop) -> SshError {
 
 impl SshManager {
     /// The open connection of the last jump host of `target`; `None` for a direct target only. A
-    /// jump host that is not connected is an error, never a direct connection.
+    /// jump host that is not connected is an error, never a direct connection, and so is one
+    /// edited since it connected: it is not the route the user sees and saved the password for.
     pub(super) async fn carrier_of(&self, target: &Target) -> Result<Option<Carrier>, SshError> {
-        match target.route.last() {
-            None => Ok(None),
-            Some(hop) => self
-                .carrier(&hop.connection_id)
-                .await
-                .map(Some)
-                .ok_or_else(|| ended(hop)),
-        }
-    }
-
-    pub(super) async fn carrier(&self, connection_id: &str) -> Option<Carrier> {
         let sessions = self.sessions.lock().await;
-        let conn = sessions.get(connection_id).filter(|c| c.is_live())?;
-        let mut path = conn.path.clone();
-        path.push(connection_id.to_owned());
-        Some(Carrier {
-            handle: conn.handle.clone(),
-            ended: conn.ended.subscribe(),
-            path,
-            _user: conn.users.clone(),
-        })
+        let mut carrier = None;
+        for (i, hop) in target.route.iter().enumerate() {
+            let conn = sessions
+                .get(&hop.connection_id)
+                .filter(|c| c.is_live())
+                .ok_or_else(|| ended(hop))?;
+            if !conn.is_at(&hop.endpoint(), &target.route[..i]) {
+                return Err(SshError::JumpChanged {
+                    jump: hop.name.clone(),
+                });
+            }
+            carrier = Some(Carrier::of(&hop.connection_id, conn));
+        }
+        Ok(carrier)
     }
 
     /// A stream to `target` through `carrier`: the jump host resolves the name and connects.
@@ -317,15 +337,11 @@ impl SshManager {
     /// The open connection of a test's jump host, unless the host was edited since: a test is
     /// about the route as it is now.
     pub(super) async fn carrier_as(&self, target: &Target) -> Option<Carrier> {
-        {
-            let sessions = self.sessions.lock().await;
-            let conn = sessions.get(&target.connection_id)?;
-            let path = target.route.iter().map(|h| &h.connection_id);
-            if conn.identity.endpoint != target.endpoint() || !conn.path.iter().eq(path) {
-                return None;
-            }
-        }
-        self.carrier(&target.connection_id).await
+        let sessions = self.sessions.lock().await;
+        let id = &target.connection_id;
+        let conn = sessions.get(id).filter(|c| c.is_live())?;
+        conn.is_at(&target.endpoint(), &target.route)
+            .then(|| Carrier::of(id, conn))
     }
 
     /// Whether `connection_id` is open; a caller that finds it so has nothing to connect.

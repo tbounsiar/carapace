@@ -36,5 +36,6 @@
   "jumpHostTooLong": "Non connecté : le trajet de {host} compte plus de {max} hôtes de rebond.",
   "jumpProhibited": "{jump} n’autorise pas la redirection de port, nécessaire à un hôte de rebond.",
   "jumpUnreachable": "{jump} n’a pas pu joindre {address}.",
-  "jumpEnded": "La connexion à {jump} s’est terminée."
+  "jumpEnded": "La connexion à {jump} s’est terminée.",
+  "jumpChanged": "{jump} a été modifié depuis sa connexion. Déconnectez-le, puis réessayez."
 }

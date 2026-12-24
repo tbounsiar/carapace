@@ -167,7 +167,7 @@ impl Target {
     }
 
     fn endpoint(&self) -> String {
-        format!("{}:{}:{}", self.hostname, self.port, self.username)
+        endpoint(&self.hostname, self.port, &self.username)
     }
 
     fn info(&self) -> ConnectionInfo {
@@ -186,6 +186,10 @@ impl Target {
             TargetAuth::Agent => AuthKind::Agent,
         }
     }
+}
+
+fn endpoint(hostname: &str, port: u16, username: &str) -> String {
+    format!("{hostname}:{port}:{username}")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

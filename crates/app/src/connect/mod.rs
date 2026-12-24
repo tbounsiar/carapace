@@ -17,7 +17,7 @@ use carapace_core::error::CommandError;
 use carapace_core::keychain::check_secret;
 use carapace_core::resolve;
 use carapace_core::ssh::{
-    ConnectEvent, ConnectionInfo, Credential, Emit, EndReason, Hop, SshError, connection_id,
+    ConnectEvent, ConnectionInfo, Credential, Emit, Hop, SshError, SshManager, connection_id,
 };
 use futures::channel::mpsc;
 use futures::future::LocalBoxFuture;
@@ -79,22 +79,13 @@ pub fn disconnect(
 ) -> Task<Result<(), CommandError>> {
     let id = connection_id(host_id, environment_id);
     let ssh = cx.backend().ssh.clone();
-    let closing = id.clone();
-    let run = cx
-        .backend()
-        .spawn(async move { ssh.disconnect(&closing).await });
-    let connections = Connections::global(cx);
-    cx.spawn(async move |cx| {
-        let result = run
-            .await
+    let run = cx.backend().spawn(async move { ssh.disconnect(&id).await });
+    // The registry follows the core's own end event. A server slow to close can outlast a
+    // reconnect, which must not be marked as ended here.
+    cx.spawn(async move |_| {
+        run.await
             .unwrap_or(Err(SshError::Cancelled))
-            .map_err(CommandError::from);
-        if result.is_ok()
-            && let Some(c) = connections
-        {
-            c.update(cx, |c, cx| c.ended(&id, EndReason::User, None, cx));
-        }
-        result
+            .map_err(CommandError::from)
     })
 }
 
@@ -214,6 +205,39 @@ struct Attempt {
     changed: Option<ChangedKey>,
 }
 
+/// A connection the core opened, on its way to the screen that asked for it. Dropped before it
+/// gets there (cancelled at that moment), it is closed: no screen would show it.
+struct Undelivered {
+    ssh: Option<Arc<SshManager>>,
+    connection_id: String,
+    runtime: tokio::runtime::Handle,
+}
+
+impl Undelivered {
+    /// Called on the core runtime.
+    fn new(ssh: Arc<SshManager>, info: &ConnectionInfo) -> Self {
+        Self {
+            ssh: Some(ssh),
+            connection_id: info.connection_id.clone(),
+            runtime: tokio::runtime::Handle::current(),
+        }
+    }
+
+    fn delivered(mut self) {
+        self.ssh = None;
+    }
+}
+
+impl Drop for Undelivered {
+    fn drop(&mut self) {
+        if let Some(ssh) = self.ssh.take() {
+            let id = std::mem::take(&mut self.connection_id);
+            self.runtime
+                .spawn(async move { ssh.disconnect_if_unused(&id, 0).await });
+        }
+    }
+}
+
 fn changed_key(event: ConnectEvent) -> Option<ChangedKey> {
     match event {
         ConnectEvent::HostKeyChanged {
@@ -288,7 +312,7 @@ impl Flow {
                     };
                     self.set_state(ConnState::AwaitingHostKey, cx);
                     if !self.replace_key(changed, cx).await? {
-                        return Err(Failure::quiet(err));
+                        return Err(Failure::declined(err));
                     }
                     self.set_state(ConnState::Connecting, cx);
                 }
@@ -322,6 +346,13 @@ impl Flow {
                         }
                         None => return Err(cancelled().into()),
                     }
+                }
+                // Rejected in its prompt.
+                Next::Notify if err.code == SshError::HostKeyRejected.code() => {
+                    return Err(Failure {
+                        quiet: false,
+                        ..Failure::declined(err)
+                    });
                 }
                 Next::Notify => return Err(err.into()),
             }
@@ -363,7 +394,11 @@ impl Flow {
                     let connected = core
                         .connect_timed(&target, credential, &current, cancel, emit)
                         .await?;
-                    Ok::<_, CommandError>((connected.info, connected.opened.is_some()))
+                    let fresh = connected
+                        .opened
+                        .is_some()
+                        .then(|| Undelivered::new(core, &connected.info));
+                    Ok::<_, CommandError>((connected.info, fresh))
                 });
                 (cx.spawn(async move |_| run.await), ssh)
             })
@@ -410,6 +445,11 @@ impl Flow {
         while let Ok(event) = events.try_recv() {
             changed = changed_key(event).or(changed);
         }
+        let result = result.map(|(info, fresh)| {
+            let opened = fresh.is_some();
+            fresh.into_iter().for_each(Undelivered::delivered);
+            (info, opened)
+        });
         Ok(Attempt { result, changed })
     }
 

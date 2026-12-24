@@ -36,5 +36,6 @@
   "jumpHostTooLong": "Sin conectar: la ruta de {host} tiene más de {max} hosts de salto.",
   "jumpProhibited": "{jump} no permite el reenvío de puertos, necesario para un host de salto.",
   "jumpUnreachable": "{jump} no pudo llegar a {address}.",
-  "jumpEnded": "La conexión con {jump} terminó."
+  "jumpEnded": "La conexión con {jump} terminó.",
+  "jumpChanged": "{jump} se editó después de conectarse. Desconéctalo y vuelve a intentarlo."
 }

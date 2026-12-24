@@ -36,5 +36,6 @@
   "jumpHostTooLong": "Nicht verbunden: Die Route von {host} hat mehr als {max} Jump-Hosts.",
   "jumpProhibited": "{jump} erlaubt keine Portweiterleitung, die ein Jump-Host benötigt.",
   "jumpUnreachable": "{jump} konnte {address} nicht erreichen.",
-  "jumpEnded": "Die Verbindung zu {jump} wurde beendet."
+  "jumpEnded": "Die Verbindung zu {jump} wurde beendet.",
+  "jumpChanged": "{jump} wurde seit dem Verbinden bearbeitet. Trennen Sie die Verbindung und versuchen Sie es erneut."
 }

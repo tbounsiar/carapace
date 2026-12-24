@@ -16,12 +16,12 @@ Connecting opens each host of the route in order, then the host. The status name
 
 - A jump host that is already connected in the same environment is reused, without prompts.
 - A jump host opened this way stays connected until you disconnect it, and starts its own tunnels marked **Start when <host> connects**.
-- **Cancel** stops the connect and closes the jump hosts it opened, unless something else uses them.
+- **Cancel**, or refusing a host key, stops the connect and closes the jump hosts it opened, unless something else uses them.
 - When a host of the route fails, the message names it. The ones before it stay connected, so a retry does not ask for their passwords again.
 
 Terminals, files, tunnels, HTTP requests sent through the host, key deployment and the external editor all use the route.
 
-Editing a host does not change an open connection: a new address or jump host applies the next time it connects. A jump host that is still open keeps serving the hosts behind it; disconnect it to use its new settings.
+Editing a host does not change an open connection: a new address or jump host applies the next time it connects. Hosts already connected through a jump host you edit stay connected. New connections through it are refused until you disconnect it, so that nothing goes over the old route.
 
 ## Disconnect
 
@@ -43,6 +43,7 @@ Known host keys are stored by address and port. Two servers with the same privat
 
 - **The jump host does not allow port forwarding**: its SSH server refuses forwarding (`AllowTcpForwarding no` or a `PermitOpen` rule in OpenSSH).
 - **The jump host could not reach the address**: the next host is down, or its address is not valid from the jump host's network.
+- **The jump host was edited since it connected**: disconnect it, then connect again.
 
 ## Limits
 
@@ -51,4 +52,4 @@ Known host keys are stored by address and port. Two servers with the same privat
 
 ## Data
 
-The jump host is saved in `data.json` and is part of export and import. Files that hold a jump host use a newer format version, which older versions of Carapace refuse instead of connecting directly. An imported host whose jump host is not in the file or the target project is imported with **Host missing**.
+The jump host is saved in `data.json` and is part of export and import. Files that hold a jump host use a newer format version, which older versions of Carapace refuse instead of connecting directly. An imported host whose jump host is not in the file or the target project is imported with **Host missing**. When an import removes the jump host of hosts you have, the import dialog names them and asks you to accept direct connections.

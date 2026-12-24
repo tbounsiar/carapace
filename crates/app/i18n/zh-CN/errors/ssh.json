@@ -36,5 +36,6 @@
   "jumpHostTooLong": "未连接：{host} 的路径超过 {max} 个跳板机。",
   "jumpProhibited": "{jump} 不允许端口转发，而跳板机需要此功能。",
   "jumpUnreachable": "{jump} 无法连接到 {address}。",
-  "jumpEnded": "与 {jump} 的连接已结束。"
+  "jumpEnded": "与 {jump} 的连接已结束。",
+  "jumpChanged": "{jump} 在连接后被编辑过。请先断开连接，然后重试。"
 }

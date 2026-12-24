@@ -256,6 +256,9 @@ pub struct Connections {
     asked: HashSet<String>,
     /// Jump hosts whose loss was already told, until they connect again.
     told: HashSet<String>,
+    /// Jump hosts of cancelled connects that another connect still goes through, by its token:
+    /// it closes them if it is cancelled too. (connection id, host id).
+    handed_over: HashMap<u64, Vec<(String, String)>>,
     last_token: u64,
     _ends: Task<()>,
 }
@@ -272,6 +275,7 @@ impl Connections {
             legs: HashMap::new(),
             asked: HashSet::new(),
             told: HashSet::new(),
+            handed_over: HashMap::new(),
             last_token: 0,
             _ends: Task::ready(()),
         }
@@ -301,15 +305,35 @@ impl Connections {
         self.asked.insert(connection_id.to_owned());
     }
 
-    /// Whether the user opened `connection_id`, or a connect other than `token` goes through it.
-    pub(super) fn needs(&self, connection_id: &str, token: Option<u64>) -> bool {
-        self.asked.contains(connection_id)
-            || self.running_leg(connection_id).is_some()
-            || self.running.values().any(|r| {
-                Some(r.token) != token
-                    && r.flow.upgrade().is_some()
-                    && r.hops.iter().any(|h| h == connection_id)
-            })
+    /// Whether a jump host opened by the cancelled connect `token` is not to be closed by it: the
+    /// user opened it too, or another connect goes through it and takes it over.
+    pub(super) fn hand_over(
+        &mut self,
+        connection_id: &str,
+        host_id: &str,
+        token: Option<u64>,
+    ) -> bool {
+        if self.asked.contains(connection_id) {
+            return true;
+        }
+        let next = self
+            .running
+            .values()
+            .filter(|r| Some(r.token) != token && r.flow.upgrade().is_some())
+            .find(|r| r.hops.iter().any(|h| h == connection_id))
+            .map(|r| r.token);
+        if let Some(next) = next {
+            let hop = (connection_id.to_owned(), host_id.to_owned());
+            self.handed_over.entry(next).or_default().push(hop);
+            return true;
+        }
+        self.running_leg(connection_id).is_some()
+    }
+
+    pub(super) fn take_handed_over(&mut self, token: Option<u64>) -> Vec<(String, String)> {
+        token
+            .and_then(|t| self.handed_over.remove(&t))
+            .unwrap_or_default()
     }
 
     /// Marks a new connect as started; its token ends it with [`Self::finish`].

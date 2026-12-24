@@ -177,6 +177,8 @@
     "refreshed": "Seus dados mudaram desde esta prévia. A prévia foi atualizada.",
     "secretsWarning": "Segredos salvos irão para novos servidores",
     "trust": "Confio nestes servidores",
+    "directWarning": "Estes hosts se conectarão diretamente, sem o host de salto",
+    "direct": "Conectar estes hosts diretamente",
     "backupNote": "Um backup dos seus dados atuais é salvo antes.",
     "submit": "Importar",
     "submitReplace": "Substituir…",

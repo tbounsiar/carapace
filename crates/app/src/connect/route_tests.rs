@@ -276,6 +276,64 @@ fn closing_a_prompt_cancels_the_whole_connect(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn refusing_a_host_key_closes_the_jump_hosts_it_opened(cx: &mut TestAppContext) {
+    let c = Chain::new(cx, 136, &["bastion", "db"]);
+    c.save_password(0, cx);
+    c.save_password(1, cx);
+    // Unknown, then changed.
+    let keys = c._dirs[1].path();
+    std::fs::remove_file(keys.join("known_hosts")).unwrap();
+    trust_in(keys, &c.servers[0]);
+    let connect = c.connect(1, cx);
+    c.wait_for("host-key-reject", cx);
+    c.click("host-key-reject", cx);
+    assert_eq!(finish(connect, cx).unwrap_err().code, "host_key_rejected");
+    poll(cx, "no connection left", |_| c.sessions() == [0, 0]);
+
+    trust_in(keys, &c.servers[1]);
+    c.servers[1].set_host_key(c.servers[0].key.clone());
+    let connect = c.connect(1, cx);
+    c.wait_for("host-key-close", cx);
+    c.click("host-key-close", cx);
+    assert_eq!(finish(connect, cx).unwrap_err().code, "host_key_changed");
+    poll(cx, "no connection left", |_| c.sessions() == [0, 0]);
+}
+
+#[gpui_kit::test]
+fn the_last_of_two_cancelled_connects_closes_their_jump_host(cx: &mut TestAppContext) {
+    let c = Chain::new(cx, 140, &["bastion", "db", "web"]);
+    cx.read(|cx| {
+        let mut web = HostInput {
+            name: "web".into(),
+            hostname: "127.0.0.1".into(),
+            port: c.servers[2].port.to_string(),
+            username: "me".into(),
+            auth: AuthMethod::Password { password: None },
+            jump_host_id: None,
+        };
+        web.jump_host_id = Some(c.hosts[0].clone());
+        cx.backend().store.update_host(&c.hosts[2], &web).unwrap();
+    });
+    c.save_password(0, cx);
+    let first = c.connect(1, cx);
+    c.wait_for("credential-submit", cx);
+    let second = c.connect(2, cx);
+    poll(cx, "the second host tried", |cx| {
+        c.word(2, cx).starts_with("Connecting to web")
+    });
+    c.cancel(1, cx);
+    finish(first, cx).unwrap_err();
+    for _ in 0..20 {
+        cx.executor().advance_clock(Duration::from_millis(50));
+        cx.run_until_parked();
+    }
+    assert_eq!(c.dot(0, cx), DotStatus::Connected);
+    c.cancel(2, cx);
+    finish(second, cx).unwrap_err();
+    poll(cx, "no connection left", |_| c.sessions() == [0, 0, 0]);
+}
+
+#[gpui_kit::test]
 fn a_failure_names_its_hop_and_keeps_the_ones_before(cx: &mut TestAppContext) {
     let c = Chain::new(cx, 120, &["bastion", "db"]);
     let refused = carapace_core::ssh::test_server::prohibited();

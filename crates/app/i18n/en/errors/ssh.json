@@ -36,5 +36,6 @@
   "jumpHostTooLong": "Not connected: the route of {host} has more than {max} jump hosts.",
   "jumpProhibited": "{jump} does not allow port forwarding, which a jump host needs.",
   "jumpUnreachable": "{jump} could not reach {address}.",
-  "jumpEnded": "The connection to {jump} ended."
+  "jumpEnded": "The connection to {jump} ended.",
+  "jumpChanged": "{jump} was edited since it connected. Disconnect it, then try again."
 }

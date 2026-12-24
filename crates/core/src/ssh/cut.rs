@@ -7,6 +7,7 @@ use std::io;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::{Context, Poll, Waker};
+use std::time::Duration;
 
 use tokio::io::{
     AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _, ReadBuf, copy, split,
@@ -71,6 +72,17 @@ impl Cutter {
     }
 }
 
+impl Cutter {
+    /// Resolves once the stream is dropped, and never cuts it.
+    fn watch(mut self) -> impl Future<Output = ()> + use<> {
+        self.armed = false;
+        let open = std::mem::replace(&mut self.open, oneshot::channel().1);
+        async move {
+            let _ = open.await;
+        }
+    }
+}
+
 impl Drop for Cutter {
     fn drop(&mut self) {
         if !self.armed {
@@ -90,12 +102,17 @@ impl Drop for Cutter {
 /// Bytes a server may send ahead of a handshake that is not reading.
 const AHEAD: usize = 256 * 1024;
 
+/// How long the last bytes of a closed connection may take to leave.
+const FLUSH: Duration = Duration::from_secs(2);
+
 /// Reads `channel` ahead of its user. russh delivers a channel's data from the loop that serves
 /// the whole connection: a channel nobody reads, as during a host key prompt, would stall every
 /// other one of the jump host. Until `ready` turns true, a server that sends more than fits is
 /// dropped instead; after that it is slowed down like any other.
 pub fn read_ahead(channel: impl Wire + 'static, ready: watch::Receiver<bool>) -> impl Wire {
     let (near, far) = tokio::io::duplex(AHEAD);
+    let (near, near_end) = cuttable(near);
+    let dropped = near_end.watch();
     tokio::spawn(async move {
         let (mut from_channel, mut to_channel) = split(channel);
         let (mut from_user, mut to_user) = split(far);
@@ -130,10 +147,16 @@ pub fn read_ahead(channel: impl Wire + 'static, ready: watch::Receiver<bool>) ->
             let _ = copy(&mut from_user, &mut to_channel).await;
             let _ = to_channel.shutdown().await;
         };
+        // A hung server takes nothing: what is left for it cannot keep the channel open.
+        let abandoned = async {
+            dropped.await;
+            tokio::time::sleep(FLUSH).await;
+        };
         // Either end closed ends the connection: SSH has no use for half of one.
         tokio::select! {
             () = down => {}
             () = up => {}
+            () = abandoned => {}
         }
     });
     near
@@ -221,7 +244,7 @@ mod tests {
         let (near, _far) = tokio::io::duplex(64);
         let (stream, mut cutter) = cuttable(near);
         assert!(
-            tokio::time::timeout(std::time::Duration::from_millis(20), cutter.closed())
+            tokio::time::timeout(Duration::from_millis(20), cutter.closed())
                 .await
                 .is_err()
         );
@@ -243,6 +266,19 @@ mod tests {
         assert!(got.len() <= AHEAD);
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn a_server_that_reads_nothing_does_not_hold_a_dropped_stream() {
+        let (channel, mut server) = tokio::io::duplex(1024);
+        let (_ready, open) = watch::channel(true);
+        let mut user = read_ahead(channel, open);
+        let fill = vec![7; AHEAD * 4];
+        let full = tokio::time::timeout(Duration::from_secs(1), user.write_all(&fill)).await;
+        assert!(full.is_err());
+        drop(user);
+        tokio::time::sleep(FLUSH * 2).await;
+        assert!(server.write_all(b"x").await.is_err());
+    }
+
     #[tokio::test]
     async fn a_slow_user_of_an_open_connection_loses_nothing() {
         let (channel, mut server) = tokio::io::duplex(1024);
@@ -254,7 +290,7 @@ mod tests {
             server.read_exact(&mut two).await.unwrap();
             two
         });
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
         let mut got = vec![0; AHEAD * 2];
         user.read_exact(&mut got).await.unwrap();
         user.write_all(b"ok").await.unwrap();
