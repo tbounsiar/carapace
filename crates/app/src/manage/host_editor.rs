@@ -166,6 +166,8 @@ pub struct HostEditor {
     auth: AuthKind,
     jump_host_id: Option<String>,
     jump: jump_field::Picker,
+    /// Follows the choice and the configuration: it reads every host, so not at each render.
+    jump_state: jump_field::State,
     location: location::Picker,
     title: SharedString,
     /// Field errors show once a save was tried.
@@ -299,6 +301,7 @@ impl HostEditor {
             let picked = picked.clone().filter(|id| !id.is_empty());
             if this.jump_host_id != picked {
                 this.jump_host_id = picked;
+                this.jump_state = this.jump_state(cx);
                 this.reset_test();
                 cx.notify();
             }
@@ -314,8 +317,15 @@ impl HostEditor {
                     window,
                     cx,
                 );
+                this.jump_state = this.jump_state(cx);
                 cx.notify();
             }),
+        );
+        let jump_state = jump_field::State::of(
+            model.read(cx),
+            project_id.as_deref(),
+            &own_id,
+            draft.jump_host_id.as_deref(),
         );
         let keys = KeyStore::global(cx);
         watch.push(cx.observe(&keys, |_, _, cx| cx.notify()));
@@ -339,6 +349,7 @@ impl HostEditor {
             auth: draft.auth,
             jump_host_id: draft.jump_host_id,
             jump,
+            jump_state,
             location,
             tried: false,
             conflict: false,
@@ -368,7 +379,7 @@ impl HostEditor {
     /// Why the form cannot be tested yet; `None` when it can.
     fn test_blocker(&self, cx: &App) -> Option<SharedString> {
         self.project_gone(cx)
-            .or_else(|| self.jump_missing(cx))
+            .or_else(|| self.jump_state.missing.then(jump_field::missing_help))
             .or_else(|| {
                 let e = self.draft(cx).check();
                 (e.hostname.is_some()
@@ -382,10 +393,6 @@ impl HostEditor {
                     )
                 })
             })
-    }
-
-    fn jump_missing(&self, cx: &App) -> Option<SharedString> {
-        (self.jump_state(cx).missing).then(jump_field::missing_help)
     }
 
     fn jump_state(&self, cx: &App) -> jump_field::State {
@@ -830,7 +837,7 @@ impl Render for HostEditor {
             )
             .child(jump_field::field(
                 &self.jump,
-                self.jump_state(cx),
+                self.jump_state.clone(),
                 self.name.read(cx).value().trim(),
             ))
             .child(
@@ -1059,7 +1066,7 @@ impl HostEditor {
         let theme = cx.theme();
         let (muted, danger, success) = (theme.muted_foreground, theme.danger, theme.success);
         let testing = self.testing();
-        let missing = self.jump_missing(cx).is_some();
+        let missing = self.jump_state.missing;
         let blocker = self.test_blocker(cx);
         let this = cx.entity().downgrade();
         let button = Button::new("host-test")

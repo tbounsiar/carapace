@@ -137,17 +137,23 @@ impl<'a> Routes<'a> {
         project_id: Option<&str>,
         jump_host_id: &str,
     ) -> Result<(), RouteError> {
+        self.check_with(host_id, project_id, jump_host_id, self.behind(host_id))
+    }
+
+    /// [`Self::check`] with `behind` known, for checking many hosts: it reads every host.
+    fn check_with(
+        &self,
+        host_id: &str,
+        project_id: Option<&str>,
+        jump_host_id: &str,
+        behind: usize,
+    ) -> Result<(), RouteError> {
         // A jump host whose own route is incomplete can still be chosen: connecting is refused and
         // names the host to repair.
         let jumps = match self.walk(host_id, project_id, Some(jump_host_id)) {
             (jumps, Some(RouteError::Missing { .. })) if !jumps.is_empty() => jumps.len(),
             (_, Some(e)) => return Err(e),
             (jumps, None) => jumps.len(),
-        };
-        let behind = if host_id.is_empty() {
-            0
-        } else {
-            self.behind(host_id)
         };
         if jumps + behind > MAX_JUMPS {
             return Err(RouteError::TooLong);
@@ -164,19 +170,22 @@ pub fn candidates<'a>(
     host_id: &str,
 ) -> (Vec<&'a Host>, bool) {
     let routes = Routes::of(config);
+    let behind = routes.behind(host_id);
     let mut left_out = false;
     let out = config
         .nodes
         .iter()
         .filter_map(Node::as_host)
         .filter(|h| h.project_id.as_deref() == project_id && h.id != host_id)
-        .filter(|h| match routes.check(host_id, project_id, &h.id) {
-            Ok(()) => true,
-            Err(_) => {
-                left_out = true;
-                false
-            }
-        })
+        .filter(
+            |h| match routes.check_with(host_id, project_id, &h.id, behind) {
+                Ok(()) => true,
+                Err(_) => {
+                    left_out = true;
+                    false
+                }
+            },
+        )
         .collect();
     (out, left_out)
 }

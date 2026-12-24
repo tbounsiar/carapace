@@ -38,7 +38,7 @@ impl SelectItem for Choice {
 }
 
 /// What the field shows under the select.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct State {
     /// The jump hosts by name, the first one connected first.
     jumps: Vec<String>,
