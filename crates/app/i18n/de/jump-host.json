@@ -1,0 +1,39 @@
+{
+  "label": "Jump-Host",
+  "none": "Keiner (direkte Verbindung)",
+  "help": "Verbindet über diesen Host, der das Passwort oder den Schlüssel des Zielhosts nie erhält.",
+  "route": "Route: {route}",
+  "thisHost": "dieser Host",
+  "leftOut": "Hosts, die einen Kreis oder eine Route mit mehr als {max} Jump-Hosts ergeben würden, sind nicht aufgeführt.",
+  "noHosts": "Keine anderen Hosts in diesem Projekt",
+  "noHostsHome": "Keine anderen Hosts in Start",
+  "missing": "Host fehlt",
+  "missingHelp": "Der Jump-Host wurde gelöscht oder verschoben. Wählen Sie einen anderen oder Keiner.",
+  "via": "über {jump}",
+  "addressVia": "{address} über {jump}",
+  "connecting": "Verbindung zu {host} wird hergestellt ({n} von {total})",
+  "authenticating": "Authentifizierung bei {host} ({n} von {total})",
+  "verifying": "Host-Schlüssel von {host} prüfen ({n} von {total})",
+  "promptJump": "Für den Jump-Host {jump} ({n} von {total}) auf dem Weg zu {host}.",
+  "promptTarget": "Für {host}, erreicht über {jump}.",
+  "savedHost": "Gespeicherter Host",
+  "failedAt": "Gestoppt bei {hop} ({n} von {total}): {error}",
+  "missingVariables": "{hop} verwendet Variablen ohne Wert: {names}",
+  "cancel": "Abbrechen",
+  "cancelMenu": "Verbindungsaufbau abbrechen",
+  "ended": "Die Verbindung zu {jump} wurde beendet.",
+  "names": "{names} und {count} weitere",
+  "disconnect": {
+    "title": "{jump} trennen?",
+    "content": "{count, plural, one {# Host ist darüber verbunden und wird getrennt: {names}.} other {# Hosts sind darüber verbunden und werden getrennt: {names}.}}",
+    "yes": "Alle trennen"
+  },
+  "deleteUsed": "{count, plural, one {# Host verwendet ihn als Jump-Host und verbindet sich erst wieder, wenn Sie ihn bearbeiten: {names}.} other {# Hosts verwenden ihn als Jump-Host und verbinden sich erst wieder, wenn Sie sie bearbeiten: {names}.}}",
+  "moveBreaks": "{count, plural, one {# Host verliert seinen Jump-Host: {names}.} other {# Hosts verlieren ihren Jump-Host: {names}.}}",
+  "test": {
+    "running": "{hop} wird getestet ({n} von {total})…",
+    "success": "Verbunden als {address} über {route}",
+    "reached": "Erreicht: {names}"
+  },
+  "systemTerminal": "Für Hosts mit Jump-Host nicht verfügbar. Verwenden Sie „Neues Terminal“."
+}

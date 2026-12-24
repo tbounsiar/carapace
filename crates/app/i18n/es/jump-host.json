@@ -1,0 +1,39 @@
+{
+  "label": "Host de salto",
+  "none": "Ninguno (conexión directa)",
+  "help": "Se conecta a través de este host, que nunca recibe la contraseña ni la clave del host de destino.",
+  "route": "Ruta: {route}",
+  "thisHost": "este host",
+  "leftOut": "No se muestran los hosts que crearían un bucle o una ruta de más de {max} hosts de salto.",
+  "noHosts": "No hay otros hosts en este proyecto",
+  "noHostsHome": "No hay otros hosts en Inicio",
+  "missing": "Falta el host",
+  "missingHelp": "El host de salto se eliminó o se movió. Elige otro o Ninguno.",
+  "via": "a través de {jump}",
+  "addressVia": "{address} a través de {jump}",
+  "connecting": "Conectando a {host} ({n} de {total})",
+  "authenticating": "Autenticando en {host} ({n} de {total})",
+  "verifying": "Verificar la clave del host {host} ({n} de {total})",
+  "promptJump": "Para el host de salto {jump} ({n} de {total}), en la ruta hacia {host}.",
+  "promptTarget": "Para {host}, a través de {jump}.",
+  "savedHost": "Host guardado",
+  "failedAt": "Detenido en {hop} ({n} de {total}): {error}",
+  "missingVariables": "{hop} usa variables sin valor: {names}",
+  "cancel": "Cancelar",
+  "cancelMenu": "Cancelar la conexión",
+  "ended": "La conexión con {jump} terminó.",
+  "names": "{names} y {count} más",
+  "disconnect": {
+    "title": "¿Desconectar {jump}?",
+    "content": "{count, plural, one {# host está conectado a través de él y se desconectará: {names}.} other {# hosts están conectados a través de él y se desconectarán: {names}.}}",
+    "yes": "Desconectar todo"
+  },
+  "deleteUsed": "{count, plural, one {# host lo usa como host de salto y no se conectará hasta que lo edites: {names}.} other {# hosts lo usan como host de salto y no se conectarán hasta que los edites: {names}.}}",
+  "moveBreaks": "{count, plural, one {# host pierde su host de salto: {names}.} other {# hosts pierden su host de salto: {names}.}}",
+  "test": {
+    "running": "Probando {hop} ({n} de {total})…",
+    "success": "Conectado como {address} a través de {route}",
+    "reached": "Alcanzados: {names}"
+  },
+  "systemTerminal": "No disponible para hosts con host de salto. Usa Nuevo terminal."
+}

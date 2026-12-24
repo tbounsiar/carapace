@@ -1,0 +1,39 @@
+{
+  "label": "Jump host",
+  "none": "None (direct connection)",
+  "help": "Connects through this host, which never receives this host's password or key.",
+  "route": "Route: {route}",
+  "thisHost": "this host",
+  "leftOut": "Hosts that would make a loop or a route of more than {max} jump hosts are not listed.",
+  "noHosts": "No other hosts in this project",
+  "noHostsHome": "No other hosts in Home",
+  "missing": "Host missing",
+  "missingHelp": "The jump host was deleted or moved. Choose another or None.",
+  "via": "via {jump}",
+  "addressVia": "{address} via {jump}",
+  "connecting": "Connecting to {host} ({n} of {total})",
+  "authenticating": "Authenticating on {host} ({n} of {total})",
+  "verifying": "Verify the host key of {host} ({n} of {total})",
+  "promptJump": "For jump host {jump} ({n} of {total}), on the way to {host}.",
+  "promptTarget": "For {host}, reached through {jump}.",
+  "savedHost": "Saved host",
+  "failedAt": "Stopped at {hop} ({n} of {total}): {error}",
+  "missingVariables": "{hop} uses variables with no value: {names}",
+  "cancel": "Cancel",
+  "cancelMenu": "Cancel connecting",
+  "ended": "The connection to {jump} ended.",
+  "names": "{names} and {count} more",
+  "disconnect": {
+    "title": "Disconnect {jump}?",
+    "content": "{count, plural, one {# host is connected through it and will be disconnected: {names}.} other {# hosts are connected through it and will be disconnected: {names}.}}",
+    "yes": "Disconnect all"
+  },
+  "deleteUsed": "{count, plural, one {# host uses it as jump host and will not connect until you edit it: {names}.} other {# hosts use it as jump host and will not connect until you edit them: {names}.}}",
+  "moveBreaks": "{count, plural, one {# host loses its jump host: {names}.} other {# hosts lose their jump host: {names}.}}",
+  "test": {
+    "running": "Testing {hop} ({n} of {total})…",
+    "success": "Connected as {address} through {route}",
+    "reached": "Reached: {names}"
+  },
+  "systemTerminal": "Not available for hosts with a jump host. Use New terminal."
+}
