@@ -2,7 +2,6 @@ use std::fs;
 
 use super::super::FILE_NAME;
 use super::*;
-use crate::config::model::AuthMethod;
 
 fn store() -> (tempfile::TempDir, ConfigStore) {
     let dir = tempfile::tempdir().unwrap();
@@ -773,4 +772,27 @@ fn a_looping_file_loads() {
         route,
         Err(crate::config::jump::RouteError::Loop { .. })
     ));
+}
+
+#[test]
+fn a_new_authentication_keeps_every_other_field_as_saved_now() {
+    let (_d, s) = store();
+    let jump = s.create_host(None, None, &input("bastion")).unwrap().id;
+    let id = s.create_host(None, None, &input("web")).unwrap().id;
+    let mut edited = input("web-2");
+    edited.hostname = "10.0.0.9".into();
+    edited.jump_host_id = Some(jump);
+    let before = s.update_host(&id, &edited).unwrap();
+    let auth = AuthMethod::Key {
+        key_path: "~/.ssh/new".into(),
+        passphrase: None,
+    };
+    let after = s.set_host_auth(&id, auth.clone()).unwrap();
+    assert_eq!(after, Host { auth, ..before });
+    let blank = AuthMethod::Key {
+        key_path: " ".into(),
+        passphrase: None,
+    };
+    invalid(s.set_host_auth(&id, blank));
+    not_found(s.set_host_auth("gone", AuthMethod::Agent), "host");
 }

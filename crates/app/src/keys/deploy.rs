@@ -3,8 +3,8 @@
 
 use std::rc::Rc;
 
+use carapace_core::config::Node;
 use carapace_core::config::model::AuthMethod;
-use carapace_core::config::{HostInput, Node};
 use carapace_core::edit;
 use carapace_core::key_edit::{self, DeployResult, KeyView};
 use gpui_kit::component::WindowExt as _;
@@ -243,15 +243,13 @@ async fn deploy_to(
             .as_ref()
             .map(|c| target_label(&c.nodes, &host_id))
             .unwrap_or_else(|| host.name.clone());
-        let host = host.clone();
         let env = model.active_environment(&host_id);
         Some((
             crate::connect::connect(host_id.clone(), env, window, cx),
             label,
-            host,
         ))
     });
-    let Ok(Some((connecting, label, host))) = connecting else {
+    let Ok(Some((connecting, label))) = connecting else {
         cx.update(|cx| {
             notify(
                 Notification::error(t("keys.actions.hostGone", "The host no longer exists."))
@@ -284,16 +282,10 @@ async fn deploy_to(
     };
     cx.update(|cx| notify(result_note(result, &label), cx));
     if use_key && !result.restricted {
-        let input = HostInput {
-            name: host.name.clone(),
-            hostname: host.hostname.clone(),
-            port: host.port.clone(),
-            username: host.username.clone(),
-            auth: AuthMethod::Key {
-                key_path: key.key.path.clone(),
-                passphrase: None,
-            },
-            jump_host_id: host.jump_host_id.clone(),
+        // Only this: the host may have been edited during the connect.
+        let auth = AuthMethod::Key {
+            key_path: key.key.path.clone(),
+            passphrase: None,
         };
         cx.update(|cx| {
             let b = cx.backend();
@@ -301,7 +293,7 @@ async fn deploy_to(
             let id = host_id.clone();
             crate::manage::apply(
                 t("keys.actions.hostNotUpdated", "Host not updated"),
-                async move { edit::update_host(&store, &secrets, &id, &input).map(|_| ()) },
+                async move { edit::set_host_auth(&store, &secrets, &id, auth).map(|_| ()) },
                 cx,
             );
         });

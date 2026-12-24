@@ -2,7 +2,8 @@ use std::collections::{HashMap, HashSet};
 
 use super::super::jump;
 use super::super::model::{
-    Collection, ConfigFile, Host, HostInput, Node, Request, RequestDefinition, Tunnel, TunnelInput,
+    AuthMethod, Collection, ConfigFile, Host, HostInput, Node, Request, RequestDefinition, Tunnel,
+    TunnelInput,
 };
 use super::super::validate::{self, MAX_DEPTH, MAX_NODES, collection_chain, same_name};
 use super::{ConfigError, ConfigStore, new_id};
@@ -482,6 +483,23 @@ impl ConfigStore {
             host.username = v.username;
             host.auth = v.auth;
             host.jump_host_id = v.jump_host_id;
+            Ok(host.clone())
+        })
+    }
+
+    /// Changes the authentication only, on the host as saved now.
+    pub fn set_host_auth(&self, host_id: &str, auth: AuthMethod) -> Result<Host, ConfigError> {
+        self.mutate(|cfg| {
+            let host = host_mut(cfg, host_id)?;
+            host.auth = validate::host(&HostInput {
+                name: host.name.clone(),
+                hostname: host.hostname.clone(),
+                port: host.port.clone(),
+                username: host.username.clone(),
+                auth,
+                jump_host_id: host.jump_host_id.clone(),
+            })?
+            .auth;
             Ok(host.clone())
         })
     }
