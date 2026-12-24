@@ -128,7 +128,9 @@
     "keyMismatch": "密钥文件不匹配",
     "keyMismatchAlgorithm": "密钥文件不匹配（{algorithm}）",
     "deleted": "已从此电脑中删除",
-    "redirects": "更改 {count, plural, other {# 个主机}}的地址：{names}"
+    "redirects": "更改 {count, plural, other {# 个主机}}的地址：{names}",
+    "jumpHost": "跳板机：{from} → {to}",
+    "jumpMissing": "跳板机不存在：在您选择跳板机之前，此主机不会连接"
   },
   "workspace": {
     "tabs": "{count, plural, other {# 个打开的标签页将被关闭。}}",

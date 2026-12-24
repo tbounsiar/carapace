@@ -2,7 +2,9 @@
 //! result with its undo.
 
 use carapace_core::data_transfer::ops::{self, FileScopeView, ImportPreview, ImportResult};
-use carapace_core::data_transfer::plan::{ImportPlan, ItemKind, Row, SecretScope, Strategy};
+use carapace_core::data_transfer::plan::{
+    ChangeValue, Destination, Field, ImportPlan, ItemKind, JumpView, Row, SecretScope, Strategy,
+};
 use carapace_core::error::CommandError;
 use carapace_core::text::Text;
 use gpui_kit::component::alert::Alert;
@@ -183,6 +185,27 @@ impl ImportView {
                 )
                 .child(rows_table(&plan.rows, muted));
         }
+        let changed = jump_changes(&plan);
+        if !changed.is_empty() {
+            body = body.child(v_flex().gap_1().children(listed(changed)));
+        }
+        if !plan.missing_jump_hosts.is_empty() {
+            let missing = t(
+                "dataTransfer.detail.jumpMissing",
+                "Jump host missing: this host will not connect until you choose one",
+            );
+            let lines = plan
+                .missing_jump_hosts
+                .iter()
+                .map(|m| format!("{} — {missing}", place(&m.location, &m.host)).into())
+                .collect();
+            body = body.child(
+                v_flex()
+                    .gap_1()
+                    .text_color(cx.theme().danger)
+                    .children(listed(lines)),
+            );
+        }
         if !plan.affected_connected_hosts.is_empty() {
             let names = host_names(&plan.affected_connected_hosts, cx);
             let count = plan.affected_connected_hosts.len().to_string();
@@ -239,21 +262,22 @@ impl ImportView {
         }
         if !plan.secrets_sent_to.is_empty() {
             let lines = plan.secrets_sent_to.iter().map(|s| {
-                let line = match &s.from {
+                let (from, to) = destinations(s.from.as_ref(), &s.to);
+                let line = match &from {
                     Some(from) => tf(
                         "dataTransfer.secretsSent.lineFrom",
                         "{host} will send {variable} to {to} instead of {from}",
                         &[
                             ("host", &s.host),
                             ("variable", &s.variable),
-                            ("to", &s.to),
+                            ("to", &to),
                             ("from", from),
                         ],
                     ),
                     None => tf(
                         "dataTransfer.secretsSent.line",
                         "{host} will send {variable} to {to}",
-                        &[("host", &s.host), ("variable", &s.variable), ("to", &s.to)],
+                        &[("host", &s.host), ("variable", &s.variable), ("to", &to)],
                     ),
                 };
                 div().text_sm().child(line)
@@ -340,6 +364,98 @@ impl Render for ImportView {
             Some(result) => self.render_result(&result, cx),
             None => self.render_preview(cx),
         }
+    }
+}
+
+/// "Project / Collection / host".
+fn place(location: &[String], host: &str) -> String {
+    let mut parts: Vec<&str> = location.iter().map(String::as_str).collect();
+    parts.push(host);
+    parts.join(" / ")
+}
+
+/// At most five lines, then how many are left.
+fn listed(lines: Vec<SharedString>) -> Vec<AnyElement> {
+    const SHOWN: usize = 5;
+    let more = lines.len().saturating_sub(SHOWN);
+    let rest = (more > 0).then(|| {
+        tf(
+            "dataTransfer.import.more",
+            "and {count} more",
+            &[("count", &more.to_string())],
+        )
+    });
+    lines
+        .into_iter()
+        .take(SHOWN)
+        .chain(rest)
+        .map(|line| div().text_sm().child(line).into_any_element())
+        .collect()
+}
+
+fn jump_text(value: &ChangeValue) -> SharedString {
+    match value {
+        ChangeValue::Jump(JumpView::Host { name }) => name.clone().into(),
+        ChangeValue::Jump(JumpView::Missing) => t("jumpHost.missing", "Host missing"),
+        _ => t("jumpHost.none", "None (direct connection)"),
+    }
+}
+
+fn jump_changes(plan: &ImportPlan) -> Vec<SharedString> {
+    plan.items
+        .iter()
+        .flat_map(|i| i.changes.iter().map(move |c| (i, c)))
+        .filter(|(_, c)| c.field == Field::JumpHost)
+        .map(|(i, c)| {
+            let detail = tf(
+                "dataTransfer.detail.jumpHost",
+                "Jump host: {from} → {to}",
+                &[("from", &jump_text(&c.from)), ("to", &jump_text(&c.to))],
+            );
+            format!("{} — {detail}", place(&i.location, &i.name)).into()
+        })
+        .collect()
+}
+
+/// "deploy@10.0.0.5:22 via bastion → app-gw". `addresses` adds where each jump host is.
+fn destination_text(d: &Destination, addresses: bool) -> String {
+    if d.via.is_empty() {
+        return d.address.clone();
+    }
+    let jump = d
+        .via
+        .iter()
+        .map(|h| {
+            if addresses {
+                format!("{} ({})", h.name, h.address)
+            } else {
+                h.name.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" → ");
+    tf(
+        "jumpHost.addressVia",
+        "{address} via {jump}",
+        &[("address", &d.address), ("jump", &jump)],
+    )
+    .to_string()
+}
+
+/// Both ends as text. When only the address of a jump host changed, the names alone would read
+/// the same on both sides, so the addresses are added.
+fn destinations(from: Option<&Destination>, to: &Destination) -> (Option<String>, String) {
+    let both = |addresses| {
+        (
+            from.map(|f| destination_text(f, addresses)),
+            destination_text(to, addresses),
+        )
+    };
+    let short = both(false);
+    if short.0.as_ref() == Some(&short.1) {
+        both(true)
+    } else {
+        short
     }
 }
 
@@ -782,6 +898,42 @@ mod tests {
             removed,
             skipped: 0,
         }
+    }
+
+    #[test]
+    fn a_destination_names_its_route_and_its_addresses_when_the_names_are_equal() {
+        use carapace_core::data_transfer::plan::Hop;
+        let to = |hops: &[(&str, &str)]| Destination {
+            address: "deploy@10.0.0.5:22".into(),
+            via: hops
+                .iter()
+                .map(|(name, address)| Hop {
+                    id: String::new(),
+                    name: (*name).into(),
+                    address: (*address).into(),
+                })
+                .collect(),
+        };
+        let direct = to(&[]);
+        let two = to(&[("bastion", "u@a:22"), ("gw", "u@b:22")]);
+        assert_eq!(
+            destinations(Some(&direct), &two),
+            (
+                Some("deploy@10.0.0.5:22".into()),
+                "deploy@10.0.0.5:22 via bastion → gw".into()
+            )
+        );
+        let (old, new) = (
+            to(&[("bastion", "u@a:22")]),
+            to(&[("bastion", "u@evil:22")]),
+        );
+        assert_eq!(
+            destinations(Some(&old), &new),
+            (
+                Some("deploy@10.0.0.5:22 via bastion (u@a:22)".into()),
+                "deploy@10.0.0.5:22 via bastion (u@evil:22)".into()
+            )
+        );
     }
 
     #[test]

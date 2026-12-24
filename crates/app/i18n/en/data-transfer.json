@@ -128,7 +128,9 @@
     "keyMismatch": "Key file does not match",
     "keyMismatchAlgorithm": "Key file does not match ({algorithm})",
     "deleted": "Deleted from this computer",
-    "redirects": "Changes the address of {count, plural, one {# host} other {# hosts}}: {names}"
+    "redirects": "Changes the address of {count, plural, one {# host} other {# hosts}}: {names}",
+    "jumpHost": "Jump host: {from} → {to}",
+    "jumpMissing": "Jump host missing: this host will not connect until you choose one"
   },
   "workspace": {
     "tabs": "{count, plural, one {# open tab will be closed.} other {# open tabs will be closed.}}",

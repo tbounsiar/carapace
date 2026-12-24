@@ -13,9 +13,10 @@ use crate::config::{ConfigError, KeyEntry};
 use crate::text::{Localized, Text};
 
 pub const FORMAT: &str = "carapace-data";
-/// Version 2 adds request nodes; version 1 files are read as they are.
-pub const VERSION: u64 = 2;
+/// The latest version read. Version 2 adds request nodes, version 3 jump hosts.
+pub const VERSION: u64 = 3;
 const REQUESTS_SINCE: u64 = 2;
+const JUMP_HOSTS_SINCE: u64 = 3;
 /// Same cap as `data.json`.
 pub const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
 /// Messages of an invalid file shown at most.
@@ -229,6 +230,30 @@ pub fn to_bytes(file: &DataFile) -> Vec<u8> {
     out
 }
 
+/// The version an export declares. The one with jump hosts only when there is one: a build that
+/// does not know them would import the host as a direct connection, so it must refuse the file.
+pub(super) fn version_for(nodes: &[Node]) -> u64 {
+    if nodes
+        .iter()
+        .filter_map(Node::as_host)
+        .any(|h| h.jump_host_id.is_some())
+    {
+        JUMP_HOSTS_SINCE
+    } else {
+        REQUESTS_SINCE
+    }
+}
+
+fn has_jump_hosts(doc: &Value) -> bool {
+    doc.get("nodes")
+        .and_then(Value::as_array)
+        .is_some_and(|nodes| {
+            nodes
+                .iter()
+                .any(|n| n.get("jumpHostId").is_some_and(|j| !j.is_null()))
+        })
+}
+
 fn has_requests(doc: &Value) -> bool {
     doc.get("nodes")
         .and_then(Value::as_array)
@@ -271,6 +296,14 @@ pub fn parse(raw: &[u8]) -> Result<DataFile, ParseError> {
             "The file holds requests but declares data format version {version}; requests need version {needed}.",
             version = version,
             needed = REQUESTS_SINCE
+        )]));
+    }
+    if version < JUMP_HOSTS_SINCE && has_jump_hosts(&value) {
+        return Err(ParseError::Invalid(vec![crate::text!(
+            "errors.dataTransfer.jumpHostsNeedVersion",
+            "The file holds jump hosts but declares data format version {version}; jump hosts need version {needed}.",
+            version = version,
+            needed = JUMP_HOSTS_SINCE
         )]));
     }
     secret_values(&value)?;
@@ -730,6 +763,16 @@ fn check_nodes(file: &DataFile, out: &mut Messages) {
                 }
                 if let Err(e) = validate::saved_tunnels(h) {
                     out.push(item_error(who, e));
+                }
+                if h.jump_host_id
+                    .as_deref()
+                    .is_some_and(|j| !validate::is_canonical_id(j))
+                {
+                    out.push(crate::text!(
+                        "errors.dataTransfer.invalidJumpHost",
+                        "{who}: the id of its jump host is not valid.",
+                        who = who
+                    ));
                 }
             }
             Node::Request(r) => {

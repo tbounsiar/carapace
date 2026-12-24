@@ -408,7 +408,13 @@ fn an_imported_environment_that_sends_a_stored_secret_elsewhere_is_listed() {
         .plan
         .secrets_sent_to
         .iter()
-        .map(|s| (s.environment.clone(), s.from.clone(), s.to.clone()))
+        .map(|s| {
+            (
+                s.environment.clone(),
+                s.from.clone().map(|f| f.address),
+                s.to.address.clone(),
+            )
+        })
         .collect();
     sent.sort();
     assert_eq!(

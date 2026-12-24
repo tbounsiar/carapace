@@ -128,7 +128,9 @@
     "keyMismatch": "Schlüsseldatei stimmt nicht überein",
     "keyMismatchAlgorithm": "Schlüsseldatei stimmt nicht überein ({algorithm})",
     "deleted": "Von diesem Computer gelöscht",
-    "redirects": "Ändert die Adresse von {count, plural, one {# Host} other {# Hosts}}: {names}"
+    "redirects": "Ändert die Adresse von {count, plural, one {# Host} other {# Hosts}}: {names}",
+    "jumpHost": "Jump-Host: {from} → {to}",
+    "jumpMissing": "Jump-Host fehlt: Dieser Host verbindet sich erst, wenn Sie einen auswählen"
   },
   "workspace": {
     "tabs": "{count, plural, one {# offener Tab wird geschlossen.} other {# offene Tabs werden geschlossen.}}",

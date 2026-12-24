@@ -5,6 +5,7 @@ use uuid::Uuid;
 
 use super::export::references;
 use super::format::{self, DataFile, FileEnvironment, FileProject, FileScope, FileVariable};
+use super::jumps::{self, Links};
 use crate::config::model::{
     AuthMethod, ConfigFile, Environment, EnvironmentKind, Host, KeyEntry, KeyOrigin, Node, Project,
     Request, RequestDefinition, Variable, VariableKind,
@@ -122,6 +123,9 @@ pub enum Field {
     Definition,
     /// The saved tunnels of a host; `from` and `to` are empty.
     Tunnels,
+    /// The jump host of a host, as `ChangeValue::Jump`.
+    #[serde(rename = "jumpHost")]
+    JumpHost,
 }
 
 /// Plain data only: names, raw templates, plain values, kinds.
@@ -132,12 +136,26 @@ pub struct Change {
     pub to: ChangeValue,
 }
 
-/// A string for every field but `auth`, which is the authentication as the host stores it.
+/// A string for every field but `auth`, which is the authentication as the host stores it, and
+/// `jumpHost`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(untagged)]
 pub enum ChangeValue {
     Text(String),
     Auth(AuthView),
+    Jump(JumpView),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum JumpView {
+    /// A direct connection.
+    None,
+    /// The host names a jump host that is not in its scope: connecting is refused.
+    Missing,
+    Host {
+        name: String,
+    },
 }
 
 impl From<String> for ChangeValue {
@@ -267,7 +285,47 @@ pub struct ImportPlan {
     /// Hosts that would send a secret with a value on this computer to a target it does not
     /// go to today (new host, new address, or another secret variable).
     pub secrets_sent_to: Vec<SecretSent>,
+    /// Hosts that will not connect after the import because their jump host is not in their
+    /// scope: those the file placed, and those here that lose it.
+    pub missing_jump_hosts: Vec<MissingJumpHost>,
     pub blocking: Vec<Text>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MissingJumpHost {
+    pub host: String,
+    pub location: Vec<String>,
+}
+
+/// Where a secret goes: `address` is `user@host:port` or an origin, `via` the jump hosts in
+/// connect order (empty for a direct connection and for requests).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Destination {
+    pub address: String,
+    pub via: Vec<Hop>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Hop {
+    pub id: String,
+    pub name: String,
+    pub address: String,
+}
+
+impl Destination {
+    /// Same address through the same hosts at the same addresses, whatever their names.
+    fn same_as(&self, other: &Self) -> bool {
+        self.address == other.address
+            && self.via.len() == other.via.len()
+            && self
+                .via
+                .iter()
+                .zip(&other.via)
+                .all(|(a, b)| (&a.id, &a.address) == (&b.id, &b.address))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -289,8 +347,8 @@ pub struct SecretSent {
     pub location: Vec<String>,
     pub environment: Option<String>,
     pub variable: String,
-    pub from: Option<String>,
-    pub to: String,
+    pub from: Option<Destination>,
+    pub to: Destination,
 }
 
 /// Environment counts of one project; `project` is its name after the import (before it for
@@ -477,6 +535,20 @@ fn auth_view(a: &AuthMethod) -> ChangeValue {
         },
         AuthMethod::Agent => AuthView::Agent,
     })
+}
+
+fn jump_view(cfg: &ConfigFile, h: &Host) -> ChangeValue {
+    let Some(id) = h.jump_host_id.as_deref() else {
+        return ChangeValue::Jump(JumpView::None);
+    };
+    ChangeValue::Jump(
+        match cfg.host(id).filter(|j| j.project_id == h.project_id) {
+            Some(j) => JumpView::Host {
+                name: j.name.clone(),
+            },
+            None => JumpView::Missing,
+        },
+    )
 }
 
 fn algorithm_text(a: crate::config::KeyAlgorithm) -> String {
@@ -1247,6 +1319,62 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// Imported hosts connect through the imported or matched host under its id here. One that
+    /// is not in the result, or not in the host's scope there, keeps the file's id: the host
+    /// shows its jump host as missing and refuses to connect, never directly.
+    fn jump_hosts(&mut self) {
+        let imported: HashSet<&str> = self.node_map.values().map(String::as_str).collect();
+        let scopes: HashMap<&str, Option<&str>> = self
+            .result
+            .nodes
+            .iter()
+            .filter_map(Node::as_host)
+            .map(|h| (h.id.as_str(), h.project_id.as_deref()))
+            .collect();
+        let mapped: HashMap<String, String> = self
+            .result
+            .nodes
+            .iter()
+            .filter_map(Node::as_host)
+            .filter(|h| imported.contains(h.id.as_str()))
+            .filter_map(|h| {
+                let here = self.node_map.get(h.jump_host_id.as_deref()?)?;
+                (scopes.get(here.as_str()) == Some(&h.project_id.as_deref()))
+                    .then(|| (h.id.clone(), here.clone()))
+            })
+            .collect();
+        for node in &mut self.result.nodes {
+            if let Node::Host(h) = node
+                && let Some(jump) = mapped.get(&h.id)
+            {
+                h.jump_host_id = Some(jump.clone());
+            }
+        }
+    }
+
+    fn missing_jump_hosts(&self) -> Vec<MissingJumpHost> {
+        let (before, after) = (Links::of(self.ctx.local), Links::of(&self.result));
+        let places = Places::new(self.ctx.local, &self.result);
+        self.result
+            .nodes
+            .iter()
+            .filter_map(|n| Some((n, n.as_host()?)))
+            .filter(|(_, h)| after.is_missing(h))
+            .filter(|(_, h)| {
+                self.touched_ids.contains(&h.id)
+                    || !self
+                        .ctx
+                        .local
+                        .host(&h.id)
+                        .is_some_and(|l| before.is_missing(l))
+            })
+            .map(|(n, h)| MissingJumpHost {
+                host: h.name.clone(),
+                location: places.result(n),
+            })
+            .collect()
+    }
+
     /// An imported tunnel that is new here, or differs from the local one of the same id,
     /// never starts at connect until the user turns it on: a shared file could otherwise
     /// point a local port the user's tools already use at a target of its choosing.
@@ -1520,6 +1648,13 @@ impl<'a> Builder<'a> {
                     field: Field::Auth,
                     from: auth_view(&a.auth),
                     to: auth_view(&b.auth),
+                });
+            }
+            if a.jump_host_id != b.jump_host_id {
+                out.push(Change {
+                    field: Field::JumpHost,
+                    from: jump_view(places.local, a),
+                    to: jump_view(places.result, b),
                 });
             }
             if a.tunnels != b.tunnels {
@@ -1830,6 +1965,7 @@ impl<'a> Builder<'a> {
         let places = Places::new(self.ctx.local, &snapshot);
         let local = self.ctx.local;
         let deleted: HashSet<VarAccount> = self.keychain.variables.iter().cloned().collect();
+        let (links, local_links) = (Links::of(&snapshot), Links::of(local));
         let mut sent = Vec::new();
         let mut moves: Vec<(Vec<String>, String, String)> = Vec::new();
         for node in &snapshot.nodes {
@@ -1843,15 +1979,19 @@ impl<'a> Builder<'a> {
             };
             let before = local.host(&h.id);
             for env in connections(&snapshot, h) {
-                let Some(to) = target(&snapshot, h, env) else {
+                let Some(address) = target(&snapshot, h, env) else {
                     continue;
                 };
                 let was = before.and_then(|l| same_connection(local, l, env));
-                let from = was.and_then(|(l, le)| target(local, l, le));
-                if let Some(account) = password_account(&snapshot, h, env) {
+                let from_address = was.and_then(|(l, le)| target(local, l, le));
+                // Without a usable route nothing connects, so nothing is sent.
+                if let Some(account) = password_account(&snapshot, h, env)
+                    && let Some(to) = destination(&snapshot, &links, h, env)
+                {
+                    let from = was.and_then(|(l, le)| destination(local, &local_links, l, le));
                     let had = was.and_then(|(l, le)| password_account(local, l, le));
-                    let same =
-                        from.as_deref() == Some(to.as_str()) && had.as_ref() == Some(&account);
+                    let same = from.as_ref().is_some_and(|f| f.same_as(&to))
+                        && had.as_ref() == Some(&account);
                     if !same
                         && !self.is_fresh(&account)
                         && !deleted.contains(&account)
@@ -1863,15 +2003,15 @@ impl<'a> Builder<'a> {
                             location: places.result(node),
                             environment: env.map(|e| e.name.clone()),
                             variable: account.name.clone(),
-                            from: from.clone(),
-                            to: to.clone(),
+                            from,
+                            to,
                         });
                     }
                 }
                 let Some((l, le)) = was else { continue };
                 let same_fields =
                     (&l.hostname, &l.port, &l.username) == (&h.hostname, &h.port, &h.username);
-                if !same_fields || from.as_deref() == Some(to.as_str()) {
+                if !same_fields || from_address.as_ref() == Some(&address) {
                     continue;
                 }
                 for name in address_references(h) {
@@ -2010,6 +2150,7 @@ impl<'a> Builder<'a> {
                 )
             });
         }
+        out.extend(jumps::blocking(self.ctx.local, r));
         out
     }
 
@@ -2175,8 +2316,8 @@ impl<'a> Builder<'a> {
                         location: places.result(node),
                         environment: env.map(|e| e.name.clone()),
                         variable: account.name.clone(),
-                        from: old.as_ref().map(|(from, _)| from.clone()),
-                        to: to.clone(),
+                        from: old.as_ref().map(|(from, _)| origin(from)),
+                        to: origin(&to),
                     });
                 }
             }
@@ -2267,6 +2408,36 @@ fn layers_in<'c>(cfg: &'c ConfigFile, h: &Host, env: Option<&'c Environment>) ->
 fn target(cfg: &ConfigFile, h: &Host, env: Option<&Environment>) -> Option<String> {
     let r = resolve_host(h, layers_in(cfg, h, env));
     Some(format!("{}@{}:{}", r.username?, r.hostname?, r.port?))
+}
+
+/// The address and route a host connects by, `None` when connecting is refused or an address
+/// does not resolve. A jump host resolves under the environment of the host it serves.
+fn destination<'c>(
+    cfg: &'c ConfigFile,
+    links: &Links<'c>,
+    h: &'c Host,
+    env: Option<&Environment>,
+) -> Option<Destination> {
+    let address = target(cfg, h, env)?;
+    let via = links
+        .route(h)?
+        .into_iter()
+        .map(|j| {
+            Some(Hop {
+                id: j.id.clone(),
+                name: j.name.clone(),
+                address: target(cfg, j, env)?,
+            })
+        })
+        .collect::<Option<_>>()?;
+    Some(Destination { address, via })
+}
+
+fn origin(address: &str) -> Destination {
+    Destination {
+        address: address.to_owned(),
+        via: Vec::new(),
+    }
 }
 
 /// The secret variable account a host's password field sends, if any. A key passphrase only
@@ -2445,6 +2616,7 @@ pub fn plan(ctx: &Context<'_>, strategy: Strategy) -> Outcome {
     b.remove_missing();
     let cascaded = b.cascade();
     b.via_hosts();
+    b.jump_hosts();
     b.imported_tunnels();
     b.claims(&cascaded);
     b.report_touched(&cascaded);
@@ -2509,6 +2681,7 @@ pub fn plan(ctx: &Context<'_>, strategy: Strategy) -> Outcome {
         })
         .collect();
     let blocking = b.blocking();
+    let missing_jump_hosts = b.missing_jump_hosts();
     let (needs_secret, undefined_variables) = b.secrets();
     let secrets_sent_to = b.redirects();
 
@@ -2537,6 +2710,7 @@ pub fn plan(ctx: &Context<'_>, strategy: Strategy) -> Outcome {
         environments,
         removed_environment_ids: b.removed_environments.clone(),
         secrets_sent_to,
+        missing_jump_hosts,
         blocking,
     };
     Outcome {
@@ -2550,4 +2724,4 @@ pub fn plan(ctx: &Context<'_>, strategy: Strategy) -> Outcome {
 
 #[cfg(test)]
 #[path = "plan_tests.rs"]
-mod tests;
+pub(super) mod tests;

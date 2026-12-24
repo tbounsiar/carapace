@@ -95,7 +95,14 @@ fn a_request_sending_a_stored_secret_to_another_origin_is_listed() {
         .plan
         .secrets_sent_to
         .iter()
-        .map(|s| (s.kind, s.host.as_str(), s.from.as_deref(), s.to.as_str()))
+        .map(|s| {
+            (
+                s.kind,
+                s.host.as_str(),
+                s.from.as_ref().map(|f| f.address.as_str()),
+                s.to.address.as_str(),
+            )
+        })
         .collect();
     assert_eq!(
         sent,

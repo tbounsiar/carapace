@@ -7,7 +7,7 @@ use super::export::{
 use super::plan::Strategy;
 use super::*;
 use crate::config::model::AuthMethod;
-use crate::config::{HostInput, Variable, VariableKind, VariableScope};
+use crate::config::{HostInput, Node, Variable, VariableKind, VariableScope};
 
 const NOV_5: u64 = 1_793_873_520;
 
@@ -464,4 +464,64 @@ fn a_project_export_carries_the_globals_its_requests_use() {
     assert_eq!((c.hosts, c.requests), (0, 1));
     let back = format::parse(&format::to_bytes(&file)).unwrap();
     assert_eq!(back.nodes, file.nodes);
+}
+
+fn jump(store: &ConfigStore, name: &str, to: Option<&str>) -> String {
+    let input = HostInput {
+        jump_host_id: to.map(str::to_owned),
+        ..host(name, None)
+    };
+    store.create_host(None, None, &input).unwrap().id
+}
+
+#[test]
+fn an_export_is_version_3_only_with_a_jump_host_in_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = seeded(dir.path());
+    assert_eq!(export_all(&store).version, 2);
+    let bastion = jump(&store, "bastion", None);
+    jump(&store, "db", Some(&bastion));
+    let file = export_all(&store);
+    assert_eq!(file.version, 3);
+
+    let cfg = store.snapshot().unwrap();
+    let project = ExportScope::Project(cfg.projects[0].id.clone());
+    let input = ExportInput {
+        scope: &project,
+        include_shared: true,
+        home: None,
+        exported_at: String::new(),
+        app_version: "0",
+    };
+    assert_eq!(build(&cfg, &input).unwrap().version, 2, "none in it");
+
+    let other = tempfile::tempdir().unwrap();
+    let target = ConfigStore::new(other.path().to_path_buf());
+    apply_all(&target, &file, Strategy::Merge).unwrap();
+    assert_eq!(target.snapshot().unwrap(), cfg);
+}
+
+#[test]
+fn apply_refuses_a_loop_like_the_preview() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = seeded(dir.path());
+    let a = jump(&store, "a", None);
+    let mut file = export_all(&store);
+    let b = jump(&store, "b", Some(&a));
+    let before = std::fs::read(dir.path().join("data.json")).unwrap();
+    for n in &mut file.nodes {
+        if let Node::Host(h) = n
+            && h.id == a
+        {
+            h.jump_host_id = Some(b.clone());
+        }
+    }
+    match apply_all(&store, &file, Strategy::Merge).unwrap_err() {
+        ApplyError::Blocked(t) => assert_eq!(
+            t.params["reasons"][0]["key"],
+            "errors.dataTransfer.jumpLoop"
+        ),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(std::fs::read(dir.path().join("data.json")).unwrap(), before);
 }

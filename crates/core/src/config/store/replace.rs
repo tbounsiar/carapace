@@ -259,4 +259,33 @@ mod tests {
             Err(ConfigError::Changed)
         ));
     }
+
+    #[test]
+    fn restore_accepts_files_with_and_without_jump_hosts() {
+        let version = |bytes: &[u8]| {
+            let v: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+            v["version"].as_u64().unwrap()
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path().to_path_buf());
+        let read = || std::fs::read(dir.path().join(FILE_NAME)).unwrap();
+        let bastion = store.create_host(None, None, &host("bastion")).unwrap();
+        let direct = read();
+        let through = HostInput {
+            jump_host_id: Some(bastion.id.clone()),
+            ..host("db")
+        };
+        let db = store.create_host(None, None, &through).unwrap();
+        let jumping = read();
+        assert_eq!((version(&direct), version(&jumping)), (5, 6));
+
+        for (bytes, jump) in [(&direct, None), (&jumping, Some(bastion.id))] {
+            let (_, rev) = store.snapshot_revision().unwrap();
+            store.restore_data(&rev, bytes, |_, _| Ok(())).unwrap();
+            assert_eq!(&read(), bytes);
+            let cfg = store.snapshot().unwrap();
+            let restored = cfg.host(&db.id).and_then(|h| h.jump_host_id.clone());
+            assert_eq!(restored, jump);
+        }
+    }
 }

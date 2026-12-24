@@ -128,7 +128,9 @@
     "keyMismatch": "Le fichier de clé ne correspond pas",
     "keyMismatchAlgorithm": "Le fichier de clé ne correspond pas ({algorithm})",
     "deleted": "{gender, select, f {Supprimée} other {Supprimé}} de cet ordinateur",
-    "redirects": "Change l’adresse de {count, plural, one {# hôte} other {# hôtes}} : {names}"
+    "redirects": "Change l’adresse de {count, plural, one {# hôte} other {# hôtes}} : {names}",
+    "jumpHost": "Hôte de rebond : {from} → {to}",
+    "jumpMissing": "Hôte de rebond introuvable : cet hôte ne se connectera pas tant que vous n’en aurez pas choisi un"
   },
   "workspace": {
     "tabs": "{count, plural, one {# onglet ouvert sera fermé.} other {# onglets ouverts seront fermés.}}",
