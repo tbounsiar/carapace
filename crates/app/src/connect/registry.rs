@@ -60,7 +60,11 @@ pub struct Entry {
     pub state: ConnState,
     /// Why the connection last closed; cleared when an attempt starts.
     pub end: Option<EndReason>,
-    /// With `EndReason::Jump`: the connection id of the jump host that ended first.
+    /// How many attempts started, and how many ends were told.
+    pub starts: u64,
+    pub ends: u64,
+    /// The connection id of the jump host that took it with it at its last end. Kept when an
+    /// attempt starts: a tab closed by that end may read it later.
     pub jump: Option<String>,
     /// The hop being connected for it, while its route is.
     pub progress: Option<Progress>,
@@ -87,6 +91,8 @@ impl Registry {
                 environment_id: env.map(str::to_owned),
                 state: ConnState::Idle,
                 end: None,
+                starts: 0,
+                ends: 0,
                 jump: None,
                 progress: None,
             }
@@ -97,7 +103,7 @@ impl Registry {
         let entry = self.entry(&connection_id(host_id, environment_id));
         entry.state = ConnState::Connecting;
         entry.end = None;
-        entry.jump = None;
+        entry.starts += 1;
     }
 
     pub fn set_progress(&mut self, connection_id: &str, progress: Progress) {
@@ -112,6 +118,7 @@ impl Registry {
         let entry = self.entry(connection_id);
         entry.state = ConnState::Idle;
         entry.end = Some(reason);
+        entry.ends += 1;
         entry.jump = jump;
     }
 
@@ -254,7 +261,7 @@ pub struct Connections {
     legs: Flows<LegResult>,
     /// Connections the user opened themselves, not only as a jump host.
     asked: HashSet<String>,
-    /// Jump hosts whose loss was already told, until they connect again.
+    /// Jump hosts whose loss was already shown to the user, until they connect again.
     told: HashSet<String>,
     /// Jump hosts of cancelled connects that another connect still goes through, by its token:
     /// it closes them if it is cancelled too. (connection id, host id).
@@ -440,9 +447,7 @@ impl Connections {
         cx: &mut Context<Self>,
     ) {
         self.asked.remove(connection_id);
-        if let Some(jump) = &jump
-            && self.told.insert(jump.clone())
-        {
+        if let Some(jump) = &jump {
             tell_jump_lost(jump, cx);
         }
         self.update_registry(cx, |r| r.ended(connection_id, reason, jump));
@@ -524,18 +529,28 @@ pub fn jump_ended_text(jump: &str) -> SharedString {
     )
 }
 
-fn tell_jump_lost(jump: &str, cx: &mut App) {
+fn tell_jump_lost(jump: &str, cx: &mut Context<Connections>) {
     let Some(name) = host_name(jump, cx) else {
         return;
     };
+    let (jump, connections) = (jump.to_owned(), cx.entity());
     // Deferred: the end may come inside the window's own update.
-    cx.defer(move |cx| {
-        let Some(window) = cx.active_window() else {
+    App::defer(cx, move |cx| {
+        if connections.read(cx).told.contains(&jump) {
+            return;
+        }
+        let Some(window) = cx
+            .active_window()
+            .or_else(|| cx.windows().into_iter().next())
+        else {
             return;
         };
         let note = Notification::error(jump_ended_text(&name))
             .title(t("workspace.status.lost", "Connection lost"));
-        let _ = window.update(cx, |_, window, cx| window.push_notification(note, cx));
+        let shown = window.update(cx, |_, window, cx| window.push_notification(note, cx));
+        if shown.is_ok() {
+            connections.update(cx, |c, _| c.told.insert(jump));
+        }
     });
 }
 
@@ -546,13 +561,6 @@ pub fn init(cx: &mut App) {
         connections
     });
     cx.set_global(GlobalConnections(connections));
-}
-
-#[cfg(test)]
-impl Connections {
-    pub(super) fn told_for_tests(&self) -> usize {
-        self.told.len()
-    }
 }
 
 #[cfg(test)]

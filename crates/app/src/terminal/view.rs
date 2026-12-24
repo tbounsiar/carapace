@@ -10,6 +10,7 @@ use std::time::Duration;
 use alacritty_terminal::term::TermMode;
 use carapace_core::config::{DEFAULT_FONT_SIZE, FONT_SIZE_MAX, FONT_SIZE_MIN};
 use carapace_core::error::CommandError;
+use carapace_core::ssh::SshError;
 use carapace_core::terminal::{
     CloseReason, Emit, MAX_WRITE_BYTES, TerminalError, TerminalEvent, TerminalManager,
 };
@@ -25,8 +26,8 @@ use gpui_kit::{
     App, AppContext as _, Bounds, ClipboardItem, Context, Entity, EntityInputHandler, FocusHandle,
     Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, ScrollEvent,
-    SharedString, Styled as _, Subscription, Task, UTF16Selection, Window, div, font,
-    prelude::FluentBuilder as _, px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, UTF16Selection,
+    Window, div, font, prelude::FluentBuilder as _, px,
 };
 
 use super::element::{TerminalElement, cell_at};
@@ -60,6 +61,8 @@ pub enum Phase {
     Connecting,
     /// The connection or the shell could not be opened.
     Failed(SharedString),
+    /// The user cancelled the first connect.
+    Cancelled,
     Open(String),
     Ended(CloseReason),
 }
@@ -82,6 +85,14 @@ pub struct TerminalView {
     environment: Option<String>,
     /// The jump host whose end closed the connection, by name.
     lost_jump: Option<String>,
+    /// Which end of the connection is this shell's: a later one says nothing about this tab.
+    /// `None` once that end is known.
+    awaited_end: Option<u64>,
+    /// The attempts of the connection when the shell ended: another one makes what follows its
+    /// own.
+    starts: u64,
+    /// Why the last shell ended, shown again when a reconnect does not succeed.
+    last_reason: CloseReason,
     /// A shell ran in this tab once: its scrollback stays and a new one is a reopen.
     started: bool,
     terminals: Arc<TerminalManager>,
@@ -123,6 +134,9 @@ impl TerminalView {
             phase: Phase::Connecting,
             environment: None,
             lost_jump: None,
+            awaited_end: None,
+            starts: 0,
+            last_reason: CloseReason::Closed,
             started: false,
             terminals,
             run: Task::ready(()),
@@ -145,11 +159,18 @@ impl TerminalView {
     fn follow_connection(&mut self, cx: &mut Context<Self>) {
         match self.phase {
             Phase::Connecting => cx.notify(),
-            // Kept: the next connect of the host, from any screen, clears it there.
-            Phase::Ended(CloseReason::ConnectionLost) if self.lost_jump.is_none() => {
-                self.lost_jump =
-                    crate::connect::lost_jump(&self.host_id, self.environment.as_deref(), cx);
-                cx.notify();
+            Phase::Ended(CloseReason::ConnectionLost) => {
+                let Some(awaited) = self.awaited_end else {
+                    return;
+                };
+                let last = self.connection_end(cx);
+                if last.starts != self.starts {
+                    self.awaited_end = None;
+                } else if last.ends >= awaited {
+                    self.awaited_end = None;
+                    self.lost_jump = last.jump.filter(|_| last.ends == awaited);
+                    cx.notify();
+                }
             }
             _ => {}
         }
@@ -161,9 +182,18 @@ impl TerminalView {
         Some((bar.input.read(cx).value().to_string(), bar.found))
     }
 
+    fn connection_end(&self, cx: &App) -> crate::connect::LastEnd {
+        crate::connect::last_end(&self.host_id, self.environment.as_deref(), cx)
+    }
+
     #[cfg(test)]
-    pub(super) fn phase(&self) -> &Phase {
+    pub(crate) fn phase(&self) -> &Phase {
         &self.phase
+    }
+
+    #[cfg(test)]
+    pub(crate) fn lost_jump(&self) -> Option<&str> {
+        self.lost_jump.as_deref()
     }
 
     /// Puts the view in the state of a running shell `id`, without a connection.
@@ -187,7 +217,7 @@ impl TerminalView {
             self.emulator.advance(b"\r\n");
         }
         self.phase = Phase::Connecting;
-        self.lost_jump = None;
+        self.awaited_end = None;
         self.start_blink(window, cx);
         let environment = AppModel::global(cx)
             .read(cx)
@@ -211,6 +241,7 @@ impl TerminalView {
             let emit: Emit = Arc::new(move |event| tx.unbounded_send(event).is_ok());
             let opener = terminals.clone();
             let Ok((size, opening)) = this.update(cx, |v, cx| {
+                v.awaited_end = Some(v.connection_end(cx).ends + 1);
                 let size = v.emulator.size();
                 let opening: Pin<Box<dyn Future<Output = _>>> =
                     Box::pin(cx.backend().spawn(async move {
@@ -252,7 +283,10 @@ impl TerminalView {
                     cx,
                 );
             }
-            Phase::Ended(CloseReason::Closed)
+            self.awaited_end = None;
+            Phase::Ended(self.last_reason)
+        } else if error.code == SshError::Cancelled.code() {
+            Phase::Cancelled
         } else {
             Phase::Failed(error_text(&error))
         };
@@ -271,6 +305,7 @@ impl TerminalView {
             Err(e) => return self.failed(e.into(), true, cx),
         };
         self.started = true;
+        self.lost_jump = None;
         self.phase = Phase::Open(id.clone());
         let size = self.emulator.size();
         if size != sent {
@@ -308,6 +343,8 @@ impl TerminalView {
                 TerminalEvent::Exit { .. } => {}
                 TerminalEvent::Closed { reason } => {
                     self.phase = Phase::Ended(reason);
+                    self.last_reason = reason;
+                    self.starts = self.connection_end(cx).starts;
                     self.follow_connection(cx);
                     self.marked = None;
                     self.reported_button = None;
@@ -730,6 +767,12 @@ impl TerminalView {
                             .on_click(cx.listener(|v, _, window, cx| v.start(window, cx))),
                     )
             }
+            Phase::Cancelled => EmptyState::new(t("files.panel.notConnected", "Not connected"))
+                .child(
+                    Button::new("terminal-connect")
+                        .label(t("files.panel.connect", "Connect"))
+                        .on_click(cx.listener(|v, _, window, cx| v.start(window, cx))),
+                ),
             _ => return None,
         };
         Some(
@@ -809,9 +852,38 @@ impl TerminalView {
         )
     }
 
+    /// The bar above the old scrollback while an ended tab connects again.
+    fn render_reconnecting(&self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
+        if !self.started || self.phase != Phase::Connecting {
+            return None;
+        }
+        let environment = self.environment.as_deref();
+        let word = crate::connect::progress(&self.host_id, environment, cx)
+            .unwrap_or_else(|| t("workspace.status.connecting", "Connecting…"));
+        let theme = cx.theme();
+        Some(
+            div()
+                .id("terminal-reconnecting")
+                .role(gpui_kit::Role::Status)
+                .aria_label(word.clone())
+                .flex()
+                .items_center()
+                .gap_3()
+                .px_3()
+                .py_1()
+                .border_b_1()
+                .border_color(theme.border)
+                .bg(theme.muted)
+                .text_sm()
+                .child(div().flex_1().child(word))
+                .child(crate::connect::cancel_button(&self.host_id, environment))
+                .into_any_element(),
+        )
+    }
+
     fn render_banner(&self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
         let Phase::Ended(reason) = &self.phase else {
-            return None;
+            return self.render_reconnecting(cx);
         };
         let theme = cx.theme();
         let lost = *reason == CloseReason::ConnectionLost;
@@ -903,7 +975,7 @@ impl TabItem for TerminalView {
                 Phase::Connecting => DotStatus::Connecting,
                 Phase::Open(_) => DotStatus::Connected,
                 Phase::Ended(CloseReason::ConnectionLost) => DotStatus::Lost,
-                Phase::Failed(_) | Phase::Ended(_) => DotStatus::Idle,
+                Phase::Failed(_) | Phase::Cancelled | Phase::Ended(_) => DotStatus::Idle,
             },
             host_id: Some(self.host_id.clone()),
         }

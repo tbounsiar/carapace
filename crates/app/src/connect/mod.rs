@@ -11,13 +11,14 @@ mod registry;
 mod route;
 
 use std::pin::pin;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use carapace_core::error::CommandError;
 use carapace_core::keychain::check_secret;
 use carapace_core::resolve;
 use carapace_core::ssh::{
-    ConnectEvent, ConnectionInfo, Credential, Emit, Hop, SshError, SshManager, connection_id,
+    ConnectEvent, ConnectionInfo, Credential, Emit, Hop, SshError, SshManager, Target,
+    connection_id,
 };
 use futures::channel::mpsc;
 use futures::future::LocalBoxFuture;
@@ -153,11 +154,26 @@ pub fn progress(host_id: &str, environment_id: Option<&str>, cx: &App) -> Option
     connections.registry.progress(host_id, environment_id)
 }
 
-/// The jump host whose end took the connection of `host_id` with it, by name.
-pub fn lost_jump(host_id: &str, environment_id: Option<&str>, cx: &App) -> Option<String> {
+/// What is known of the past ends of a connection.
+#[derive(Debug, Default, PartialEq)]
+pub struct LastEnd {
+    /// How many times it ended. An end is not told when a new attempt replaces the connection
+    /// before it is.
+    pub ends: u64,
+    /// How many attempts started.
+    pub starts: u64,
+    /// The name of the jump host that took it with it the last time.
+    pub jump: Option<String>,
+}
+
+pub fn last_end(host_id: &str, environment_id: Option<&str>, cx: &App) -> LastEnd {
     let id = connection_id(host_id, environment_id);
-    let entry = Connections::global(cx)?.read(cx).registry.get(&id)?;
-    registry::host_name(entry.jump.as_deref()?, cx)
+    let entry = Connections::global(cx).and_then(|c| c.read(cx).registry.get(&id).cloned());
+    entry.map_or_else(LastEnd::default, |e| LastEnd {
+        ends: e.ends,
+        starts: e.starts,
+        jump: e.jump.and_then(|jump| registry::host_name(&jump, cx)),
+    })
 }
 
 /// The Cancel button of a screen waiting for the connection of `host_id`.
@@ -203,6 +219,8 @@ struct Attempt {
     /// The connection, and whether this attempt opened it.
     result: Result<(ConnectionInfo, bool), CommandError>,
     changed: Option<ChangedKey>,
+    /// What it connected to, once resolved.
+    target: Option<Target>,
 }
 
 /// A connection the core opened, on its way to the screen that asked for it. Dropped before it
@@ -283,8 +301,15 @@ impl Flow {
         cx: &mut AsyncWindowContext,
     ) -> LegResult {
         let mut credential: Option<Credential> = None;
+        // What the prompts of this connect show: an answer never goes to a host edited since.
+        let mut shown: Option<Target> = None;
         loop {
-            let Attempt { result, changed } = self.attempt(credential.take(), cx).await?;
+            let Attempt {
+                result,
+                changed,
+                target,
+            } = self.attempt(credential.take(), shown.clone(), cx).await?;
+            shown = shown.or(target);
             let err = match result {
                 Ok(info) => return Ok(info),
                 Err(err) => err,
@@ -324,7 +349,10 @@ impl Flow {
                             ask
                         }
                         None => {
-                            let subject = self.subject(prompt.kind, cx).await?;
+                            let Some(target) = &shown else {
+                                return Err(err.into());
+                            };
+                            let subject = prompts::subject(prompt.kind, target);
                             let opened = cx
                                 .update(|window, cx| {
                                     dialogs::ask_secret(
@@ -359,10 +387,12 @@ impl Flow {
         }
     }
 
-    /// Runs one core connect, answering its host key prompts while it waits.
+    /// Runs one core connect, answering its host key prompts while it waits. Refused when the
+    /// host is no longer the one `shown`.
     async fn attempt(
         &self,
         credential: Option<Credential>,
+        shown: Option<Target>,
         cx: &mut AsyncWindowContext,
     ) -> Result<Attempt, CommandError> {
         let (tx, mut events) = mpsc::unbounded::<ConnectEvent>();
@@ -372,6 +402,8 @@ impl Flow {
         let host_id = self.host_id.clone();
         let environment_id = self.environment_id.clone();
         let route = self.route.clone();
+        let resolved = Arc::new(OnceLock::new());
+        let found = resolved.clone();
         // Dropped with this attempt (cancelled, or nobody waits any more): the core stops too.
         let (_connecting, cancel) = tokio::sync::oneshot::channel();
         let (run, ssh) = cx
@@ -386,9 +418,12 @@ impl Flow {
                     }
                     let env = environment_id.as_deref();
                     let target = resolve::target(&store, &host_id, env)?;
-                    if route.is_some_and(|r| r != target.route) {
+                    if route.is_some_and(|r| r != target.route)
+                        || shown.is_some_and(|s| s != target)
+                    {
                         return Err(SshError::HostChanged.into());
                     }
+                    let _ = found.set(target.clone());
                     let current =
                         || resolve::target(&store, &host_id, env).is_ok_and(|now| now == target);
                     let connected = core
@@ -450,7 +485,11 @@ impl Flow {
             fresh.into_iter().for_each(Undelivered::delivered);
             (info, opened)
         });
-        Ok(Attempt { result, changed })
+        Ok(Attempt {
+            result,
+            changed,
+            target: resolved.get().cloned(),
+        })
     }
 
     /// Shows the changed key; `true` once the user replaced it.
@@ -488,35 +527,6 @@ impl Flow {
                 Ok(false)
             }
         }
-    }
-
-    /// What the secret unlocks, resolved; the host's templates when that fails.
-    async fn subject(
-        &self,
-        kind: prompts::SecretKind,
-        cx: &mut AsyncWindowContext,
-    ) -> Result<String, CommandError> {
-        let host_id = self.host_id.clone();
-        let environment_id = self.environment_id.clone();
-        let read = cx
-            .update(|_, cx| {
-                let store = cx.backend().store.clone();
-                let read = cx.backend().blocking(move || {
-                    resolve::view(&store, &host_id, environment_id.as_deref()).ok()
-                });
-                cx.spawn(async move |_| read.await)
-            })
-            .map_err(|_| cancelled())?;
-        let resolved = read.await.flatten();
-        cx.update(|_, cx| {
-            let model = AppModel::global(cx);
-            let model = model.read(cx);
-            match model.host(&self.host_id) {
-                Some(host) => prompts::subject(kind, resolved.as_ref(), host),
-                None => String::new(),
-            }
-        })
-        .map_err(|_| cancelled())
     }
 }
 

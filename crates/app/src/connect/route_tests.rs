@@ -11,14 +11,18 @@ use carapace_core::ssh::ConnectionInfo;
 use carapace_core::ssh::test_server::{
     SERVER_PASSWORD, TestServer, isolated_manager_with, start_server, trust_in,
 };
+use carapace_core::terminal::CloseReason;
+use gpui_kit::base::Root;
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, Task, TestAppContext};
+use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, Task, TestAppContext, px, size};
 
 use super::registry::init_for_tests;
 use super::tests::window;
 use super::{Connections, DotStatus};
 use crate::backend::{Backend, BackendExt as _, NoLauncher};
 use crate::model::AppModel;
+use crate::terminal::{Phase, TerminalView};
 
 struct Chain {
     window: AnyWindowHandle,
@@ -164,6 +168,25 @@ impl Chain {
         })
     }
 
+    fn notifications(&self, cx: &mut TestAppContext) -> usize {
+        cx.update_window(self.window, |_, w, cx| w.notifications(cx).len())
+            .unwrap()
+    }
+
+    /// A terminal tab on a host, which fills the window of the chain from now on.
+    fn terminal(&mut self, i: usize, cx: &mut TestAppContext) -> Entity<TerminalView> {
+        let id = self.hosts[i].clone();
+        let mut tab = None;
+        let window = cx.open_window(size(px(800.), px(600.)), |window, cx| {
+            let terminals = cx.backend().terminals.clone();
+            let view = cx.new(|cx| TerminalView::new(id, 1, terminals, cx));
+            tab = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        self.window = window.into();
+        tab.unwrap()
+    }
+
     fn sessions(&self) -> Vec<usize> {
         self.servers.iter().map(|s| s.open_sessions()).collect()
     }
@@ -180,6 +203,16 @@ fn poll(cx: &mut TestAppContext, what: &str, done: impl Fn(&mut TestAppContext) 
         std::thread::sleep(Duration::from_millis(10));
     }
     panic!("never happened: {what}");
+}
+
+/// Checks `holds` while everything that could undo it has time to happen, on the servers too.
+fn stays(cx: &mut TestAppContext, what: &str, holds: impl Fn(&mut TestAppContext) -> bool) {
+    for _ in 0..50 {
+        cx.run_until_parked();
+        assert!(holds(cx), "no longer true: {what}");
+        cx.executor().advance_clock(Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 fn finish(task: Connect, cx: &mut TestAppContext) -> Result<ConnectionInfo, CommandError> {
@@ -257,11 +290,9 @@ fn cancelling_keeps_a_jump_host_the_user_opened(cx: &mut TestAppContext) {
     c.wait_for("credential-submit", cx);
     c.cancel(1, cx);
     finish(connect, cx).unwrap_err();
-    for _ in 0..20 {
-        cx.executor().advance_clock(Duration::from_millis(50));
-        cx.run_until_parked();
-    }
-    assert_eq!(c.dot(0, cx), DotStatus::Connected);
+    stays(cx, "the jump host open", |cx| {
+        c.dot(0, cx) == DotStatus::Connected && c.servers[0].open_sessions() == 1
+    });
 }
 
 #[gpui_kit::test]
@@ -323,11 +354,9 @@ fn the_last_of_two_cancelled_connects_closes_their_jump_host(cx: &mut TestAppCon
     });
     c.cancel(1, cx);
     finish(first, cx).unwrap_err();
-    for _ in 0..20 {
-        cx.executor().advance_clock(Duration::from_millis(50));
-        cx.run_until_parked();
-    }
-    assert_eq!(c.dot(0, cx), DotStatus::Connected);
+    stays(cx, "the jump host open", |cx| {
+        c.dot(0, cx) == DotStatus::Connected && c.servers[0].open_sessions() == 1
+    });
     c.cancel(2, cx);
     finish(second, cx).unwrap_err();
     poll(cx, "no connection left", |_| c.sessions() == [0, 0, 0]);
@@ -365,10 +394,12 @@ fn losing_a_jump_host_is_told_once_and_named(cx: &mut TestAppContext) {
         (0..3).all(|i| c.dot(i, cx) == DotStatus::Lost)
     });
     for i in [1, 2] {
-        let jump = cx.read(|cx| super::lost_jump(&c.hosts[i], None, cx));
-        assert_eq!(jump.as_deref(), Some("bastion"));
+        let end = cx.read(|cx| super::last_end(&c.hosts[i], None, cx));
+        assert_eq!((end.ends, end.jump.as_deref()), (1, Some("bastion")));
     }
-    assert_eq!(cx.read(|cx| c.connections.read(cx).told_for_tests()), 1);
+    // No window of the app is in front.
+    assert!(cx.update(|cx| cx.active_window()).is_none());
+    stays(cx, "one notification", |cx| c.notifications(cx) == 1);
     // The whole route opens again.
     let again = c.connect(2, cx);
     finish(again, cx).unwrap();
@@ -412,6 +443,86 @@ fn disconnecting_a_jump_host_in_use_asks_first(cx: &mut TestAppContext) {
     ask(cx, 0);
     poll(cx, "closed at once", |_| c.sessions() == [0, 0]);
     assert!(!c.shows("dialog", cx));
+}
+
+#[gpui_kit::test]
+fn a_password_never_goes_to_a_host_edited_during_its_prompt(cx: &mut TestAppContext) {
+    let c = Chain::new(cx, 144, &["db"]);
+    let connect = c.connect(0, cx);
+    c.wait_for("credential-submit", cx);
+    let edited = HostInput {
+        name: "db".into(),
+        hostname: "127.0.0.1".into(),
+        port: c.servers[0].port.to_string(),
+        username: "someone".into(),
+        auth: AuthMethod::Password { password: None },
+        jump_host_id: None,
+    };
+    cx.read(|cx| cx.backend().store.update_host(&c.hosts[0], &edited))
+        .unwrap();
+    c.type_password(cx);
+    let err = finish(connect, cx).unwrap_err();
+    assert_eq!(err.key, Some("errors.ssh.hostChanged"));
+    assert!(c.servers[0].passwords().is_empty());
+}
+
+#[gpui_kit::test]
+fn a_terminal_tab_shows_a_cancel_as_one_and_keeps_why_it_ended(cx: &mut TestAppContext) {
+    let mut c = Chain::new(cx, 148, &["bastion", "db"]);
+    let tab = c.terminal(1, cx);
+    let start = |cx: &mut TestAppContext| {
+        cx.update_window(c.window, |_, w, cx| tab.update(cx, |v, cx| v.start(w, cx)))
+            .unwrap()
+    };
+    let phase = |cx: &mut TestAppContext| tab.read_with(cx, |v, _| v.phase().clone());
+
+    start(cx);
+    c.wait_for("credential-submit", cx);
+    c.cancel(1, cx);
+    c.wait_for("terminal-connect", cx);
+    assert_eq!(phase(cx), Phase::Cancelled);
+
+    (0..2).for_each(|i| c.save_password(i, cx));
+    let drop_clients = |i: usize, cx: &mut TestAppContext| {
+        cx.read(|cx| cx.backend().block_on_for_tests(c.servers[i].drop_clients()));
+    };
+    let ended_by = |jump: Option<&'static str>| {
+        let tab = tab.clone();
+        move |cx: &mut TestAppContext| {
+            tab.read_with(cx, |v, _| {
+                *v.phase() == Phase::Ended(CloseReason::ConnectionLost) && v.lost_jump() == jump
+            })
+        }
+    };
+    start(cx);
+    poll(cx, "the shell", |cx| matches!(phase(cx), Phase::Open(_)));
+    drop_clients(1, cx);
+    poll(cx, "the tab ended", ended_by(None));
+
+    // Another screen connects the host again, and that connection ends with its jump host.
+    let connect = c.connect(1, cx);
+    finish(connect, cx).unwrap();
+    drop_clients(0, cx);
+    poll(cx, "the later end", |cx| {
+        let end = cx.read(|cx| super::last_end(&c.hosts[1], None, cx));
+        end.jump.as_deref() == Some("bastion")
+    });
+    stays(cx, "the reason of the tab", ended_by(None));
+
+    start(cx);
+    poll(cx, "the second shell", |cx| {
+        matches!(phase(cx), Phase::Open(_))
+    });
+    drop_clients(0, cx);
+    poll(cx, "the tab ended with bastion", ended_by(Some("bastion")));
+
+    // A reconnect has its own Cancel, which brings the reason back.
+    std::fs::remove_file(c._dirs[1].path().join("known_hosts")).unwrap();
+    start(cx);
+    c.wait_for("host-key-reject", cx);
+    assert!(c.shows("connect-cancel", cx));
+    c.cancel(1, cx);
+    poll(cx, "the reason again", ended_by(Some("bastion")));
 }
 
 #[gpui_kit::test]
