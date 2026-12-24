@@ -70,7 +70,6 @@
   "viaHostBlank": "o host de envio está vazio",
   "viaHostScope": "uma requisição só pode ser enviada por um host do próprio projeto",
   "jumpHostScope": "o host de salto deve ser um host do mesmo projeto",
-  "jumpHostBroken": "o host de salto não pode ser usado: o host de salto dele está ausente",
   "jumpHostLoop": "um host não pode ser alcançado por meio dele mesmo",
   "jumpHostTooLong": "uma rota tem no máximo {max} hosts de salto"
 }

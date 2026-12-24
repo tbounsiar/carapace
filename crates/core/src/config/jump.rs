@@ -68,29 +68,41 @@ impl<'a> Routes<'a> {
         project_id: Option<&str>,
         jump_host_id: Option<&str>,
     ) -> Result<Vec<&'a Host>, RouteError> {
+        match self.walk(host_id, project_id, jump_host_id) {
+            (_, Some(e)) => Err(e),
+            (mut jumps, None) => {
+                jumps.reverse();
+                Ok(jumps)
+            }
+        }
+    }
+
+    /// The jump hosts from the nearest to the farthest, and why the walk stopped early.
+    fn walk(
+        &self,
+        host_id: &str,
+        project_id: Option<&str>,
+        jump_host_id: Option<&str>,
+    ) -> (Vec<&'a Host>, Option<RouteError>) {
         let mut out: Vec<&Host> = Vec::new();
         let mut seen = HashSet::from([host_id]);
         let mut from = host_id;
         let mut next = jump_host_id;
         while let Some(id) = next {
-            let jump = self
-                .step(project_id, id)
-                .ok_or_else(|| RouteError::Missing {
-                    host_id: from.to_owned(),
-                })?;
+            let Some(jump) = self.step(project_id, id) else {
+                let host_id = from.to_owned();
+                return (out, Some(RouteError::Missing { host_id }));
+            };
             // Before the limit, so a loop is reported as one whatever its length.
             if !seen.insert(id) {
-                return Err(RouteError::Loop { via: id.to_owned() });
+                return (out, Some(RouteError::Loop { via: id.to_owned() }));
             }
             out.push(jump);
             from = &jump.id;
             next = jump.jump_host_id.as_deref();
         }
-        if out.len() > MAX_JUMPS {
-            return Err(RouteError::TooLong);
-        }
-        out.reverse();
-        Ok(out)
+        let too_long = (out.len() > MAX_JUMPS).then_some(RouteError::TooLong);
+        (out, too_long)
     }
 
     /// How many hosts the longest chain connecting through `host_id` counts.
@@ -125,13 +137,19 @@ impl<'a> Routes<'a> {
         project_id: Option<&str>,
         jump_host_id: &str,
     ) -> Result<(), RouteError> {
-        let jumps = self.jumps_from(host_id, project_id, Some(jump_host_id))?;
+        // A jump host whose own route is incomplete can still be chosen: connecting is refused and
+        // names the host to repair.
+        let jumps = match self.walk(host_id, project_id, Some(jump_host_id)) {
+            (jumps, Some(RouteError::Missing { .. })) if !jumps.is_empty() => jumps.len(),
+            (_, Some(e)) => return Err(e),
+            (jumps, None) => jumps.len(),
+        };
         let behind = if host_id.is_empty() {
             0
         } else {
             self.behind(host_id)
         };
-        if jumps.len() + behind > MAX_JUMPS {
+        if jumps + behind > MAX_JUMPS {
             return Err(RouteError::TooLong);
         }
         Ok(())
@@ -154,7 +172,6 @@ pub fn candidates<'a>(
         .filter(|h| h.project_id.as_deref() == project_id && h.id != host_id)
         .filter(|h| match routes.check(host_id, project_id, &h.id) {
             Ok(()) => true,
-            // Its own jump host is gone: choosing it would give a route that cannot connect.
             Err(_) => {
                 left_out = true;
                 false
@@ -221,19 +238,13 @@ pub(super) fn validate(
     host_id: &str,
     jump_host_id: &str,
 ) -> Result<(), ConfigError> {
-    let routes = Routes::of(config);
-    let direct = routes.step(project_id, jump_host_id).is_some();
-    routes
+    Routes::of(config)
         .check(host_id, project_id, jump_host_id)
         .map_err(|e| {
             ConfigError::InvalidInput(match e {
-                RouteError::Missing { .. } if !direct => text!(
+                RouteError::Missing { .. } => text!(
                     "errors.config.jumpHostScope",
                     "the jump host must be a host of the same project"
-                ),
-                RouteError::Missing { .. } => text!(
-                    "errors.config.jumpHostBroken",
-                    "the jump host cannot be used: its own jump host is missing"
                 ),
                 RouteError::Loop { .. } => text!(
                     "errors.config.jumpHostLoop",
@@ -367,6 +378,21 @@ mod tests {
         );
         assert_eq!(candidates(&c, None, "").0.len(), 3);
         assert!(candidates(&c, Some("p"), "").0.is_empty());
+    }
+
+    #[test]
+    fn a_jump_host_with_a_broken_route_can_be_chosen_but_not_used() {
+        let c = config(&[("db", None), ("gw", Some("gone"))]);
+        let r = Routes::of(&c);
+        assert_eq!(r.check("db", None, "gw"), Ok(()));
+        assert!(matches!(
+            r.jumps_from("db", None, Some("gw")),
+            Err(RouteError::Missing { host_id }) if host_id == "gw"
+        ));
+        assert!(matches!(
+            r.check("db", None, "gone"),
+            Err(RouteError::Missing { .. })
+        ));
     }
 
     #[test]

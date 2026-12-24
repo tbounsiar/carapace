@@ -292,8 +292,8 @@ async fn deploy_to(
             auth: AuthMethod::Key {
                 key_path: key.key.path.clone(),
                 passphrase: None,
-                jump_host_id: None,
             },
+            jump_host_id: host.jump_host_id.clone(),
         };
         cx.update(|cx| {
             let b = cx.backend();

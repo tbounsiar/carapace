@@ -113,8 +113,8 @@ fn found_keys_usage_and_the_row_menu_from_the_keyboard(cx: &mut TestAppContext) 
                 auth: AuthMethod::Key {
                     key_path: key.key.path.clone(),
                     passphrase: None,
-                    jump_host_id: None,
                 },
+                jump_host_id: None,
             },
         )
         .unwrap();

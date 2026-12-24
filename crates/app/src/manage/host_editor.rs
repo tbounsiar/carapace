@@ -64,6 +64,7 @@ pub struct HostDraft {
     pub key_path: String,
     pub password: String,
     pub passphrase: String,
+    pub jump_host_id: Option<String>,
 }
 
 /// One message per invalid field.
@@ -127,7 +128,6 @@ impl HostDraft {
         let auth = match self.auth {
             AuthKind::Password => AuthMethod::Password {
                 password: reference(&self.password),
-                jump_host_id: None,
             },
             AuthKind::Key => AuthMethod::Key {
                 key_path: self.key_path.trim().to_owned(),
@@ -141,7 +141,7 @@ impl HostDraft {
             port: self.port.trim().to_owned(),
             username: self.username.trim().to_owned(),
             auth,
-            jump_host_id: None,
+            jump_host_id: self.jump_host_id.clone(),
         }
     }
 }
@@ -163,6 +163,7 @@ pub struct HostEditor {
     password: Entity<InputState>,
     passphrase: Entity<InputState>,
     auth: AuthKind,
+    jump_host_id: Option<String>,
     location: location::Picker,
     title: SharedString,
     /// Field errors show once a save was tried.
@@ -221,6 +222,7 @@ impl HostEditor {
             draft.hostname = h.hostname.clone();
             draft.port = h.port.clone();
             draft.username = h.username.clone();
+            draft.jump_host_id = h.jump_host_id.clone();
             match &h.auth {
                 AuthMethod::Password { password } => {
                     draft.password = password.clone().unwrap_or_default();
@@ -302,6 +304,7 @@ impl HostEditor {
             password,
             passphrase,
             auth: draft.auth,
+            jump_host_id: draft.jump_host_id,
             location,
             tried: false,
             conflict: false,
@@ -572,6 +575,7 @@ impl HostEditor {
             key_path: v(&self.key_path),
             password: v(&self.password),
             passphrase: v(&self.passphrase),
+            jump_host_id: self.jump_host_id.clone(),
         }
     }
 

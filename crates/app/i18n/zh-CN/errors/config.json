@@ -70,7 +70,6 @@
   "viaHostBlank": "发送所经由的主机为空",
   "viaHostScope": "请求只能通过其所属项目中的主机发送",
   "jumpHostScope": "跳板机必须是同一项目中的主机",
-  "jumpHostBroken": "无法使用该跳板机：它自己的跳板机不存在",
   "jumpHostLoop": "主机不能经由自身连接",
   "jumpHostTooLong": "一条路径最多包含 {max} 个跳板机"
 }

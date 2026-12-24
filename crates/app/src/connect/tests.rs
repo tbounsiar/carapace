@@ -451,8 +451,8 @@ fn callers_joining_one_connect_start_its_tunnels_once(cx: &mut TestAppContext) {
                 auth: AuthMethod::Key {
                     key_path: keys.path().join("id_ed25519").to_string_lossy().into(),
                     passphrase: None,
-                    jump_host_id: None,
                 },
+                jump_host_id: None,
             },
         )
         .unwrap();
