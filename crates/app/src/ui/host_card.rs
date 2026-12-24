@@ -4,7 +4,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, App, Context, ElementId, InteractiveElement as _, IntoElement, ParentElement,
     RenderOnce, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window,
@@ -26,6 +26,7 @@ pub struct HostCard {
     status: DotStatus,
     status_word: SharedString,
     details: Option<SharedString>,
+    problem: Option<SharedString>,
     menu: Option<(SharedString, MenuBuilder)>,
     actions: SmallVec<[AnyElement; 2]>,
     style: StyleRefinement,
@@ -44,6 +45,7 @@ impl HostCard {
             status: DotStatus::Idle,
             status_word: SharedString::default(),
             details: None,
+            problem: None,
             menu: None,
             actions: SmallVec::new(),
             style: StyleRefinement::default(),
@@ -58,6 +60,12 @@ impl HostCard {
 
     pub fn details(mut self, details: impl Into<SharedString>) -> Self {
         self.details = Some(details.into());
+        self
+    }
+
+    /// What keeps the host from connecting, after the details.
+    pub fn problem(mut self, problem: Option<SharedString>) -> Self {
+        self.problem = problem;
         self
     }
 
@@ -139,9 +147,27 @@ impl RenderOnce for HostCard {
                     .text_sm()
                     .text_color(theme.muted_foreground)
                     .child(StatusDot::new(self.status))
-                    .child(self.status_word)
+                    .child({
+                        let full = self.status_word.clone();
+                        div()
+                            .id("host-card-status")
+                            .min_w_0()
+                            .truncate()
+                            .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+                            .child(self.status_word)
+                    })
                     .when_some(self.details, |row, details| {
                         row.child("·").child(div().truncate().child(details))
+                    })
+                    .when_some(self.problem, |row, problem| {
+                        row.child(
+                            h_flex()
+                                .flex_none()
+                                .gap_1()
+                                .text_color(theme.danger)
+                                .child(Icon::new(IconName::CircleX).small())
+                                .child(problem),
+                        )
                     }),
             )
             .when(!self.actions.is_empty(), |card| {

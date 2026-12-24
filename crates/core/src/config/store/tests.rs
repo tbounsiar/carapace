@@ -62,6 +62,7 @@ fn input(name: &str) -> HostInput {
         port: "22".into(),
         username: "deploy".into(),
         auth: AuthMethod::Agent,
+        jump_host_id: None,
     }
 }
 
@@ -112,7 +113,7 @@ fn corrupt_file_is_reported_and_preserved() {
 #[test]
 fn unsupported_version_is_corrupt() {
     let (d, s) = store();
-    for raw in [r#"{"version":6,"projects":[]}"#, r#"{"projects":[]}"#] {
+    for raw in [r#"{"version":7,"projects":[]}"#, r#"{"projects":[]}"#] {
         fs::write(d.path().join(FILE_NAME), raw).unwrap();
         assert!(matches!(s.snapshot(), Err(ConfigError::Corrupt)));
         assert_eq!(fs::read_to_string(d.path().join(FILE_NAME)).unwrap(), raw);
@@ -917,6 +918,7 @@ fn v2_fields_are_copied_one_by_one() {
                 key_path: "~/.ssh/id".into(),
                 passphrase: Some("${s}".into()),
             },
+            jump_host_id: None,
             tunnels: Vec::new(),
         })]
     );
@@ -1551,6 +1553,7 @@ fn host_field_errors_name_the_field_by_code() {
         port: "22".into(),
         username: "u".into(),
         auth: AuthMethod::Agent,
+        jump_host_id: None,
     };
     let Err(ConfigError::InvalidInput(t)) = validate::host(&input) else {
         panic!("bad hostname accepted");

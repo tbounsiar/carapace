@@ -50,7 +50,15 @@ pub struct SshTarget {
 }
 
 impl SshTarget {
+    /// Refused for a host with jump hosts: the system `ssh` is given one host and one key, so it
+    /// would connect directly.
     pub fn of(target: &Target) -> Result<Self, CommandError> {
+        if !target.route.is_empty() {
+            return Err(invalid(crate::text!(
+                "errors.systemTerminal.jumpHost",
+                "Not available for hosts with a jump host. Use New terminal."
+            )));
+        }
         let identity = match &target.auth {
             TargetAuth::Key { key_path, .. } => {
                 Some(crate::fsutil::expand_local(key_path).ok_or_else(|| {

@@ -215,6 +215,11 @@ impl Backend {
             .expect("tokio runtime")
     }
 
+    #[cfg(test)]
+    pub fn block_on_for_tests<T>(&self, work: impl Future<Output = T>) -> T {
+        self.runtime.block_on(work)
+    }
+
     /// The periodic analytics work and the daily update check, on the core runtime.
     pub fn start_background(&self) {
         let (analytics, store) = (self.analytics.clone(), self.store.clone());

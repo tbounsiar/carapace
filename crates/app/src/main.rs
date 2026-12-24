@@ -25,11 +25,12 @@ mod ui;
 mod updates;
 
 fn main() {
-    // Release builds keep dependencies at warn: some quote endpoints or certificate names.
+    // Release builds keep dependencies at warn: some quote endpoints or certificate names. russh
+    // quotes requests of the server, whose text never goes to the log.
     let default = if cfg!(debug_assertions) {
-        "info"
+        "info,russh=error"
     } else {
-        "warn,carapace_core=info,carapace_app=info"
+        "warn,russh=error,carapace_core=info,carapace_app=info"
     };
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(default)).init();
 

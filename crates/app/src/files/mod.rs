@@ -72,6 +72,8 @@ pub struct FilesTab {
     local: Entity<FilePane>,
     transfers: Entity<TransferPanel>,
     connect_task: Task<()>,
+    /// The environment of the last connect.
+    environment: Option<String>,
 }
 
 impl FilesTab {
@@ -81,6 +83,14 @@ impl FilesTab {
         let local =
             cx.new(|cx| FilePane::new(Source::Local, t("files.panel.local", "Local"), None, cx));
         cx.subscribe(&local, Self::on_pane).detach();
+        if let Some(connections) = crate::connect::Connections::global(cx) {
+            cx.observe(&connections, |this, _, cx| {
+                if matches!(this.remote, Remote::Connecting) {
+                    cx.notify();
+                }
+            })
+            .detach();
+        }
         let transfers = cx.new(TransferPanel::new);
         cx.subscribe(&transfers, |this, _, reveal: &Reveal, cx| {
             this.reveal(reveal, cx)
@@ -94,6 +104,7 @@ impl FilesTab {
             local,
             transfers,
             connect_task: Task::ready(()),
+            environment: None,
         }
     }
 
@@ -106,6 +117,7 @@ impl FilesTab {
         let env = AppModel::global(cx)
             .read(cx)
             .active_environment(&self.host_id);
+        self.environment = env.clone();
         let connect = crate::connect::connect(self.host_id.clone(), env, window, cx);
         self.connect_task = cx.spawn(async move |this, cx| {
             let result = connect.await;
@@ -228,9 +240,16 @@ impl FilesTab {
         };
         let state = match &self.remote {
             Remote::Connected(pane) => return pane.clone().into_any_element(),
-            Remote::Connecting => EmptyState::new(title)
-                .icon(IconName::Unplug)
-                .child(connect(true)),
+            Remote::Connecting => {
+                let environment = self.environment.as_deref();
+                let state = EmptyState::new(title).icon(IconName::Unplug).announced();
+                match crate::connect::progress(&self.host_id, environment, cx) {
+                    Some(hop) => state.description(hop),
+                    None => state,
+                }
+                .child(connect(true))
+                .child(crate::connect::cancel_button(&self.host_id, environment))
+            }
             // The connect flow already notified the failure.
             Remote::Failed | Remote::Disconnected => EmptyState::new(title)
                 .icon(IconName::Unplug)

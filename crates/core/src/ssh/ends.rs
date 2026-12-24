@@ -16,6 +16,8 @@ pub enum EndReason {
     User,
     /// Closed by the server or the network.
     Lost,
+    /// A jump host it went through ended.
+    Jump,
 }
 
 impl From<SessionEnd> for EndReason {
@@ -23,6 +25,7 @@ impl From<SessionEnd> for EndReason {
         match end {
             SessionEnd::Disconnected => Self::User,
             SessionEnd::Lost => Self::Lost,
+            SessionEnd::Jump(_) => Self::Jump,
         }
     }
 }
@@ -32,6 +35,9 @@ impl From<SessionEnd> for EndReason {
 pub struct ConnectionEnd {
     pub connection_id: String,
     pub reason: EndReason,
+    /// With `Jump`: the connection that ended first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub jump: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -44,6 +50,8 @@ pub enum ConnectionEvent {
     ConnectionEnded {
         connection_id: String,
         reason: EndReason,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        jump: Option<String>,
     },
 }
 
@@ -55,7 +63,7 @@ struct Inner {
     /// Live connection id -> serial of its connection, so the watcher of an older connection
     /// with the same id never reports over a newer one.
     live: HashMap<String, u64>,
-    ended: HashMap<String, EndReason>,
+    ended: HashMap<String, (EndReason, Option<String>)>,
     subscriber: Option<EndEmit>,
     next: u64,
 }
@@ -69,7 +77,13 @@ impl Ends {
     }
 
     /// Registers a new live connection and reports its end once its signal is set.
-    pub fn watch(&self, connection_id: &str, mut ended: watch::Receiver<Option<SessionEnd>>) {
+    /// `path`: the connections it goes through, in connect order.
+    pub fn watch(
+        &self,
+        connection_id: &str,
+        mut ended: watch::Receiver<Option<SessionEnd>>,
+        path: Vec<String>,
+    ) {
         let serial = {
             let mut inner = self.lock();
             inner.next += 1;
@@ -86,20 +100,27 @@ impl Ends {
                 Ok(e) => e.unwrap_or(SessionEnd::Lost),
                 Err(_) => SessionEnd::Lost,
             };
-            ends.finished(&id, serial, end.into());
+            let jump = match end {
+                SessionEnd::Jump(position) => path.get(position).cloned(),
+                _ => None,
+            };
+            ends.finished(&id, serial, end.into(), jump);
         });
     }
 
-    fn finished(&self, connection_id: &str, serial: u64, reason: EndReason) {
+    fn finished(&self, connection_id: &str, serial: u64, reason: EndReason, jump: Option<String>) {
         let mut inner = self.lock();
         if inner.live.get(connection_id) != Some(&serial) {
             return;
         }
         inner.live.remove(connection_id);
-        inner.ended.insert(connection_id.to_owned(), reason);
+        inner
+            .ended
+            .insert(connection_id.to_owned(), (reason, jump.clone()));
         let event = ConnectionEvent::ConnectionEnded {
             connection_id: connection_id.to_owned(),
             reason,
+            jump,
         };
         if let Some(emit) = &inner.subscriber
             && !emit(event)
@@ -116,9 +137,10 @@ impl Ends {
         let mut out: Vec<ConnectionEnd> = inner
             .ended
             .iter()
-            .map(|(id, reason)| ConnectionEnd {
+            .map(|(id, (reason, jump))| ConnectionEnd {
                 connection_id: id.clone(),
                 reason: *reason,
+                jump: jump.clone(),
             })
             .collect();
         out.sort_by(|a, b| a.connection_id.cmp(&b.connection_id));

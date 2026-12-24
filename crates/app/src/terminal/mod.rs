@@ -23,6 +23,8 @@ use gpui_kit::{
 use crate::backend::BackendExt as _;
 use crate::model::AppModel;
 use crate::shell::workspace::Workspace;
+#[cfg(test)]
+pub use view::Phase;
 pub use view::TerminalView;
 
 actions!(

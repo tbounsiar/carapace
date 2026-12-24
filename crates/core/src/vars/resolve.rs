@@ -373,6 +373,7 @@ mod tests {
             port: port.into(),
             username: username.into(),
             auth,
+            jump_host_id: None,
             tunnels: Vec::new(),
         }
     }

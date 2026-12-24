@@ -849,6 +849,7 @@ fn key_host(w: &World, name: &str, key_path: &str) {
                     key_path: key_path.into(),
                     passphrase: None,
                 },
+                jump_host_id: None,
             },
         )
         .unwrap();

@@ -1,0 +1,39 @@
+{
+  "label": "Host de salto",
+  "none": "Nenhum (conexão direta)",
+  "help": "Conecta por meio deste host, que nunca recebe a senha nem a chave do host de destino.",
+  "route": "Rota: {route}",
+  "thisHost": "este host",
+  "leftOut": "Hosts que criariam um ciclo ou uma rota com mais de {max} hosts de salto não são listados.",
+  "noHosts": "Nenhum outro host neste projeto",
+  "noHostsHome": "Nenhum outro host em Início",
+  "missing": "Host ausente",
+  "missingHelp": "O host de salto foi excluído ou movido. Escolha outro ou Nenhum.",
+  "via": "via {jump}",
+  "addressVia": "{address} via {jump}",
+  "connecting": "Conectando a {host} ({n} de {total})",
+  "authenticating": "Autenticando em {host} ({n} de {total})",
+  "verifying": "Verificar a chave do host {host} ({n} de {total})",
+  "promptJump": "Para o host de salto {jump} ({n} de {total}), a caminho de {host}.",
+  "promptTarget": "Para {host}, alcançado por meio de {jump}.",
+  "savedHost": "Host salvo",
+  "failedAt": "Parou em {hop} ({n} de {total}): {error}",
+  "missingVariables": "{hop} usa variáveis sem valor: {names}",
+  "cancel": "Cancelar",
+  "cancelMenu": "Cancelar conexão",
+  "ended": "A conexão com {jump} foi encerrada.",
+  "names": "{names} e mais {count}",
+  "disconnect": {
+    "title": "Desconectar {jump}?",
+    "content": "{count, plural, one {# host está conectado por meio dele e será desconectado: {names}.} other {# hosts estão conectados por meio dele e serão desconectados: {names}.}}",
+    "yes": "Desconectar tudo"
+  },
+  "deleteUsed": "{count, plural, one {# host o usa como host de salto e não vai conectar até que você o edite: {names}.} other {# hosts o usam como host de salto e não vão conectar até que você os edite: {names}.}}",
+  "moveBreaks": "{count, plural, one {# host perde seu host de salto: {names}.} other {# hosts perdem seu host de salto: {names}.}}",
+  "test": {
+    "running": "Testando {hop} ({n} de {total})…",
+    "success": "Conectado como {address} por meio de {route}",
+    "reached": "Alcançados: {names}"
+  },
+  "systemTerminal": "Não disponível para hosts com host de salto. Use Novo terminal."
+}

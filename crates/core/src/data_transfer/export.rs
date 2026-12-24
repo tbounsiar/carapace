@@ -256,7 +256,7 @@ pub fn build(cfg: &ConfigFile, input: &ExportInput<'_>) -> Option<DataFile> {
     };
     Some(DataFile {
         format: format::FORMAT.into(),
-        version: format::VERSION,
+        version: format::version_for(&nodes),
         exported_at: Some(input.exported_at.clone()),
         app_version: Some(input.app_version.to_owned()),
         scope,

@@ -5,7 +5,7 @@ use secrecy::SecretString;
 use super::*;
 use crate::config::model::AuthMethod;
 use crate::config::{Variable, VariableKind, VariableScope};
-use crate::ssh::test_server::isolated_manager;
+use crate::ssh::test_server::{SERVER_PASSWORD, isolated_manager, start_server, trust_in};
 
 struct World {
     _dir: tempfile::TempDir,
@@ -37,6 +37,7 @@ fn input(auth: AuthMethod) -> HostInput {
         port: "${port}".into(),
         username: "${user}".into(),
         auth,
+        jump_host_id: None,
     }
 }
 
@@ -92,13 +93,14 @@ async fn fail(
 #[test]
 fn the_target_is_the_draft_resolved_in_its_scope() {
     let w = world();
-    let t = target(&w.store, &draft(Some(&w.project), None)).unwrap();
+    let target = |d: Draft| route(&w.store, &d).unwrap().pop().unwrap().target;
+    let t = target(draft(Some(&w.project), None));
     assert_eq!(
         (t.hostname.as_str(), t.port, t.username.as_str()),
         ("127.0.0.1", 2223, "carapace")
     );
     assert_eq!(t.saved, None);
-    let edited = target(&w.store, &draft(Some(&w.project), Some(&w.host))).unwrap();
+    let edited = target(draft(Some(&w.project), Some(&w.host)));
     assert!(edited.saved.is_some());
 }
 
@@ -184,4 +186,61 @@ async fn duplicate_and_busy_map_to_their_codes() {
         fail(&w, &ssh, &home, "t9", None).await.code,
         "missing_variables"
     );
+}
+
+#[tokio::test]
+async fn a_form_with_a_jump_host_is_tested_through_it() {
+    let bastion = start_server(200).await;
+    let host = start_server(201).await;
+    let w = world();
+    let dir = tempfile::tempdir().unwrap();
+    for s in [&bastion, &host] {
+        trust_in(dir.path(), s);
+    }
+    let ssh = isolated_manager(dir.path());
+    let password = |name: &str, port: u16, jump: Option<String>| HostInput {
+        name: name.into(),
+        hostname: "127.0.0.1".into(),
+        port: port.to_string(),
+        username: "me".into(),
+        auth: AuthMethod::Password { password: None },
+        jump_host_id: jump,
+    };
+    let jump = w
+        .store
+        .create_host(
+            Some(&w.project),
+            None,
+            &password("bastion", bastion.port, None),
+        )
+        .unwrap()
+        .id;
+    let d = Draft {
+        host: password("web", host.port, Some(jump)),
+        ..draft(Some(&w.project), None)
+    };
+    let typed = |secret: &str| {
+        Some(Credential {
+            secret: SecretString::from(secret),
+            remember: false,
+        })
+    };
+    let mut test = Test::start(&w.store, &ssh, &d, "t").unwrap();
+    assert_eq!((test.place().n, test.place().total), (1, 2));
+    assert_eq!(test.leg().name, "bastion");
+    let e = test.step(&ssh, None, quiet()).await.unwrap_err();
+    assert_eq!((e.code, test.place().n), ("secret_required", 1));
+    let step = test.step(&ssh, typed(SERVER_PASSWORD), quiet()).await;
+    assert_eq!(step.unwrap(), None);
+    assert_eq!(test.reached(), ["bastion"]);
+    let e = test.step(&ssh, typed("no"), quiet()).await.unwrap_err();
+    assert_eq!((e.code, test.leg().name.as_str()), ("auth_failed", "web"));
+    let done = test
+        .step(&ssh, typed(SERVER_PASSWORD), quiet())
+        .await
+        .unwrap();
+    assert_eq!(done.unwrap().address, format!("me@127.0.0.1:{}", host.port));
+    assert_eq!(bastion.passwords(), [SERVER_PASSWORD]);
+    assert_eq!(bastion.accepted(), 1);
+    assert!(ssh.list().await.is_empty());
 }

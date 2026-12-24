@@ -21,6 +21,7 @@ fn ended(id: &str, reason: EndReason) -> ConnectionEvent {
     ConnectionEvent::ConnectionEnded {
         connection_id: id.into(),
         reason,
+        jump: None,
     }
 }
 
@@ -46,7 +47,8 @@ async fn user_disconnect_and_server_drop_have_distinct_reasons() {
         c.manager.subscribe_ends(emit),
         vec![ConnectionEnd {
             connection_id: "h1".into(),
-            reason: EndReason::Lost
+            reason: EndReason::Lost,
+            jump: None,
         }]
     );
 }
@@ -70,7 +72,8 @@ async fn reconnecting_clears_the_reason_and_late_subscribers_get_it() {
         snapshot,
         vec![ConnectionEnd {
             connection_id: "h1".into(),
-            reason: EndReason::User
+            reason: EndReason::User,
+            jump: None,
         }]
     );
     c.connect().await.unwrap();
@@ -92,6 +95,7 @@ fn events_serialize_as_the_frontend_expects() {
     let end = ConnectionEnd {
         connection_id: "h2".into(),
         reason: EndReason::User,
+        jump: None,
     };
     assert_eq!(
         serde_json::to_value(end).unwrap(),
@@ -113,13 +117,13 @@ fn a_failed_delivery_drops_the_subscriber() {
         false
     }));
     ends.lock().live.insert("a".into(), 1);
-    ends.finished("a", 1, EndReason::Lost);
+    ends.finished("a", 1, EndReason::Lost, None);
     ends.lock().live.insert("b".into(), 2);
-    ends.finished("b", 2, EndReason::Lost);
+    ends.finished("b", 2, EndReason::Lost, None);
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     // A watcher of an older connection with the same id reports nothing.
     ends.lock().live.insert("a".into(), 3);
-    ends.finished("a", 1, EndReason::User);
+    ends.finished("a", 1, EndReason::User, None);
     assert!(ends.lock().live.contains_key("a"));
-    assert_eq!(ends.lock().ended.get("a"), Some(&EndReason::Lost));
+    assert_eq!(ends.lock().ended.get("a"), Some(&(EndReason::Lost, None)));
 }

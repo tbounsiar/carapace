@@ -30,5 +30,12 @@
   "timeout": "se agotó el tiempo de espera de la conexión",
   "userKnownHostsUnreadable": "No se pudo leer ~/.ssh/known_hosts para verificar la clave del host: {kind, select, permission_denied {permiso denegado} is_a_directory {es un directorio} invalid_data {datos no válidos} other {error de entrada/salida}}. Corrige o mueve ese archivo y vuelve a intentarlo.",
   "variablePassphraseRefused": "la frase de contraseña de la variable {name} no desbloquea la clave privada",
-  "variablePasswordRefused": "el servidor rechazó la contraseña de la variable {name}"
+  "variablePasswordRefused": "el servidor rechazó la contraseña de la variable {name}",
+  "jumpHostMissing": "Sin conectar: falta el host de salto de {host}. Edita {host} para elegir otro.",
+  "jumpHostLoop": "Sin conectar: la ruta de {host} forma un bucle a través de {jump}.",
+  "jumpHostTooLong": "Sin conectar: la ruta de {host} tiene más de {max} hosts de salto.",
+  "jumpProhibited": "{jump} no permite el reenvío de puertos, necesario para un host de salto.",
+  "jumpUnreachable": "{jump} no pudo llegar a {address}.",
+  "jumpEnded": "La conexión con {jump} terminó.",
+  "jumpChanged": "{jump} se editó después de conectarse. Desconéctalo y vuelve a intentarlo."
 }

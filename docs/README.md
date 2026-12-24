@@ -9,6 +9,7 @@ User guide for Carapace, a toolbox for developers: an SSH and SFTP client and sa
 | [Variables](variables.md) | Global and project variables, `${var}` templates, secret variables, missing variables |
 | [HTTP requests](http-requests.md) | Saved HTTP requests, variables and environments in requests, secrets, responses, certificates |
 | [SSH tunnels](tunnels.md) | Local port forwards saved per host, start and stop, errors |
+| [Jump hosts](jump-hosts.md) | Reaching a host through other saved hosts, prompts, errors |
 | [SSH keys](ssh-keys.md) | Generating, importing and deploying keys, passphrases, SSH agent |
 | [Terminal](terminal.md) | Terminal tabs, shortcuts, ended sessions |
 | [Files and transfers](file-transfer.md) | Dual-pane explorer, transfer queue, conflicts, built-in editor |

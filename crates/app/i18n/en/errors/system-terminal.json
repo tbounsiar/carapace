@@ -1,5 +1,6 @@
 {
   "hostname": "the hostname cannot be passed to ssh",
+  "jumpHost": "Not available for hosts with a jump host. Use New terminal.",
   "keyPath": "the private key path must be absolute or start with ~/",
   "noSsh": "the ssh client was not found; install OpenSSH",
   "noTerminalLinux": "no supported terminal was found: install gnome-terminal, konsole or xterm, or set $TERMINAL to one",

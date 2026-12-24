@@ -3,7 +3,9 @@
 
 use carapace_core::config::model::AuthMethod;
 use carapace_core::error::CommandError;
+use carapace_core::resolve::Place;
 use carapace_core::secrets::MAX_SECRET_UTF16_UNITS;
+use carapace_core::ssh::{Target, TargetAuth};
 use gpui_kit::SharedString;
 
 use crate::i18n::{t, tf};
@@ -19,6 +21,66 @@ pub enum SecretKind {
 pub struct SecretPrompt {
     pub kind: SecretKind,
     pub refused: bool,
+}
+
+/// The hop of a route a prompt is for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HopContext {
+    pub place: Place,
+    /// The host the user asked for.
+    pub target: String,
+    /// The jump host right before this hop.
+    pub previous: Option<String>,
+}
+
+impl HopContext {
+    pub fn line(&self) -> SharedString {
+        match &self.previous {
+            Some(jump) if self.place.n == self.place.total => tf(
+                "jumpHost.promptTarget",
+                "For {host}, reached through {jump}.",
+                &[("host", &self.target), ("jump", jump)],
+            ),
+            _ => tf(
+                "jumpHost.promptJump",
+                "For jump host {jump} ({n} of {total}), on the way to {host}.",
+                &[
+                    ("jump", &self.place.name),
+                    ("n", &self.place.n.to_string()),
+                    ("total", &self.place.total.to_string()),
+                    ("host", &self.target),
+                ],
+            ),
+        }
+    }
+}
+
+/// A connect error with the hop it happened at.
+pub fn stopped_at(place: &Place, err: &CommandError) -> String {
+    tf(
+        "jumpHost.failedAt",
+        "Stopped at {hop} ({n} of {total}): {error}",
+        &[
+            ("hop", &place.name),
+            ("n", &place.n.to_string()),
+            ("total", &place.total.to_string()),
+            ("error", &sentence(&crate::i18n::error_text(err))),
+        ],
+    )
+    .to_string()
+}
+
+/// Why a hop of a route does not resolve.
+pub fn unresolved(place: &Place, err: &CommandError) -> String {
+    match missing_names(err) {
+        Some(names) => tf(
+            "jumpHost.missingVariables",
+            "{hop} uses variables with no value: {names}",
+            &[("hop", &place.name), ("names", &names.join(", "))],
+        )
+        .to_string(),
+        None => stopped_at(place, err),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,30 +167,10 @@ impl SecretPrompt {
 
 /// What a secret unlocks, as shown in the prompt: `user@host:port` for a password, the key
 /// path for a passphrase.
-pub fn subject(
-    kind: SecretKind,
-    resolved: Option<&carapace_core::resolve::ResolvedView>,
-    host: &carapace_core::config::Host,
-) -> String {
-    match kind {
-        SecretKind::Password => {
-            let user = resolved
-                .and_then(|r| r.username.clone())
-                .unwrap_or_else(|| host.username.clone());
-            let name = resolved
-                .and_then(|r| r.hostname.clone())
-                .unwrap_or_else(|| host.hostname.clone());
-            let port = resolved
-                .and_then(|r| r.port.map(|p| p.to_string()))
-                .unwrap_or_else(|| host.port.clone());
-            format!("{user}@{name}:{port}")
-        }
-        SecretKind::Passphrase => resolved
-            .and_then(|r| r.key_path.clone())
-            .unwrap_or_else(|| match &host.auth {
-                AuthMethod::Key { key_path, .. } => key_path.clone(),
-                _ => String::new(),
-            }),
+pub fn subject(kind: SecretKind, target: &Target) -> String {
+    match (kind, &target.auth) {
+        (SecretKind::Passphrase, TargetAuth::Key { key_path, .. }) => key_path.clone(),
+        _ => format!("{}@{}:{}", target.username, target.hostname, target.port),
     }
 }
 
@@ -198,6 +240,22 @@ fn next_step(code: &str) -> SharedString {
             "Unlock or enable the system keychain, then try again.",
         ),
         "busy" => t("common.error.next.busy", "Wait a moment and try again."),
+        "jump_unreachable" => t(
+            "common.error.next.network",
+            "Check the hostname, the port and your network, then connect again.",
+        ),
+        "jump_ended" => t(
+            "common.error.next.timeout",
+            "Check that the host is reachable, then try again.",
+        ),
+        "missing_variables" => t(
+            "common.error.next.missing_variables",
+            "Define them in the global or project variables.",
+        ),
+        // Their messages already say what to do.
+        "jump_prohibited" | "jump_missing" | "jump_loop" | "jump_too_long" | "jump_changed" => {
+            SharedString::default()
+        }
         _ => t(
             "common.error.next.unknown",
             "Try again. Restart the app if it keeps happening.",
@@ -222,6 +280,8 @@ pub fn error_text(err: &CommandError) -> String {
         sentence(&crate::i18n::error_text(err)),
         next_step(err.code)
     )
+    .trim_end()
+    .to_owned()
 }
 
 /// The variable names a `missing_variables` error lists, comma separated.
@@ -380,37 +440,33 @@ mod tests {
     }
 
     #[test]
-    fn subjects_prefer_the_resolved_values() {
-        let host: carapace_core::config::Host = serde_json::from_value(serde_json::json!({
-            "id": "h1", "name": "web", "projectId": null, "parentId": null,
-            "hostname": "${host}", "port": "22", "username": "${user}",
-            "auth": { "kind": "key", "keyPath": "~/.ssh/${key}" }
-        }))
-        .unwrap();
-        assert_eq!(
-            subject(SecretKind::Password, None, &host),
-            "${user}@${host}:22"
-        );
-        assert_eq!(
-            subject(SecretKind::Passphrase, None, &host),
-            "~/.ssh/${key}"
-        );
-        let resolved = carapace_core::resolve::ResolvedView {
-            hostname: Some("10.0.0.1".into()),
-            port: Some(2222),
-            username: Some("me".into()),
-            key_path: Some("/home/me/.ssh/id".into()),
-            missing: vec![],
-            errors: vec![],
+    fn a_prompt_shows_what_the_secret_unlocks() {
+        let target = Target {
+            connection_id: "h1".into(),
+            host_id: "h1".into(),
+            project_id: None,
+            environment_id: None,
+            saved: None,
+            hostname: "10.0.0.1".into(),
+            port: 2222,
+            username: "me".into(),
+            auth: TargetAuth::Key {
+                key_path: "/home/me/deploy".into(),
+                passphrase: None,
+                registered: vec![],
+            },
+            route: vec![],
         };
-        assert_eq!(
-            subject(SecretKind::Password, Some(&resolved), &host),
-            "me@10.0.0.1:2222"
-        );
-        assert_eq!(
-            subject(SecretKind::Passphrase, Some(&resolved), &host),
-            "/home/me/.ssh/id"
-        );
+        assert_eq!(subject(SecretKind::Password, &target), "me@10.0.0.1:2222");
+        assert_eq!(subject(SecretKind::Passphrase, &target), "/home/me/deploy");
+    }
+
+    #[test]
+    fn a_message_that_says_what_to_do_has_no_next_step() {
+        let err = CommandError::from(carapace_core::ssh::SshError::JumpChanged {
+            jump: "bastion".into(),
+        });
+        assert_eq!(error_text(&err), sentence(&crate::i18n::error_text(&err)));
     }
 
     #[test]
@@ -439,6 +495,61 @@ mod tests {
         assert_eq!(
             body,
             "host, port: define them in the global or project variables."
+        );
+    }
+
+    fn hop(name: &str, n: usize, previous: Option<&str>) -> HopContext {
+        HopContext {
+            place: Place {
+                name: name.into(),
+                n,
+                total: 3,
+            },
+            target: "db-1".into(),
+            previous: previous.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn a_prompt_names_the_hop_it_is_for() {
+        assert_eq!(
+            hop("bastion", 1, None).line(),
+            "For jump host bastion (1 of 3), on the way to db-1."
+        );
+        assert_eq!(
+            hop("app-gw", 2, Some("bastion")).line(),
+            "For jump host app-gw (2 of 3), on the way to db-1."
+        );
+        assert_eq!(
+            hop("db-1", 3, Some("app-gw")).line(),
+            "For db-1, reached through app-gw."
+        );
+    }
+
+    #[test]
+    fn an_unresolved_hop_names_its_missing_variables() {
+        let place = hop("app-gw", 2, None).place;
+        let mut err = CommandError::new("missing_variables", "missing variables: ip, user");
+        err.key = Some("errors.config.missingVariables");
+        err.params.insert("names".into(), "ip, user".into());
+        let text = unresolved(&place, &err);
+        assert_eq!(text, "app-gw uses variables with no value: ip, user");
+        let shown = error_text(&CommandError::new(err.code, text));
+        assert!(
+            shown.ends_with("ip, user. Define them in the global or project variables."),
+            "{shown}"
+        );
+        let err = CommandError::new("host_unreachable", "no route");
+        assert!(unresolved(&place, &err).starts_with("Stopped at app-gw (2 of 3): "));
+    }
+
+    #[test]
+    fn long_lists_of_hosts_are_cut() {
+        let names: Vec<String> = (1..=7).map(|n| format!("h{n}")).collect();
+        assert_eq!(super::super::name_list(&names[..2]), "h1, h2");
+        assert_eq!(
+            super::super::name_list(&names),
+            "h1, h2, h3, h4, h5 and 2 more"
         );
     }
 }

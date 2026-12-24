@@ -206,6 +206,7 @@ fn target_of_expands_the_key_path_and_passes_no_secret() {
         port: 2200,
         username: "bob".into(),
         auth: TargetAuth::Password { variable: None },
+        route: Vec::new(),
     };
     let plain = SshTarget::of(&t).unwrap();
     assert_eq!(plain.identity, None);
@@ -228,6 +229,17 @@ fn target_of_expands_the_key_path_and_passes_no_secret() {
     assert_eq!(SshTarget::of(&t).unwrap_err().code, "invalid_input");
     t.auth = TargetAuth::Agent;
     assert_eq!(SshTarget::of(&t).unwrap().identity, None);
+
+    t.route = vec![crate::ssh::Hop {
+        host_id: "b".into(),
+        connection_id: "b".into(),
+        name: "bastion".into(),
+        hostname: "bastion.example".into(),
+        port: 22,
+        username: "bob".into(),
+    }];
+    let refused = SshTarget::of(&t).unwrap_err();
+    assert_eq!(refused.key, Some("errors.systemTerminal.jumpHost"));
 }
 
 #[test]

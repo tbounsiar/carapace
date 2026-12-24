@@ -34,6 +34,7 @@ pub fn target(connection_id: &str, port: u16, username: &str, auth: TargetAuth) 
         port,
         username: username.into(),
         auth,
+        route: Vec::new(),
     }
 }
 
@@ -66,6 +67,8 @@ struct Shared {
     forwards: Arc<Mutex<Vec<String>>>,
     /// How long the server waits before answering a `direct-tcpip` open.
     forward_delay: Arc<Mutex<Duration>>,
+    /// Every password a client sent.
+    passwords: Arc<Mutex<Vec<String>>>,
     fs: MemFs,
 }
 
@@ -121,6 +124,11 @@ impl TestServer {
     /// `host:port` of every `direct-tcpip` channel asked for so far.
     pub fn forwards(&self) -> Vec<String> {
         self.shared.forwards.lock().unwrap().clone()
+    }
+
+    /// Every password clients sent, accepted or not.
+    pub fn passwords(&self) -> Vec<String> {
+        self.shared.passwords.lock().unwrap().clone()
     }
 
     /// TCP connections accepted so far, served or not.
@@ -196,6 +204,11 @@ impl server::Handler for AcceptAll {
         _user: &str,
         password: &str,
     ) -> Result<server::Auth, Self::Error> {
+        self.shared
+            .passwords
+            .lock()
+            .unwrap()
+            .push(password.to_owned());
         Ok(
             if password == SERVER_PASSWORD || password == long_password() {
                 server::Auth::Accept
@@ -246,8 +259,9 @@ impl server::Handler for AcceptAll {
         _originator_address: &str,
         _originator_port: u32,
         reply: server::ChannelOpenHandle,
-        _session: &mut Session,
+        session: &mut Session,
     ) -> Result<(), Self::Error> {
+        self.shared.clients.lock().unwrap().push(session.handle());
         let target = format!("{host_to_connect}:{port_to_connect}");
         self.shared.forwards.lock().unwrap().push(target.clone());
         let delay = *self.shared.forward_delay.lock().unwrap();
@@ -386,6 +400,11 @@ pub fn ed25519(seed: u8) -> PrivateKey {
     PrivateKey::new(KeypairData::Ed25519(pair), "").unwrap()
 }
 
+/// The reason a server gives when it does not allow port forwarding.
+pub fn prohibited() -> russh::ChannelOpenFailure {
+    russh::ChannelOpenFailure::AdministrativelyProhibited
+}
+
 pub async fn start_server(seed: u8) -> TestServer {
     let key = ed25519(seed);
     let host_key = Arc::new(Mutex::new(key.clone()));
@@ -506,6 +525,13 @@ pub fn manager_for(server: &TestServer, connection_id: &str) -> Connected {
         target,
         secrets,
     }
+}
+
+/// Trusts `server` in an [`isolated_manager`] living in `dir`.
+pub fn trust_in(dir: &Path, server: &TestServer) {
+    KnownHosts::new(dir.join("known_hosts"), None)
+        .trust("127.0.0.1", server.port, server.key.public_key())
+        .unwrap();
 }
 
 /// Makes `key` the only key the manager of `connected` trusts for `server`.

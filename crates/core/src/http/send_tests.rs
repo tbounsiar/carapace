@@ -389,6 +389,7 @@ fn host_input(name: &str) -> crate::config::HostInput {
         port: "22".into(),
         username: "me".into(),
         auth: crate::config::model::AuthMethod::Agent,
+        jump_host_id: None,
     }
 }
 

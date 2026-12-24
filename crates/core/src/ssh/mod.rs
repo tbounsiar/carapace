@@ -1,3 +1,4 @@
+mod cut;
 mod ends;
 mod error;
 mod known_hosts;
@@ -13,6 +14,7 @@ pub use error::SshError;
 pub use manager::MAX_EXTRAS;
 pub use manager::{
     AuthKind, ChannelError, ConnectEvent, ConnectState, Connected, ConnectionInfo, Credential,
-    Emit, HostIdentity, HostTestResult, IsCurrent, Lease, RegisteredKey, SecretSource, SessionEnd,
-    SessionRef, SshManager, Target, TargetAuth, TestTicket, connection_id, split_connection_id,
+    Emit, Hop, HostIdentity, HostTestResult, IsCurrent, Lease, RegisteredKey, SecretSource,
+    SessionEnd, SessionRef, SshManager, Target, TargetAuth, TestTicket, connection_id,
+    split_connection_id,
 };

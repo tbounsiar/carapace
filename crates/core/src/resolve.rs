@@ -1,9 +1,10 @@
 use serde::Serialize;
 
+use crate::config::jump::{MAX_JUMPS, RouteError, Routes};
 use crate::config::{ConfigFile, ConfigStore, Environment, Host, HostInput, Project};
 use crate::error::CommandError;
 use crate::secrets::{KeyPassKey, SavedKey, SecretError, VarKey};
-use crate::ssh::{RegisteredKey, Target, TargetAuth};
+use crate::ssh::{Hop, RegisteredKey, Target, TargetAuth};
 use crate::text::Text;
 use crate::vars::{Layers, Level, Resolution, ResolvedAuth, ResolvedHost, SecretRef, resolve_host};
 
@@ -116,45 +117,168 @@ pub fn registered_keys(config: &ConfigFile) -> Vec<RegisteredKey> {
         .collect()
 }
 
-/// Where a target was resolved.
-struct Scope<'a> {
-    host_id: &'a str,
-    project_id: Option<String>,
-    environment_id: Option<&'a str>,
+/// One connection of a route, resolved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Leg {
+    /// The host's name.
+    pub name: String,
+    pub target: Target,
 }
 
-/// Resolves the host under `environment_id` into a connect target. Fails with
-/// `missing_variables` or `invalid_input` before any network call.
-pub fn target(store: &ConfigStore, host_id: &str, environment_id: Option<&str>) -> Res<Target> {
-    let config = store.snapshot()?;
+/// Where a hop stands in its route; the last one is the host itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+    pub name: String,
+    pub n: usize,
+    pub total: usize,
+}
+
+/// A route that cannot be used. `hop` is set when one hop of several is at fault and `error`
+/// does not name it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RouteFailure {
+    pub hop: Option<Place>,
+    pub error: CommandError,
+}
+
+impl From<CommandError> for RouteFailure {
+    fn from(error: CommandError) -> Self {
+        Self { hop: None, error }
+    }
+}
+
+impl From<RouteFailure> for CommandError {
+    fn from(e: RouteFailure) -> Self {
+        e.error
+    }
+}
+
+/// `host`: id and name of the host to reach, as edited.
+fn route_error(config: &ConfigFile, host: (&str, &str), e: RouteError) -> CommandError {
+    let (id, name) = host;
+    let named = |other: &str| match config.host(other) {
+        Some(h) if other != id => h.name.clone(),
+        _ => name.to_owned(),
+    };
+    match e {
+        RouteError::Missing { host_id } => CommandError::new(
+            "jump_missing",
+            crate::text!(
+                "errors.ssh.jumpHostMissing",
+                "Not connected: the jump host of {host} is missing. Edit {host} to choose another.",
+                host = named(&host_id)
+            ),
+        ),
+        RouteError::Loop { via } => CommandError::new(
+            "jump_loop",
+            crate::text!(
+                "errors.ssh.jumpHostLoop",
+                "Not connected: the route of {host} loops through {jump}.",
+                host = name,
+                jump = named(&via)
+            ),
+        ),
+        RouteError::TooLong => CommandError::new(
+            "jump_too_long",
+            crate::text!(
+                "errors.ssh.jumpHostTooLong",
+                "Not connected: the route of {host} has more than {max} jump hosts.",
+                host = name,
+                max = MAX_JUMPS
+            ),
+        ),
+    }
+}
+
+/// Resolves every hop of `host`'s route, then the host, all in the same scope and environment.
+fn legs(
+    config: &ConfigFile,
+    project: Option<&Project>,
+    environment: Option<&Environment>,
+    host: &Host,
+    saved: Option<SavedKey>,
+) -> Result<Vec<Leg>, RouteFailure> {
+    let jumps = Routes::of(config)
+        .jumps(host)
+        .map_err(|e| route_error(config, (&host.id, &host.name), e))?;
+    let env = environment.map(|e| e.id.as_str());
+    let total = jumps.len() + 1;
+    let mut legs: Vec<Leg> = Vec::with_capacity(total);
+    let mut route: Vec<Hop> = Vec::with_capacity(jumps.len());
+    for (i, hop) in jumps.into_iter().chain([host]).enumerate() {
+        let resolve = || {
+            let saved = if i + 1 == total {
+                saved.clone()
+            } else {
+                Some(SavedKey::of(&hop.id, env)?)
+            };
+            let resolved =
+                resolve_host(hop, Layers::of(config, project, environment)).complete()?;
+            build(config, resolved, hop, env, saved, route.clone())
+        };
+        let target = resolve().map_err(|error| RouteFailure {
+            hop: (total > 1).then(|| Place {
+                name: hop.name.clone(),
+                n: i + 1,
+                total,
+            }),
+            error,
+        })?;
+        route.push(Hop {
+            host_id: target.host_id.clone(),
+            connection_id: target.connection_id.clone(),
+            name: hop.name.clone(),
+            hostname: target.hostname.clone(),
+            port: target.port,
+            username: target.username.clone(),
+        });
+        legs.push(Leg {
+            name: hop.name.clone(),
+            target,
+        });
+    }
+    Ok(legs)
+}
+
+/// The connections to open for the host under `environment_id`, in connect order: its jump
+/// hosts, then the host. Fails with `missing_variables`, `invalid_input` or a `jump_*` code
+/// before any network call; a broken route is never a direct connection.
+pub fn route(
+    store: &ConfigStore,
+    host_id: &str,
+    environment_id: Option<&str>,
+) -> Result<Vec<Leg>, RouteFailure> {
+    let config = store.snapshot().map_err(CommandError::from)?;
     let at = locate(&config, host_id, environment_id)?;
-    let resolved = at.resolution().complete()?;
     let env = at.environment.map(|e| e.id.as_str());
-    build(
-        &config,
-        resolved,
-        Scope {
-            host_id: &at.host.id,
-            project_id: at.host.project_id.clone(),
-            environment_id: env,
-        },
-        Some(SavedKey::of(&at.host.id, env)?),
-    )
+    let saved = SavedKey::of(&at.host.id, env).map_err(CommandError::from)?;
+    legs(&config, at.project, at.environment, at.host, Some(saved))
+}
+
+/// The connect target of the host under `environment_id`: the last leg of its [`route`].
+pub fn target(store: &ConfigStore, host_id: &str, environment_id: Option<&str>) -> Res<Target> {
+    last(route(store, host_id, environment_id)?)
+}
+
+fn last(mut legs: Vec<Leg>) -> Res<Target> {
+    legs.pop()
+        .map(|leg| leg.target)
+        .ok_or_else(|| not_found("host"))
 }
 
 /// Resolves an unsaved host form in the scope `project_id` (None: Home) under `environment_id`
 /// (an environment of that project), with the same rules as a saved host. Only with `host_id`
 /// (a host of that same scope) is its saved connection secret for that environment a
 /// candidate.
-pub fn draft_target(
+pub fn draft_route(
     store: &ConfigStore,
     draft: &HostInput,
     project_id: Option<&str>,
     host_id: Option<&str>,
     environment_id: Option<&str>,
-) -> Res<Target> {
-    let valid = crate::config::validate::host(draft)?;
-    let config = store.snapshot()?;
+) -> Result<Vec<Leg>, RouteFailure> {
+    let valid = crate::config::validate::host(draft).map_err(CommandError::from)?;
+    let config = store.snapshot().map_err(CommandError::from)?;
     let project = match project_id {
         Some(id) => Some(config.project(id).ok_or_else(|| not_found("project"))?),
         None => None,
@@ -176,9 +300,9 @@ pub fn draft_target(
                         "the host does not belong to Home"
                     )
                 };
-                return Err(CommandError::new("invalid_input", message));
+                return Err(CommandError::new("invalid_input", message).into());
             }
-            Some(SavedKey::of(id, env)?)
+            Some(SavedKey::of(id, env).map_err(CommandError::from)?)
         }
         None => None,
     };
@@ -191,26 +315,19 @@ pub fn draft_target(
         port: valid.port,
         username: valid.username,
         auth: valid.auth,
+        jump_host_id: valid.jump_host_id,
         tunnels: Vec::new(),
     };
-    let resolved = resolve_host(&host, Layers::of(&config, project, environment)).complete()?;
-    build(
-        &config,
-        resolved,
-        Scope {
-            host_id: &host.id,
-            project_id: host.project_id.clone(),
-            environment_id: env,
-        },
-        saved,
-    )
+    legs(&config, project, environment, &host, saved)
 }
 
 fn build(
     config: &ConfigFile,
     resolved: ResolvedHost,
-    scope: Scope<'_>,
+    host: &Host,
+    environment_id: Option<&str>,
     saved: Option<SavedKey>,
+    route: Vec<Hop>,
 ) -> Res<Target> {
     let auth = match resolved.auth {
         ResolvedAuth::Agent => TargetAuth::Agent,
@@ -227,15 +344,16 @@ fn build(
         },
     };
     Ok(Target {
-        connection_id: crate::ssh::connection_id(scope.host_id, scope.environment_id),
-        host_id: scope.host_id.to_owned(),
-        project_id: scope.project_id,
-        environment_id: scope.environment_id.map(str::to_owned),
+        connection_id: crate::ssh::connection_id(&host.id, environment_id),
+        host_id: host.id.clone(),
+        project_id: host.project_id.clone(),
+        environment_id: environment_id.map(str::to_owned),
         saved,
         hostname: resolved.hostname,
         port: resolved.port,
         username: resolved.username,
         auth,
+        route,
     })
 }
 
@@ -270,3 +388,6 @@ pub fn view(store: &ConfigStore, host_id: &str, environment_id: Option<&str>) ->
         .resolution()
         .into())
 }
+
+#[cfg(test)]
+mod tests;

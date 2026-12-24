@@ -30,5 +30,12 @@
   "timeout": "Zeitüberschreitung der Verbindung",
   "userKnownHostsUnreadable": "~/.ssh/known_hosts konnte zur Prüfung des Host-Schlüssels nicht gelesen werden: {kind, select, permission_denied {Zugriff verweigert} is_a_directory {ist ein Ordner} invalid_data {ungültige Daten} other {Ein-/Ausgabefehler}}. Korrigieren oder verschieben Sie diese Datei und versuchen Sie es dann erneut.",
   "variablePassphraseRefused": "die Passphrase aus der Variable {name} entsperrt den privaten Schlüssel nicht",
-  "variablePasswordRefused": "das Passwort aus der Variable {name} wurde vom Server abgelehnt"
+  "variablePasswordRefused": "das Passwort aus der Variable {name} wurde vom Server abgelehnt",
+  "jumpHostMissing": "Nicht verbunden: Der Jump-Host von {host} fehlt. Bearbeiten Sie {host}, um einen anderen auszuwählen.",
+  "jumpHostLoop": "Nicht verbunden: Die Route von {host} führt im Kreis über {jump}.",
+  "jumpHostTooLong": "Nicht verbunden: Die Route von {host} hat mehr als {max} Jump-Hosts.",
+  "jumpProhibited": "{jump} erlaubt keine Portweiterleitung, die ein Jump-Host benötigt.",
+  "jumpUnreachable": "{jump} konnte {address} nicht erreichen.",
+  "jumpEnded": "Die Verbindung zu {jump} wurde beendet.",
+  "jumpChanged": "{jump} wurde seit dem Verbinden bearbeitet. Trennen Sie die Verbindung und versuchen Sie es erneut."
 }

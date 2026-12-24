@@ -68,5 +68,8 @@
   "variableName": "variable names start with a letter or '_' and contain only letters, digits, '_', '.' and '-' ({max} characters at most)",
   "variableTwice": "variable {name} is defined twice",
   "viaHostBlank": "the host to send through is blank",
-  "viaHostScope": "a request can only be sent through a host of its own project"
+  "viaHostScope": "a request can only be sent through a host of its own project",
+  "jumpHostScope": "the jump host must be a host of the same project",
+  "jumpHostLoop": "a host cannot be reached through itself",
+  "jumpHostTooLong": "a route holds at most {max} jump hosts"
 }

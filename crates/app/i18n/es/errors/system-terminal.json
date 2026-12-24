@@ -1,5 +1,6 @@
 {
   "hostname": "el nombre de host no se puede pasar a ssh",
+  "jumpHost": "No disponible para hosts con host de salto. Usa Nuevo terminal.",
   "keyPath": "la ruta de la clave privada debe ser absoluta o empezar por ~/",
   "noSsh": "no se encontró el cliente ssh; instale OpenSSH",
   "noTerminalLinux": "no se encontró ningún terminal compatible: instale gnome-terminal, konsole o xterm, o defina $TERMINAL con uno de ellos",

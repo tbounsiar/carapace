@@ -24,8 +24,8 @@ use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::select::Select;
-use gpui_kit::component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::select::{Select, SelectEvent};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::component::{Icon, Sizable as _, WindowExt as _};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
@@ -34,6 +34,7 @@ use gpui_kit::{
 };
 
 use super::host_test::{self, TestState, TestView};
+use super::jump_field;
 use super::location;
 use super::{name_taken, not_saved, notify_error, validate};
 use crate::backend::BackendExt;
@@ -64,6 +65,7 @@ pub struct HostDraft {
     pub key_path: String,
     pub password: String,
     pub passphrase: String,
+    pub jump_host_id: Option<String>,
 }
 
 /// One message per invalid field.
@@ -140,6 +142,7 @@ impl HostDraft {
             port: self.port.trim().to_owned(),
             username: self.username.trim().to_owned(),
             auth,
+            jump_host_id: self.jump_host_id.clone(),
         }
     }
 }
@@ -161,6 +164,10 @@ pub struct HostEditor {
     password: Entity<InputState>,
     passphrase: Entity<InputState>,
     auth: AuthKind,
+    jump_host_id: Option<String>,
+    jump: jump_field::Picker,
+    /// Follows the choice and the configuration: it reads every host, so not at each render.
+    jump_state: jump_field::State,
     location: location::Picker,
     title: SharedString,
     /// Field errors show once a save was tried.
@@ -219,6 +226,7 @@ impl HostEditor {
             draft.hostname = h.hostname.clone();
             draft.port = h.port.clone();
             draft.username = h.username.clone();
+            draft.jump_host_id = h.jump_host_id.clone();
             match &h.auth {
                 AuthMethod::Password { password } => {
                     draft.password = password.clone().unwrap_or_default();
@@ -280,6 +288,45 @@ impl HostEditor {
                 }
             },
         ));
+        let own_id = host_id.clone().unwrap_or_default();
+        let jump = jump_field::picker(
+            project_id.as_deref(),
+            &own_id,
+            draft.jump_host_id.as_deref(),
+            window,
+            cx,
+        );
+        watch.push(cx.subscribe(&jump, |this: &mut Self, _, event, cx| {
+            let SelectEvent::Confirm(picked) = event;
+            let picked = picked.clone().filter(|id| !id.is_empty());
+            if this.jump_host_id != picked {
+                this.jump_host_id = picked;
+                this.jump_state = this.jump_state(cx);
+                this.reset_test();
+                cx.notify();
+            }
+        }));
+        // Hosts added, deleted or edited elsewhere change what can be chosen.
+        watch.push(
+            cx.observe_in(&model, window, |this: &mut Self, _, window, cx| {
+                jump_field::refresh(
+                    &this.jump,
+                    this.project_id.as_deref(),
+                    this.host_id.as_deref().unwrap_or_default(),
+                    this.jump_host_id.as_deref(),
+                    window,
+                    cx,
+                );
+                this.jump_state = this.jump_state(cx);
+                cx.notify();
+            }),
+        );
+        let jump_state = jump_field::State::of(
+            model.read(cx),
+            project_id.as_deref(),
+            &own_id,
+            draft.jump_host_id.as_deref(),
+        );
         let keys = KeyStore::global(cx);
         watch.push(cx.observe(&keys, |_, _, cx| cx.notify()));
         Self {
@@ -300,6 +347,9 @@ impl HostEditor {
             password,
             passphrase,
             auth: draft.auth,
+            jump_host_id: draft.jump_host_id,
+            jump,
+            jump_state,
             location,
             tried: false,
             conflict: false,
@@ -328,19 +378,30 @@ impl HostEditor {
 
     /// Why the form cannot be tested yet; `None` when it can.
     fn test_blocker(&self, cx: &App) -> Option<SharedString> {
-        self.project_gone(cx).or_else(|| {
-            let e = self.draft(cx).check();
-            (e.hostname.is_some()
-                || e.port.is_some()
-                || e.username.is_some()
-                || e.key_path.is_some())
-            .then(|| {
-                t(
-                    "projectTree.hostDialog.blocker.invalid",
-                    "Fix the highlighted fields to test the connection.",
-                )
+        self.project_gone(cx)
+            .or_else(|| self.jump_state.missing.then(jump_field::missing_help))
+            .or_else(|| {
+                let e = self.draft(cx).check();
+                (e.hostname.is_some()
+                    || e.port.is_some()
+                    || e.username.is_some()
+                    || e.key_path.is_some())
+                .then(|| {
+                    t(
+                        "projectTree.hostDialog.blocker.invalid",
+                        "Fix the highlighted fields to test the connection.",
+                    )
+                })
             })
-        })
+    }
+
+    fn jump_state(&self, cx: &App) -> jump_field::State {
+        jump_field::State::of(
+            AppModel::global(cx).read(cx),
+            self.project_id.as_deref(),
+            self.host_id.as_deref().unwrap_or_default(),
+            self.jump_host_id.as_deref(),
+        )
     }
 
     fn project_gone(&self, cx: &App) -> Option<SharedString> {
@@ -432,21 +493,14 @@ impl HostEditor {
         self.test = Some(host_test::testing_view(""));
         cx.notify();
         self.test_task = cx.spawn_in(window, async move |this, cx| {
-            let view = match host_test::plan(&draft, cx).await {
-                Err(e) => host_test::failure_view(
-                    &e,
-                    host_test::origin(&draft.host.auth, false),
-                    &draft.host.auth,
-                    &host_test::Planned::default(),
-                ),
-                Ok(planned) => {
-                    let _ = this.update(cx, |e, cx| {
-                        e.test = Some(host_test::testing_view(&planned.address));
-                        cx.notify();
-                    });
-                    host_test::run(draft, planned, env_name, cx).await
-                }
+            let shown = this.clone();
+            let progress = move |view, cx: &mut gpui_kit::AsyncWindowContext| {
+                let _ = shown.update(cx, |e, cx| {
+                    e.test = Some(view);
+                    cx.notify();
+                });
             };
+            let view = host_test::run(draft, env_name, progress, cx).await;
             let _ = this.update(cx, |e, cx| {
                 e.test = Some(view);
                 cx.notify();
@@ -570,6 +624,7 @@ impl HostEditor {
             key_path: v(&self.key_path),
             password: v(&self.password),
             passphrase: v(&self.passphrase),
+            jump_host_id: self.jump_host_id.clone(),
         }
     }
 
@@ -590,6 +645,7 @@ impl HostEditor {
             port: input.port,
             username: input.username,
             auth: AuthMethod::Agent,
+            jump_host_id: None,
             tunnels: Vec::new(),
         };
         match AppModel::global(cx).read(cx).address(&host) {
@@ -779,6 +835,11 @@ impl Render for HostEditor {
                     )
                 }),
             )
+            .child(jump_field::field(
+                &self.jump,
+                self.jump_state.clone(),
+                self.name.read(cx).value().trim(),
+            ))
             .child(
                 field()
                     .label(t("projectTree.hostDialog.authentication", "Authentication"))
@@ -1005,10 +1066,12 @@ impl HostEditor {
         let theme = cx.theme();
         let (muted, danger, success) = (theme.muted_foreground, theme.danger, theme.success);
         let testing = self.testing();
+        let missing = self.jump_state.missing;
         let blocker = self.test_blocker(cx);
         let this = cx.entity().downgrade();
         let button = Button::new("host-test")
             .small()
+            .disabled(missing && !testing)
             .icon(if testing {
                 IconName::X
             } else {
@@ -1053,15 +1116,10 @@ impl HostEditor {
         });
         v_flex()
             .gap_2()
-            .child(
-                h_flex()
-                    .gap_3()
-                    .items_center()
-                    .child(button)
-                    .when_some(blocker.filter(|_| !testing && self.tried), |d, b| {
-                        d.child(div().text_sm().text_color(muted).child(b))
-                    }),
-            )
+            .child(h_flex().gap_3().items_center().child(button).when_some(
+                blocker.filter(|_| !testing && (self.tried || missing)),
+                |d, b| d.child(div().text_sm().text_color(muted).child(b)),
+            ))
             .children(result)
     }
 }

@@ -118,13 +118,13 @@ fn encoding_syntax_format_and_version_errors() {
     }
     assert_eq!(ParseError::Format.code(), "import_format");
     assert!(parse_value(&edit(|v| v["version"] = json!(2))).is_ok());
-    let newer = err(&edit(|v| v["version"] = json!(3)));
-    assert_eq!(newer, ParseError::Version(3));
+    let newer = err(&edit(|v| v["version"] = json!(4)));
+    assert_eq!(newer, ParseError::Version(4));
     assert_eq!(newer.code(), "import_version");
-    assert!(newer.text().message.contains("format version 3"));
+    assert!(newer.text().message.contains("format version 4"));
     let t = newer.text();
     assert_eq!(t.key, Some("errors.dataTransfer.newerVersion"));
-    assert_eq!(t.params["version"], 3);
+    assert_eq!(t.params["version"], 4);
     assert_eq!(t.params["supported"], VERSION);
     let t = syntax.text();
     assert_eq!(
@@ -520,4 +520,38 @@ fn requests_in_a_version_1_file_are_refused() {
         v["nodes"].as_array_mut().unwrap().push(request);
     });
     assert_eq!(parse_value(&v2).unwrap().nodes.len(), 3);
+}
+
+#[test]
+fn jump_hosts_need_version_3_and_a_valid_id() {
+    let with = |version: u64, jump: Value| {
+        edit(|v| {
+            v["version"] = json!(version);
+            v["nodes"][1]["jumpHostId"] = jump;
+        })
+    };
+    for version in [1, 2] {
+        for jump in [json!(id(9)), json!(""), json!(7)] {
+            let ParseError::Invalid(m) = err(&with(version, jump)) else {
+                panic!("accepted in version {version}");
+            };
+            assert_eq!(m[0].key, Some("errors.dataTransfer.jumpHostsNeedVersion"));
+            assert_eq!(m[0].params["needed"], 3);
+        }
+    }
+    let file = parse_value(&with(3, json!(id(9)))).unwrap();
+    let host = file.nodes[1].as_host().unwrap();
+    assert_eq!(host.jump_host_id, Some(id(9)));
+    for jump in ["", " ", "bastion"] {
+        let ParseError::Invalid(m) = err(&with(3, json!(jump))) else {
+            panic!("{jump:?} accepted");
+        };
+        assert_eq!(m[0].key, Some("errors.dataTransfer.invalidJumpHost"));
+    }
+    assert!(matches!(err(&with(3, json!(7))), ParseError::Invalid(_)));
+    // Without one, every version reads as before.
+    for version in 1..=VERSION {
+        assert!(parse_value(&edit(|v| v["version"] = json!(version))).is_ok());
+    }
+    assert_eq!(err(&with(4, json!(id(9)))), ParseError::Version(4));
 }

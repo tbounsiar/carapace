@@ -30,5 +30,12 @@
   "timeout": "le délai de connexion a expiré",
   "userKnownHostsUnreadable": "Impossible de lire ~/.ssh/known_hosts pour vérifier la clé d’hôte : {kind, select, permission_denied {accès refusé} is_a_directory {c’est un dossier} invalid_data {données non valides} other {erreur d’entrée-sortie}}. Corrigez ou déplacez ce fichier, puis réessayez.",
   "variablePassphraseRefused": "la phrase secrète de la variable {name} ne déverrouille pas la clé privée",
-  "variablePasswordRefused": "le mot de passe de la variable {name} a été refusé par le serveur"
+  "variablePasswordRefused": "le mot de passe de la variable {name} a été refusé par le serveur",
+  "jumpHostMissing": "Non connecté : l’hôte de rebond de {host} est introuvable. Modifiez {host} pour en choisir un autre.",
+  "jumpHostLoop": "Non connecté : le trajet de {host} boucle par {jump}.",
+  "jumpHostTooLong": "Non connecté : le trajet de {host} compte plus de {max} hôtes de rebond.",
+  "jumpProhibited": "{jump} n’autorise pas la redirection de port, nécessaire à un hôte de rebond.",
+  "jumpUnreachable": "{jump} n’a pas pu joindre {address}.",
+  "jumpEnded": "La connexion à {jump} s’est terminée.",
+  "jumpChanged": "{jump} a été modifié depuis sa connexion. Déconnectez-le, puis réessayez."
 }

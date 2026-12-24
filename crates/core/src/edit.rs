@@ -562,6 +562,18 @@ pub fn update_host(
     Ok(Node::Host(store.update_host(host_id, host)?))
 }
 
+/// [`update_host`] for the authentication alone: edits saved meanwhile are kept.
+pub fn set_host_auth(
+    store: &ConfigStore,
+    secrets: &SecretStore,
+    host_id: &str,
+    auth: AuthMethod,
+) -> Res<Node> {
+    required("hostId", host_id)?;
+    let _lifecycle = secrets.lifecycle();
+    Ok(Node::Host(store.set_host_auth(host_id, auth)?))
+}
+
 pub async fn delete_host(
     store: &ConfigStore,
     secrets: &SecretStore,

@@ -1,0 +1,39 @@
+{
+  "label": "跳板机",
+  "none": "无（直接连接）",
+  "help": "经由此主机连接，它永远不会收到目标主机的密码或密钥。",
+  "route": "路径：{route}",
+  "thisHost": "此主机",
+  "leftOut": "会形成循环或使路径超过 {max} 个跳板机的主机未列出。",
+  "noHosts": "此项目中没有其他主机",
+  "noHostsHome": "主页中没有其他主机",
+  "missing": "主机不存在",
+  "missingHelp": "跳板机已被删除或移动。请选择其他主机或“无”。",
+  "via": "经由 {jump}",
+  "addressVia": "{address}（经由 {jump}）",
+  "connecting": "正在连接 {host}（{n}/{total}）",
+  "authenticating": "正在 {host} 上认证（{n}/{total}）",
+  "verifying": "验证 {host} 的主机密钥（{n}/{total}）",
+  "promptJump": "用于跳板机 {jump}（{n}/{total}），目标为 {host}。",
+  "promptTarget": "用于 {host}，经由 {jump} 连接。",
+  "savedHost": "已保存的主机",
+  "failedAt": "在 {hop}（{n}/{total}）处停止：{error}",
+  "missingVariables": "{hop} 使用了没有值的变量：{names}",
+  "cancel": "取消",
+  "cancelMenu": "取消连接",
+  "ended": "与 {jump} 的连接已结束。",
+  "names": "{names} 等另外 {count} 个",
+  "disconnect": {
+    "title": "断开 {jump}？",
+    "content": "{count, plural, other {# 台主机经由它连接，将被断开：{names}。}}",
+    "yes": "全部断开"
+  },
+  "deleteUsed": "{count, plural, other {# 台主机将其用作跳板机，在你编辑之前无法连接：{names}。}}",
+  "moveBreaks": "{count, plural, other {# 台主机将失去跳板机：{names}。}}",
+  "test": {
+    "running": "正在测试 {hop}（{n}/{total}）…",
+    "success": "已作为 {address} 连接，经由 {route}",
+    "reached": "已连通：{names}"
+  },
+  "systemTerminal": "不适用于使用跳板机的主机。请使用“新建终端”。"
+}

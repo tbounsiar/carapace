@@ -15,7 +15,7 @@ Passwords, passphrases and secret variable values are stored only in the operati
 Three kinds of entries are stored:
 
 - **Secret variable values**, global or per project.
-- **Saved connection secrets**: a password or passphrase you typed when connecting with **Remember in the system keychain** ticked. It is saved only after the server accepted it, and it is tied to the host's resolved `user@hostname:port` (password) or key path (passphrase). If those change, the entry is not used and is deleted.
+- **Saved connection secrets**: a password or passphrase you typed when connecting with **Remember in the system keychain** ticked. It is saved only after the server accepted it, and it is tied to the host's resolved `user@hostname:port` and jump hosts (password) or key path (passphrase). If those change, the entry is not used and is deleted.
 - **Remembered key passphrases**, set on the SSH keys page. One is used only for a key file whose fingerprint matches the registered key, so a different file placed at the same path never receives it.
 
 A secret is never written to `data.json` or `settings.toml`, to logs or to error messages, The interface only learns whether a value is set. It reads a secret variable's value only when you press the eye next to it, and clears it from the field when you hide it again unchanged. Error messages may name a variable, never its value.
@@ -37,6 +37,10 @@ Carapace looks the host up in its own `known_hosts` file (in the data folder) fi
 ![Host key has changed](images/host-key-changed-light.png)
 
 Limitation: the host key is checked on the first key exchange of a connection only. A different key presented on a later rekey is not detected.
+
+## Jump hosts
+
+A host reached through [jump hosts](jump-hosts.md) gets its own SSH connection from this computer, carried by the jump host's connection. Its host key is checked like any other, and its credentials are never given to the jump host. No SSH agent is forwarded. A route that is missing a host, loops or is too long is refused; it never falls back to a direct connection.
 
 ## Key files
 

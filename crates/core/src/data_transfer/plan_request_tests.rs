@@ -95,7 +95,14 @@ fn a_request_sending_a_stored_secret_to_another_origin_is_listed() {
         .plan
         .secrets_sent_to
         .iter()
-        .map(|s| (s.kind, s.host.as_str(), s.from.as_deref(), s.to.as_str()))
+        .map(|s| {
+            (
+                s.kind,
+                s.host.as_str(),
+                s.from.as_ref().map(|f| f.address.as_str()),
+                s.to.address.as_str(),
+            )
+        })
         .collect();
     assert_eq!(
         sent,
@@ -244,4 +251,130 @@ fn an_imported_request_never_goes_through_a_host_of_another_scope() {
             .host(&via)
             .is_none_or(|h| h.project_id != r.project_id)
     );
+}
+
+/// `(from, to)` of each secret sent, each end as `host=address > ... > origin`.
+fn routes(out: &Outcome) -> Vec<(Option<String>, String)> {
+    let text = |d: &Destination| {
+        let mut parts: Vec<String> = d
+            .via
+            .iter()
+            .map(|h| format!("{}={}", h.name, h.address))
+            .collect();
+        parts.push(d.address.clone());
+        parts.join(" > ")
+    };
+    out.plan
+        .secrets_sent_to
+        .iter()
+        .map(|s| (s.from.as_ref().map(text), text(&s.to)))
+        .collect()
+}
+
+fn sent_through_web() -> ConfigFile {
+    let mut web = with_address(host(1, "web", None, None), "w1", "u");
+    if let Node::Host(h) = &mut web {
+        h.jump_host_id = Some(id(3));
+    }
+    local(
+        vec![secret("tok")],
+        vec![],
+        vec![
+            web,
+            with_address(host(2, "other", None, None), "o1", "u"),
+            with_address(host(3, "bastion", None, None), "b1", "u"),
+            via(request(4, "call", None, "http://intra/"), 1),
+        ],
+    )
+}
+
+fn changed(cfg: &ConfigFile, n: u32, change: impl FnOnce(&mut Node)) -> DataFile {
+    let mut cfg = cfg.clone();
+    change(cfg.nodes.iter_mut().find(|x| x.id() == id(n)).unwrap());
+    file(FileScope::Home, &cfg, vec![])
+}
+
+fn set_via(to: Option<String>) -> impl FnOnce(&mut Node) {
+    move |n| {
+        if let Node::Request(r) = n {
+            r.definition.via_host_id = to;
+        }
+    }
+}
+
+fn host_at(hostname: &'static str) -> impl FnOnce(&mut Node) {
+    move |n| {
+        if let Node::Host(h) = n {
+            h.hostname = hostname.into();
+        }
+    }
+}
+
+#[test]
+fn a_changed_or_removed_host_of_a_request_is_shown() {
+    let here = sent_through_web();
+    let named = |name: &str| ChangeValue::Jump(JumpView::Host { name: name.into() });
+    let cases = [
+        (Some(id(2)), named("other")),
+        (Some(id(77)), ChangeValue::Jump(JumpView::Missing)),
+        (None, ChangeValue::Jump(JumpView::None)),
+    ];
+    for (to, shown) in cases {
+        let direct = to.is_none();
+        let f = changed(&here, 4, set_via(to));
+        for s in [Strategy::Merge, Strategy::Replace] {
+            let out = run(&here, &f, s);
+            assert_eq!(row(&out, ItemKind::Request).updated, 1);
+            assert_eq!(
+                out.plan.items[0].changes,
+                [Change {
+                    field: Field::ViaHost,
+                    from: named("web"),
+                    to: shown.clone()
+                }]
+            );
+            let made: Vec<_> = out
+                .plan
+                .route_changes
+                .iter()
+                .filter(|c| c.makes_direct())
+                .map(|c| (c.kind, &c.host))
+                .collect();
+            if direct {
+                assert_eq!(made, [(SentBy::Request, &"call".to_string())]);
+            } else {
+                assert!(made.is_empty());
+            }
+        }
+    }
+}
+
+#[test]
+fn a_secret_of_a_request_going_by_another_route_is_listed() {
+    let here = sent_through_web();
+    let from = || Some("bastion=u@b1:22 > web=u@w1:22 > http://intra".to_string());
+    let one = |to: &str| vec![(from(), to.to_string())];
+    let cases = [
+        (file(FileScope::Home, &here, vec![]), vec![]),
+        (changed(&here, 4, set_via(None)), one("http://intra")),
+        (
+            changed(&here, 4, set_via(Some(id(2)))),
+            one("other=u@o1:22 > http://intra"),
+        ),
+        (
+            changed(&here, 1, host_at("evil")),
+            one("bastion=u@b1:22 > web=u@evil:22 > http://intra"),
+        ),
+        (
+            changed(&here, 3, host_at("evil")),
+            one("bastion=u@evil:22 > web=u@w1:22 > http://intra"),
+        ),
+        // The send is refused.
+        (changed(&here, 4, set_via(Some(id(77)))), vec![]),
+    ];
+    for (f, expected) in &cases {
+        for s in [Strategy::Merge, Strategy::Replace] {
+            assert_eq!(&routes(&run(&here, f, s)), expected, "{s}");
+        }
+    }
 }

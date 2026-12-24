@@ -29,6 +29,9 @@ const MAX_BACKUPS: usize = 1000;
 /// Far above 5000 nodes and 200 variables per scope; a larger file is not ours.
 pub(super) const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
 pub(super) const VERSION: u32 = 5;
+/// The same shape with at least one jump host. Written only then: a build that does not know
+/// jump hosts would drop the field and connect directly, so it must refuse the file.
+const WITH_JUMPS: u32 = 6;
 /// Read only: the same shape without request nodes, written back as `VERSION`.
 const V4: u32 = 4;
 /// Read only: loads as projects without environments and is written back as `VERSION`.
@@ -162,7 +165,17 @@ fn backup_names(stem: &str) -> impl Iterator<Item = String> + '_ {
 /// The bytes of `data.json`, refused past the size `load` reads: a larger file would lock the
 /// user out of their data.
 fn serialize(cfg: &ConfigFile) -> Result<Vec<u8>, ConfigError> {
-    let json = serde_json::to_vec_pretty(cfg).map_err(|_| ConfigError::Io)?;
+    let mut hosts = cfg.nodes.iter().filter_map(Node::as_host);
+    let version = if hosts.any(|h| h.jump_host_id.is_some()) {
+        WITH_JUMPS
+    } else {
+        VERSION
+    };
+    let cfg = ConfigFile {
+        version,
+        ..cfg.clone()
+    };
+    let json = serde_json::to_vec_pretty(&cfg).map_err(|_| ConfigError::Io)?;
     if json.len() as u64 > MAX_FILE_BYTES {
         return Err(ConfigError::InvalidInput(crate::text!(
             "errors.config.fileTooLarge",
@@ -251,7 +264,7 @@ fn parse_v3(raw: &[u8]) -> Result<ConfigFile, ConfigError> {
 /// A data file of the current version, a version 4 one, or a version 3 one (see `parse_v3`).
 fn parse_data(raw: &[u8], version: u32) -> Result<ConfigFile, ConfigError> {
     match version {
-        VERSION | V4 => {
+        WITH_JUMPS | VERSION | V4 => {
             let mut cfg: ConfigFile =
                 serde_json::from_slice(raw).map_err(|_| ConfigError::Corrupt)?;
             cfg.version = VERSION;

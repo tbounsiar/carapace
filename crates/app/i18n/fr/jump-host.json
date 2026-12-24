@@ -1,0 +1,39 @@
+{
+  "label": "Hôte de rebond",
+  "none": "Aucun (connexion directe)",
+  "help": "La connexion passe par cet hôte, qui ne reçoit jamais le mot de passe ni la clé de cet hôte-ci.",
+  "route": "Trajet : {route}",
+  "thisHost": "cet hôte",
+  "leftOut": "Les hôtes qui créeraient une boucle ou un trajet de plus de {max} hôtes de rebond ne sont pas proposés.",
+  "noHosts": "Aucun autre hôte dans ce projet",
+  "noHostsHome": "Aucun autre hôte dans Accueil",
+  "missing": "Hôte introuvable",
+  "missingHelp": "L’hôte de rebond a été supprimé ou déplacé. Choisissez-en un autre ou Aucun.",
+  "via": "via {jump}",
+  "addressVia": "{address} via {jump}",
+  "connecting": "Connexion à {host} ({n} sur {total})",
+  "authenticating": "Authentification sur {host} ({n} sur {total})",
+  "verifying": "Vérifier la clé d’hôte de {host} ({n} sur {total})",
+  "promptJump": "Pour l’hôte de rebond {jump} ({n} sur {total}), sur le trajet vers {host}.",
+  "promptTarget": "Pour {host}, joint via {jump}.",
+  "savedHost": "Hôte enregistré",
+  "failedAt": "Arrêt à {hop} ({n} sur {total}) : {error}",
+  "missingVariables": "{hop} utilise des variables sans valeur : {names}",
+  "cancel": "Annuler",
+  "cancelMenu": "Annuler la connexion",
+  "ended": "La connexion à {jump} s’est terminée.",
+  "names": "{names} et {count} autres",
+  "disconnect": {
+    "title": "Déconnecter {jump} ?",
+    "content": "{count, plural, one {# hôte est connecté à travers lui et sera déconnecté : {names}.} other {# hôtes sont connectés à travers lui et seront déconnectés : {names}.}}",
+    "yes": "Tout déconnecter"
+  },
+  "deleteUsed": "{count, plural, one {# hôte l’utilise comme hôte de rebond et ne se connectera plus tant que vous ne l’aurez pas modifié : {names}.} other {# hôtes l’utilisent comme hôte de rebond et ne se connecteront plus tant que vous ne les aurez pas modifiés : {names}.}}",
+  "moveBreaks": "{count, plural, one {# hôte perd son hôte de rebond : {names}.} other {# hôtes perdent leur hôte de rebond : {names}.}}",
+  "test": {
+    "running": "Test de {hop} ({n} sur {total})…",
+    "success": "Connecté en tant que {address} via {route}",
+    "reached": "Atteints : {names}"
+  },
+  "systemTerminal": "Indisponible pour les hôtes avec un hôte de rebond. Utilisez Nouveau terminal."
+}

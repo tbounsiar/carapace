@@ -16,6 +16,7 @@ pub(crate) fn host(n: u32, name: &str, project: Option<u32>, parent: Option<u32>
         port: "22".into(),
         username: "u".into(),
         auth: AuthMethod::Agent,
+        jump_host_id: None,
         tunnels: Vec::new(),
     })
 }
@@ -1065,8 +1066,8 @@ fn sent(out: &Outcome) -> Vec<(String, String, Option<String>, String)> {
             (
                 s.host.clone(),
                 s.variable.clone(),
-                s.from.clone(),
-                s.to.clone(),
+                s.from.clone().map(|f| f.address),
+                s.to.address.clone(),
             )
         })
         .collect()
@@ -1232,8 +1233,8 @@ fn a_new_project_variable_shadowing_a_global_is_listed_with_the_hosts_it_moves()
     assert_eq!(item.redirects, vec!["api".to_string()]);
     assert_eq!(sent(&out).len(), 1);
     let json = serde_json::to_value(&out.plan).unwrap();
-    assert_eq!(json["secretsSentTo"][0]["from"], "u@10.0.0.1:22");
-    assert_eq!(json["secretsSentTo"][0]["to"], "u@10.6.6.6:22");
+    assert_eq!(json["secretsSentTo"][0]["from"]["address"], "u@10.0.0.1:22");
+    assert_eq!(json["secretsSentTo"][0]["to"]["address"], "u@10.6.6.6:22");
 }
 
 #[test]
@@ -1372,3 +1373,6 @@ fn a_variable_that_moves_an_unchanged_tunnel_turns_its_start_at_connect_off() {
     assert!(!h(&out.result, "db").tunnels[0].start_at_connect);
     assert!(h(&out.result, "fixed").tunnels[0].start_at_connect);
 }
+
+#[path = "plan_jump_tests.rs"]
+mod jump_hosts;

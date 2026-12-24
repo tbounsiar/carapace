@@ -266,6 +266,7 @@ mod tests {
             port: "1".into(),
             username: "deploy".into(),
             auth: AuthMethod::Agent,
+            jump_host_id: None,
         }
     }
 

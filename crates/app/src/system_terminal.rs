@@ -14,28 +14,38 @@ use crate::i18n::{error_text, t};
 
 /// The entry for a host's menu. Its second line says that `ssh` does its own authentication
 /// and host key checks, since Carapace's own prompts and known_hosts do not apply there.
-pub fn menu_item(host_id: String, environment_id: Option<String>) -> PopupMenuItem {
-    PopupMenuItem::element(|_, cx| {
+/// Disabled for a host with a jump host (`has_jump`), with the reason there instead.
+pub fn menu_item(host_id: String, environment_id: Option<String>, has_jump: bool) -> PopupMenuItem {
+    let label = t("projectTree.actions.systemTerminal", "New system terminal");
+    let hint = if has_jump {
+        t(
+            "jumpHost.systemTerminal",
+            "Not available for hosts with a jump host. Use New terminal.",
+        )
+    } else {
+        hint()
+    };
+    let spoken = if has_jump {
+        format!("{label}. {hint}").into()
+    } else {
+        label.clone()
+    };
+    PopupMenuItem::element(move |_, cx| {
         v_flex()
             .gap_0p5()
-            .child(t(
-                "projectTree.actions.systemTerminal",
-                "New system terminal",
-            ))
+            .child(label.clone())
             .child(
                 div()
                     .text_xs()
                     .max_w_80()
                     .text_color(cx.theme().muted_foreground)
-                    .child(hint()),
+                    .child(hint.clone()),
             )
             .into_any_element()
     })
     .icon(IconName::SquareTerminal)
-    .accessibility_label(t(
-        "projectTree.actions.systemTerminal",
-        "New system terminal",
-    ))
+    .accessibility_label(spoken)
+    .disabled(has_jump)
     .on_click(move |_, window, cx| open(host_id.clone(), environment_id.clone(), window, cx))
 }
 

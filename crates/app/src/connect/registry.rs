@@ -1,20 +1,25 @@
 //! The state of every connection the app has seen, keyed by connection id (host, environment).
 //! [`Registry`] is the plain bookkeeping; [`Connections`] is the global entity views observe.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use carapace_core::error::CommandError;
+use carapace_core::resolve::Place;
 use carapace_core::ssh::{
     ConnectState, ConnectionEvent, ConnectionInfo, EndReason, connection_id, split_connection_id,
 };
 use futures::StreamExt as _;
-use futures::channel::mpsc;
+use futures::channel::{mpsc, oneshot};
 use futures::future::{LocalBoxFuture, Shared, WeakShared};
+use gpui_kit::component::WindowExt as _;
+use gpui_kit::component::notification::Notification;
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Task};
 
+use super::route::{Kind, LegResult};
 use crate::backend::BackendExt;
-use crate::i18n::t;
+use crate::i18n::{t, tf};
+use crate::model::AppModel;
 use crate::ui::DotStatus;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -55,6 +60,21 @@ pub struct Entry {
     pub state: ConnState,
     /// Why the connection last closed; cleared when an attempt starts.
     pub end: Option<EndReason>,
+    /// How many attempts started, and how many ends were told.
+    pub starts: u64,
+    pub ends: u64,
+    /// The connection id of the jump host that took it with it at its last end. Kept when an
+    /// attempt starts: a tab closed by that end may read it later.
+    pub jump: Option<String>,
+    /// The hop being connected for it, while its route is.
+    pub progress: Option<Progress>,
+}
+
+/// The hop a connect is at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Progress {
+    pub connection_id: String,
+    pub place: Place,
 }
 
 #[derive(Debug, Default)]
@@ -71,6 +91,10 @@ impl Registry {
                 environment_id: env.map(str::to_owned),
                 state: ConnState::Idle,
                 end: None,
+                starts: 0,
+                ends: 0,
+                jump: None,
+                progress: None,
             }
         })
     }
@@ -79,22 +103,29 @@ impl Registry {
         let entry = self.entry(&connection_id(host_id, environment_id));
         entry.state = ConnState::Connecting;
         entry.end = None;
+        entry.starts += 1;
+    }
+
+    pub fn set_progress(&mut self, connection_id: &str, progress: Progress) {
+        self.entry(connection_id).progress = Some(progress);
     }
 
     pub fn set_state(&mut self, connection_id: &str, state: ConnState) {
         self.entry(connection_id).state = state;
     }
 
-    pub fn ended(&mut self, connection_id: &str, reason: EndReason) {
+    pub fn ended(&mut self, connection_id: &str, reason: EndReason, jump: Option<String>) {
         let entry = self.entry(connection_id);
         entry.state = ConnState::Idle;
         entry.end = Some(reason);
+        entry.ends += 1;
+        entry.jump = jump;
     }
 
     /// An end known from before the subscription; ignored once the connection is open again.
-    pub fn ended_earlier(&mut self, connection_id: &str, reason: EndReason) {
+    pub fn ended_earlier(&mut self, connection_id: &str, reason: EndReason, jump: Option<String>) {
         if self.get(connection_id).map(|e| e.state) != Some(ConnState::Connected) {
-            self.ended(connection_id, reason);
+            self.ended(connection_id, reason, jump);
         }
     }
 
@@ -104,8 +135,48 @@ impl Registry {
 
     pub fn status(&self, host_id: &str, environment_id: Option<&str>) -> ConnectionStatus {
         match self.get(&connection_id(host_id, environment_id)) {
-            Some(entry) => status_of(entry.state, entry.end),
+            Some(entry) => match (&entry.progress, status_of(entry.state, entry.end)) {
+                (Some(at), status) if status.busy => ConnectionStatus {
+                    word: self.progress_word(at),
+                    ..status
+                },
+                (_, status) => status,
+            },
             None => status_of(ConnState::Idle, None),
+        }
+    }
+
+    pub fn progress(&self, host_id: &str, environment_id: Option<&str>) -> Option<SharedString> {
+        let entry = self.get(&connection_id(host_id, environment_id))?;
+        let busy = status_of(entry.state, entry.end).busy;
+        let at = entry.progress.as_ref().filter(|_| busy)?;
+        Some(self.progress_word(at))
+    }
+
+    /// "Connecting to bastion (1 of 3)": the word follows the state of the hop itself.
+    fn progress_word(&self, at: &Progress) -> SharedString {
+        let (n, total) = (at.place.n.to_string(), at.place.total.to_string());
+        let args = [
+            ("host", at.place.name.as_str()),
+            ("n", n.as_str()),
+            ("total", total.as_str()),
+        ];
+        match self.get(&at.connection_id).map(|e| e.state) {
+            Some(ConnState::Authenticating) => tf(
+                "jumpHost.authenticating",
+                "Authenticating on {host} ({n} of {total})",
+                &args,
+            ),
+            Some(ConnState::AwaitingHostKey) => tf(
+                "jumpHost.verifying",
+                "Verify the host key of {host} ({n} of {total})",
+                &args,
+            ),
+            _ => tf(
+                "jumpHost.connecting",
+                "Connecting to {host} ({n} of {total})",
+                &args,
+            ),
         }
     }
 
@@ -148,7 +219,7 @@ pub fn status_of(state: ConnState, end: Option<EndReason>) -> ConnectionStatus {
             t("common.connection.error", "Connection failed"),
             false,
         ),
-        ConnState::Idle if end == Some(EndReason::Lost) => (
+        ConnState::Idle if matches!(end, Some(EndReason::Lost | EndReason::Jump)) => (
             DotStatus::Lost,
             t("workspace.status.lost", "Connection lost"),
             false,
@@ -165,10 +236,19 @@ pub fn status_of(state: ConnState, end: Option<EndReason>) -> ConnectionStatus {
 /// A connect flow, shared by every caller waiting on the same connection.
 pub(super) type SharedFlow = Shared<LocalBoxFuture<'static, Result<ConnectionInfo, CommandError>>>;
 
-struct Running {
+/// The connect of one connection of a route, shared by every route waiting on it.
+pub(super) type SharedLeg = Shared<LocalBoxFuture<'static, LegResult>>;
+
+struct Running<T: std::future::Future> {
     token: u64,
-    flow: WeakShared<LocalBoxFuture<'static, Result<ConnectionInfo, CommandError>>>,
+    flow: WeakShared<T>,
+    /// Sent to cancel it.
+    stop: Option<oneshot::Sender<()>>,
+    /// The jump hosts it goes through, by connection id.
+    hops: Vec<String>,
 }
+
+type Flows<T> = HashMap<String, Running<LocalBoxFuture<'static, T>>>;
 
 /// The app-wide connection registry. Updated by connect, disconnect and the core's
 /// connection-ended events; views observe it.
@@ -176,7 +256,16 @@ pub struct Connections {
     pub registry: Registry,
     /// The connect flows under way, by connection id. Weak: a flow lives as long as a caller
     /// waits on it.
-    running: HashMap<String, Running>,
+    running: Flows<Result<ConnectionInfo, CommandError>>,
+    /// The same for each connection of their routes.
+    legs: Flows<LegResult>,
+    /// Connections the user opened themselves, not only as a jump host.
+    asked: HashSet<String>,
+    /// Jump hosts whose loss was already shown to the user, until they connect again.
+    told: HashSet<String>,
+    /// Jump hosts of cancelled connects that another connect still goes through, by its token:
+    /// it closes them if it is cancelled too. (connection id, host id).
+    handed_over: HashMap<u64, Vec<(String, String)>>,
     last_token: u64,
     _ends: Task<()>,
 }
@@ -190,6 +279,10 @@ impl Connections {
         Self {
             registry: Registry::default(),
             running: HashMap::new(),
+            legs: HashMap::new(),
+            asked: HashSet::new(),
+            told: HashSet::new(),
+            handed_over: HashMap::new(),
             last_token: 0,
             _ends: Task::ready(()),
         }
@@ -210,21 +303,104 @@ impl Connections {
         self.running.get(connection_id)?.flow.upgrade()
     }
 
+    pub(super) fn running_leg(&self, connection_id: &str) -> Option<SharedLeg> {
+        self.legs.get(connection_id)?.flow.upgrade()
+    }
+
+    /// The user wants this connection for itself.
+    pub(super) fn asked_for(&mut self, connection_id: &str) {
+        self.asked.insert(connection_id.to_owned());
+    }
+
+    /// Whether a jump host opened by the cancelled connect `token` is not to be closed by it: the
+    /// user opened it too, or another connect goes through it and takes it over.
+    pub(super) fn hand_over(
+        &mut self,
+        connection_id: &str,
+        host_id: &str,
+        token: Option<u64>,
+    ) -> bool {
+        if self.asked.contains(connection_id) {
+            return true;
+        }
+        let next = self
+            .running
+            .values()
+            .filter(|r| Some(r.token) != token && r.flow.upgrade().is_some())
+            .find(|r| r.hops.iter().any(|h| h == connection_id))
+            .map(|r| r.token);
+        if let Some(next) = next {
+            let hop = (connection_id.to_owned(), host_id.to_owned());
+            self.handed_over.entry(next).or_default().push(hop);
+            return true;
+        }
+        self.running_leg(connection_id).is_some()
+    }
+
+    pub(super) fn take_handed_over(&mut self, token: Option<u64>) -> Vec<(String, String)> {
+        token
+            .and_then(|t| self.handed_over.remove(&t))
+            .unwrap_or_default()
+    }
+
     /// Marks a new connect as started; its token ends it with [`Self::finish`].
     pub(super) fn begin(
         &mut self,
+        kind: Kind,
         host_id: &str,
         environment_id: Option<&str>,
         cx: &mut Context<Self>,
     ) -> u64 {
         self.last_token += 1;
-        self.update_registry(cx, |r| r.start(host_id, environment_id));
+        self.told.remove(&connection_id(host_id, environment_id));
+        self.update_registry(cx, |r| {
+            r.start(host_id, environment_id);
+            if kind == Kind::Route {
+                r.entry(&connection_id(host_id, environment_id)).progress = None;
+            }
+        });
         self.last_token
     }
 
-    pub(super) fn track(&mut self, connection_id: String, token: u64, flow: &SharedFlow) {
-        if let Some(flow) = flow.downgrade() {
-            self.running.insert(connection_id, Running { token, flow });
+    pub(super) fn track(
+        &mut self,
+        connection_id: String,
+        token: u64,
+        flow: &SharedFlow,
+        stop: oneshot::Sender<()>,
+    ) {
+        track(&mut self.running, connection_id, token, flow, stop);
+    }
+
+    pub(super) fn track_leg(
+        &mut self,
+        connection_id: String,
+        token: u64,
+        flow: &SharedLeg,
+        stop: oneshot::Sender<()>,
+    ) {
+        track(&mut self.legs, connection_id, token, flow, stop);
+    }
+
+    pub(super) fn set_hops(&mut self, connection_id: &str, token: Option<u64>, hops: Vec<String>) {
+        if let Some(r) = self
+            .running
+            .get_mut(connection_id)
+            .filter(|r| Some(r.token) == token)
+        {
+            r.hops = hops;
+        }
+    }
+
+    /// Cancels the connect of `connection_id`; when it only connects as a jump host, the
+    /// connects waiting for it are cancelled with it.
+    pub(super) fn cancel(&mut self, connection_id: &str) {
+        let stop = match self.running.get_mut(connection_id) {
+            Some(r) => r.stop.take(),
+            None => self.legs.get_mut(connection_id).and_then(|r| r.stop.take()),
+        };
+        if let Some(stop) = stop {
+            let _ = stop.send(());
         }
     }
 
@@ -232,40 +408,71 @@ impl Connections {
     /// took over.
     pub(super) fn finish(
         &mut self,
+        kind: Kind,
         connection_id: &str,
         token: u64,
         state: ConnState,
         cx: &mut Context<Self>,
     ) {
-        if self
-            .running
-            .get(connection_id)
-            .is_some_and(|r| r.token != token)
-        {
+        let done = match kind {
+            Kind::Route => remove(&mut self.running, connection_id, token),
+            Kind::Leg => remove(&mut self.legs, connection_id, token),
+        };
+        if !done {
             return;
         }
-        self.running.remove(connection_id);
-        self.update_registry(cx, |r| r.set_state(connection_id, state));
+        if kind == Kind::Route && state != ConnState::Connected {
+            self.asked.remove(connection_id);
+        }
+        // Cancelled for this caller only: another route still connects it as its jump host.
+        let still = kind == Kind::Route
+            && state == ConnState::Idle
+            && self.running_leg(connection_id).is_some();
+        self.update_registry(cx, |r| {
+            if kind == Kind::Route {
+                r.entry(connection_id).progress = None;
+            }
+            if !still {
+                r.set_state(connection_id, state);
+            }
+        });
+    }
+
+    /// A connection ended. Losing a jump host is told once, whatever the number of hosts behind.
+    pub(super) fn ended(
+        &mut self,
+        connection_id: &str,
+        reason: EndReason,
+        jump: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.asked.remove(connection_id);
+        if let Some(jump) = &jump {
+            tell_jump_lost(jump, cx);
+        }
+        self.update_registry(cx, |r| r.ended(connection_id, reason, jump));
     }
 
     /// Takes the core's connection-ended stream; the core keeps a single subscriber.
-    fn follow_ends(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn follow_ends(&mut self, cx: &mut Context<Self>) {
         let (tx, mut rx) = mpsc::unbounded::<ConnectionEvent>();
         let earlier = cx
             .backend()
             .ssh
             .subscribe_ends(Arc::new(move |event| tx.unbounded_send(event).is_ok()));
         for end in earlier {
-            self.registry.ended_earlier(&end.connection_id, end.reason);
+            self.registry
+                .ended_earlier(&end.connection_id, end.reason, end.jump);
         }
         self._ends = cx.spawn(async move |this, cx| {
             while let Some(ConnectionEvent::ConnectionEnded {
                 connection_id,
                 reason,
+                jump,
             }) = rx.next().await
             {
                 let updated = this.update(cx, |this, cx| {
-                    this.update_registry(cx, |r| r.ended(&connection_id, reason));
+                    this.ended(&connection_id, reason, jump, cx);
                 });
                 if updated.is_err() {
                     break;
@@ -274,6 +481,77 @@ impl Connections {
         });
         cx.notify();
     }
+}
+
+fn track<T>(
+    flows: &mut Flows<T>,
+    connection_id: String,
+    token: u64,
+    flow: &Shared<LocalBoxFuture<'static, T>>,
+    stop: oneshot::Sender<()>,
+) where
+    T: Clone,
+{
+    if let Some(flow) = flow.downgrade() {
+        flows.insert(
+            connection_id,
+            Running {
+                token,
+                flow,
+                stop: Some(stop),
+                hops: Vec::new(),
+            },
+        );
+    }
+}
+
+/// `false` when a newer flow took over.
+fn remove<T: Clone>(flows: &mut Flows<T>, connection_id: &str, token: u64) -> bool {
+    if flows.get(connection_id).is_some_and(|r| r.token != token) {
+        return false;
+    }
+    flows.remove(connection_id);
+    true
+}
+
+/// The name of the saved host behind a connection id.
+pub(super) fn host_name(connection_id: &str, cx: &App) -> Option<String> {
+    let (host_id, _) = split_connection_id(connection_id);
+    let model = AppModel::try_global(cx)?;
+    Some(model.read(cx).host(host_id)?.name.clone())
+}
+
+pub fn jump_ended_text(jump: &str) -> SharedString {
+    tf(
+        "jumpHost.ended",
+        "The connection to {jump} ended.",
+        &[("jump", jump)],
+    )
+}
+
+fn tell_jump_lost(jump: &str, cx: &mut Context<Connections>) {
+    let Some(name) = host_name(jump, cx) else {
+        return;
+    };
+    let (jump, connections) = (jump.to_owned(), cx.entity());
+    // Deferred: the end may come inside the window's own update.
+    App::defer(cx, move |cx| {
+        if connections.read(cx).told.contains(&jump) {
+            return;
+        }
+        let Some(window) = cx
+            .active_window()
+            .or_else(|| cx.windows().into_iter().next())
+        else {
+            return;
+        };
+        let note = Notification::error(jump_ended_text(&name))
+            .title(t("workspace.status.lost", "Connection lost"));
+        let shown = window.update(cx, |_, window, cx| window.push_notification(note, cx));
+        if shown.is_ok() {
+            connections.update(cx, |c, _| c.told.insert(jump));
+        }
+    });
 }
 
 pub fn init(cx: &mut App) {
@@ -330,13 +608,13 @@ mod tests {
         let mut r = Registry::default();
         r.start("h1", None);
         r.set_state("h1", ConnState::Connected);
-        r.ended("h1", EndReason::Lost);
+        r.ended("h1", EndReason::Lost, None);
         let status = r.status("h1", None);
         assert_eq!(status.dot, DotStatus::Lost);
         assert_eq!(status.word, "Connection lost");
         r.start("h1", None);
         assert_eq!(r.get("h1").and_then(|e| e.end), None);
-        r.ended("h1", EndReason::User);
+        r.ended("h1", EndReason::User, None);
         assert_eq!(r.status("h1", None).dot, DotStatus::Idle);
     }
 
@@ -356,9 +634,9 @@ mod tests {
         let mut r = Registry::default();
         r.start("h1", None);
         r.set_state("h1", ConnState::Connected);
-        r.ended_earlier("h1", EndReason::Lost);
+        r.ended_earlier("h1", EndReason::Lost, None);
         assert_eq!(r.state("h1", None), ConnState::Connected);
-        r.ended_earlier("h2:e1", EndReason::Lost);
+        r.ended_earlier("h2:e1", EndReason::Lost, None);
         let entry = r.get("h2:e1").unwrap();
         assert_eq!(entry.host_id, "h2");
         assert_eq!(entry.environment_id.as_deref(), Some("e1"));

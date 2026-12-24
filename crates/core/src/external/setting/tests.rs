@@ -220,6 +220,7 @@ fn host(id: &str, project: Option<&str>, parent: Option<&str>) -> Node {
         port: "22".into(),
         username: "u".into(),
         auth: AuthMethod::Agent,
+        jump_host_id: None,
         tunnels: Vec::new(),
     })
 }

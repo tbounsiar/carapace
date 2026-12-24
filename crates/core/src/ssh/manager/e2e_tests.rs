@@ -471,3 +471,49 @@ async fn password_from_a_secret_variable() {
     let (task, _rx) = start_connect(&env);
     assert_eq!(task.await.unwrap().unwrap().state, ConnectState::Connected);
 }
+
+/// The same OpenSSH server twice: from this computer, then from inside its container.
+#[tokio::test]
+async fn a_host_behind_a_jump_host() {
+    if !enabled() {
+        return;
+    }
+    let _g = SERVER.read().await;
+    let mut env = env("id_ed25519");
+    let jump = env.target.clone();
+    let (task, mut rx) = start_connect(&env);
+    let (id, jump_fp) = next_prompt(&mut rx).await;
+    env.manager.answer_host_key(&id, true).unwrap();
+    task.await.unwrap().unwrap();
+
+    env.target.connection_id = "behind".into();
+    env.target.port = 22;
+    env.target.auth = key_auth("id_rsa");
+    env.target.route = vec![Hop {
+        host_id: jump.host_id.clone(),
+        connection_id: jump.connection_id.clone(),
+        name: "bastion".into(),
+        hostname: jump.hostname.clone(),
+        port: jump.port,
+        username: jump.username.clone(),
+    }];
+    // Its own host key question, though a jump host with the same key was accepted.
+    let (task, mut rx) = start_connect(&env);
+    let (id, fp) = next_prompt(&mut rx).await;
+    assert_eq!(fp, jump_fp);
+    env.manager.answer_host_key(&id, true).unwrap();
+    task.await.unwrap().unwrap();
+    let (channel, _session) = env.manager.open_channel("behind").await.unwrap();
+    channel.exec(true, "true").await.unwrap();
+
+    // Nothing listens there: the server's refusal, not its words.
+    let mut closed = env.target.clone();
+    closed.connection_id = "closed".into();
+    closed.port = 9;
+    let emit: Emit = Arc::new(|_| {});
+    let refused = env.manager.connect(&closed, None, &|| true, emit).await;
+    assert_eq!(refused.unwrap_err().code(), "jump_unreachable");
+
+    env.manager.disconnect("e2e").await.unwrap();
+    assert!(!env.manager.is_connected("behind").await);
+}

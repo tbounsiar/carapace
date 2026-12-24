@@ -1,7 +1,8 @@
 use gpui_kit::component::{ActiveTheme as _, Icon, IconNamed, StyledExt as _};
 use gpui_kit::{
-    AnyElement, App, IntoElement, ParentElement, RenderOnce, SharedString, StyleRefinement, Styled,
-    Window, div, prelude::FluentBuilder as _,
+    AnyElement, App, InteractiveElement as _, IntoElement, ParentElement, RenderOnce, SharedString,
+    StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
+    prelude::FluentBuilder as _,
 };
 use smallvec::SmallVec;
 
@@ -13,6 +14,7 @@ pub struct EmptyState {
     title: SharedString,
     description: Option<SharedString>,
     actions: SmallVec<[AnyElement; 2]>,
+    announced: bool,
     style: StyleRefinement,
 }
 
@@ -23,6 +25,7 @@ impl EmptyState {
             title: title.into(),
             description: None,
             actions: SmallVec::new(),
+            announced: false,
             style: StyleRefinement::default(),
         }
     }
@@ -34,6 +37,12 @@ impl EmptyState {
 
     pub fn description(mut self, description: impl Into<SharedString>) -> Self {
         self.description = Some(description.into());
+        self
+    }
+
+    /// Screen readers announce the text when it changes, as for a progress.
+    pub fn announced(mut self) -> Self {
+        self.announced = true;
         self
     }
 }
@@ -53,7 +62,15 @@ impl Styled for EmptyState {
 impl RenderOnce for EmptyState {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
+        let spoken = match &self.description {
+            Some(text) => SharedString::from(format!("{} {text}", self.title)),
+            None => self.title.clone(),
+        };
         div()
+            .id("empty-state")
+            .when(self.announced, |d| {
+                d.role(gpui_kit::Role::Status).aria_label(spoken)
+            })
             .flex()
             .flex_col()
             .items_center()

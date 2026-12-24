@@ -17,6 +17,7 @@ use tokio::time::timeout;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+use super::cut::{Cutter, cuttable, read_ahead};
 use super::ends::{ConnectionEnd, EndEmit, Ends};
 use super::error::SshError;
 use super::known_hosts::{HostKeyStatus, KnownHosts, fingerprint};
@@ -128,6 +129,8 @@ pub fn split_connection_id(connection_id: &str) -> (&str, Option<&str>) {
 /// (host, environment). `project_id` is the host's scope (None: Home) and `environment_id` the
 /// environment it was resolved with; both are part of the comparison done by `still_current`,
 /// so a host moved to another scope, or an environment deleted, during a connect is stale.
+/// `route` holds the jump hosts in connect order (empty: a direct connection) and is compared
+/// too, so an edited or replaced jump host also makes it stale.
 /// `saved` is `None` for an unsaved draft: no saved connection secret is a candidate then.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
@@ -140,16 +143,31 @@ pub struct Target {
     pub port: u16,
     pub username: String,
     pub auth: TargetAuth,
+    pub route: Vec<Hop>,
 }
 
 impl Target {
     /// What a saved secret of `kind` is bound to: a password to one remote account, a
-    /// passphrase to one key file.
+    /// passphrase to one key file. Behind jump hosts an address means what it means on their
+    /// network, so the account includes the route.
     pub fn bound_to(&self, kind: SecretKind) -> String {
         match (kind, &self.auth) {
             (SecretKind::Passphrase, TargetAuth::Key { key_path, .. }) => key_path.clone(),
-            _ => format!("{}@{}:{}", self.username, self.hostname, self.port),
+            _ => {
+                let mut account = format!("{}@{}:{}", self.username, self.hostname, self.port);
+                for hop in self.route.iter().rev() {
+                    account.push_str(&format!(
+                        " via {}@{}:{}",
+                        hop.username, hop.hostname, hop.port
+                    ));
+                }
+                account
+            }
         }
+    }
+
+    fn endpoint(&self) -> String {
+        endpoint(&self.hostname, self.port, &self.username)
     }
 
     fn info(&self) -> ConnectionInfo {
@@ -168,6 +186,10 @@ impl Target {
             TargetAuth::Agent => AuthKind::Agent,
         }
     }
+}
+
+fn endpoint(hostname: &str, port: u16, username: &str) -> String {
+    format!("{hostname}:{port}:{username}")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -340,12 +362,45 @@ impl Drop for ConnectGuard {
 pub enum SessionEnd {
     Disconnected,
     Lost,
+    /// A connection it went through ended: its position on the path (0: the first jump host).
+    Jump(usize),
 }
 
-type EndSignal = Arc<watch::Sender<Option<SessionEnd>>>;
+/// Set once, when the connection ends.
+#[derive(Clone)]
+struct EndSignal {
+    sender: Arc<watch::Sender<Option<SessionEnd>>>,
+    /// The connection carrying this one, when it goes through a jump host.
+    link: Option<Link>,
+}
 
+impl EndSignal {
+    fn new(link: Option<Link>) -> Self {
+        Self {
+            sender: Arc::new(watch::channel(None).0),
+            link,
+        }
+    }
+
+    fn subscribe(&self) -> watch::Receiver<Option<SessionEnd>> {
+        self.sender.subscribe()
+    }
+
+    fn is_set(&self) -> bool {
+        self.sender.borrow().is_some()
+    }
+}
+
+/// A carried connection found lost is marked once it is known whether its carrier is gone too.
 fn mark_ended(signal: &EndSignal, end: SessionEnd) {
-    signal.send_if_modified(|current| {
+    match &signal.link {
+        Some(link) if end == SessionEnd::Lost && !signal.is_set() => mark_lost(signal, link),
+        _ => set_ended(signal, end),
+    }
+}
+
+fn set_ended(signal: &EndSignal, end: SessionEnd) {
+    signal.sender.send_if_modified(|current| {
         let first = current.is_none();
         if first {
             *current = Some(end);
@@ -363,6 +418,8 @@ pub struct SessionRef {
     pub identity: Arc<HostIdentity>,
     /// Set on an extra connection, which stays open while a lease of it is held.
     pub lease: Option<Lease>,
+    /// Counts as a use of the connection while held (`disconnect_if_unused`).
+    _user: Arc<()>,
 }
 
 /// Which server a session reached: the accepted host key and the resolved endpoint. Used to
@@ -455,6 +512,14 @@ impl ClientHandler {
     }
 }
 
+/// Nothing is ever forwarded from a server, the agent included; russh accepts by default.
+async fn refuse(reply: client::ChannelOpenHandle) -> Result<(), russh::Error> {
+    reply
+        .reject(russh::ChannelOpenFailure::AdministrativelyProhibited)
+        .await;
+    Ok(())
+}
+
 impl client::Handler for ClientHandler {
     type Error = russh::Error;
 
@@ -467,6 +532,38 @@ impl client::Handler for ClientHandler {
             client::DisconnectReason::ReceivedDisconnect(_) => Ok(()),
             client::DisconnectReason::Error(e) => Err(e),
         }
+    }
+
+    async fn server_channel_open_forwarded_tcpip(
+        &mut self,
+        _channel: russh::Channel<client::Msg>,
+        _connected_address: &str,
+        _connected_port: u32,
+        _originator_address: &str,
+        _originator_port: u32,
+        reply: client::ChannelOpenHandle,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        refuse(reply).await
+    }
+
+    async fn server_channel_open_forwarded_streamlocal(
+        &mut self,
+        _channel: russh::Channel<client::Msg>,
+        _socket_path: &str,
+        reply: client::ChannelOpenHandle,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        refuse(reply).await
+    }
+
+    async fn server_channel_open_agent_forward(
+        &mut self,
+        _channel: russh::Channel<client::Msg>,
+        reply: client::ChannelOpenHandle,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        refuse(reply).await
     }
 
     async fn check_server_key(
@@ -520,6 +617,11 @@ impl ClientHandler {
         };
         if let Ok(mut slot) = self.shared.request_id.lock() {
             *slot = Some(request_id.clone());
+        }
+        // The connect may have been cancelled before the request had an id to withdraw.
+        if self.shared.closed.lock().map_or(true, |closed| *closed) {
+            self.shared.reject(Rejection::Rejected);
+            return Ok((false, fp));
         }
         self.shared.in_prompt.store(true, Ordering::SeqCst);
         let _in_prompt = InPrompt {
@@ -652,7 +754,8 @@ struct Resolved {
     source: Source,
 }
 
-pub type Session = Arc<Handle<ClientHandler>>;
+type RawSession = Handle<ClientHandler>;
+pub type Session = Arc<RawSession>;
 
 struct Connection {
     handle: Session,
@@ -663,11 +766,16 @@ struct Connection {
     /// stored, since a new connection would have to ask for it again.
     reuse: Option<Target>,
     extras: Vec<Weak<Extra>>,
+    /// The connections it goes through, in connect order; empty when direct.
+    path: Vec<String>,
+    /// Held by whoever uses the connection.
+    users: Arc<()>,
+    cutter: Cutter,
 }
 
 impl Connection {
     fn is_live(&self) -> bool {
-        !self.handle.is_closed() && self.ended.borrow().is_none()
+        !self.handle.is_closed() && !self.ended.is_set()
     }
 }
 
@@ -676,36 +784,29 @@ fn forget_connection(conn: Connection) {
     mark_ended(&conn.ended, SessionEnd::Lost);
 }
 
-/// A second handle on a test's socket. russh runs the handshake in a spawned task that would
-/// outlive a cancelled test; shutting the socket down ends that task at once.
-struct SocketCloser {
-    socket: std::net::TcpStream,
-    armed: bool,
+/// How long a server has to let a connection end cleanly. russh only queues a disconnect, and a
+/// server that stops reading or never finishes a key exchange keeps it queued for ever.
+const HANG_UP: Duration = Duration::from_secs(2);
+
+/// Ends a session: a proper SSH disconnect, then the stream is cut if it is still there.
+async fn hang_up(handle: &RawSession, mut cutter: Cutter) {
+    let _ = timeout(HANG_UP, async {
+        let _ = handle
+            .disconnect(russh::Disconnect::ByApplication, "", "en")
+            .await;
+        cutter.closed().await;
+    })
+    .await;
 }
 
-impl Drop for SocketCloser {
-    fn drop(&mut self) {
-        if self.armed {
-            let _ = self.socket.shutdown(std::net::Shutdown::Both);
-        }
-    }
+async fn close(conn: Connection) {
+    // Marked before the disconnect so channel users see why their channels end.
+    mark_ended(&conn.ended, SessionEnd::Disconnected);
+    hang_up(&conn.handle, conn.cutter).await;
 }
 
-fn closable(stream: TcpStream) -> Result<(TcpStream, SocketCloser), SshError> {
-    let socket = stream.into_std().map_err(|_| SshError::Network)?;
-    let second = socket.try_clone().map_err(|_| SshError::Network)?;
-    let stream = TcpStream::from_std(socket).map_err(|_| SshError::Network)?;
-    Ok((
-        stream,
-        SocketCloser {
-            socket: second,
-            armed: true,
-        },
-    ))
-}
-
-/// A test keeps a changed key away from `replace_host_key` and makes the socket closable from
-/// outside russh; an extra connection never prompts and never offers a changed key either.
+/// A test keeps a changed key away from `replace_host_key`; an extra connection never prompts and
+/// never offers a changed key either.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mode {
     Connect,
@@ -713,34 +814,49 @@ enum Mode {
     Extra,
 }
 
-/// An authenticated session, not registered anywhere yet.
+/// An authenticated session, not registered anywhere yet. Dropped, it closes.
 struct Opened {
     handle: Handle<ClientHandler>,
     ended: EndSignal,
     shared: Arc<Shared>,
     guard: ConnectGuard,
-    socket: Option<SocketCloser>,
+    cutter: Cutter,
 }
 
-type Tests = Mutex<HashMap<String, (u64, oneshot::Sender<()>)>>;
+struct Probed {
+    opened: Opened,
+    source: Option<Source>,
+}
+
+type Tests = Arc<Mutex<HashMap<String, (u64, oneshot::Sender<()>)>>>;
 
 /// Each test holds a TCP connection and maybe a prompt; a few at once is plenty for one form.
 const MAX_TESTS: usize = 4;
 
-/// A registered test; dropping it unregisters the id.
-pub struct TestTicket<'a> {
-    _guard: TestGuard<'a>,
-    cancelled: oneshot::Receiver<()>,
+/// A registered test and the hops it reached; dropping it unregisters the id and closes them.
+pub struct TestTicket {
+    _guard: TestGuard,
+    /// `None` once the cancel was seen.
+    cancelled: Option<oneshot::Receiver<()>>,
+    route: TestRoute,
+}
+
+/// Resolves when the test is cancelled; every later call resolves at once.
+async fn test_cancelled(cancelled: &mut Option<oneshot::Receiver<()>>) {
+    if let Some(rx) = cancelled {
+        let _ = rx.await;
+        *cancelled = None;
+    }
 }
 
 /// Unregisters a test, unless a later test reused its id after a cancel.
-struct TestGuard<'a> {
-    tests: &'a Tests,
+struct TestGuard {
+    tests: Tests,
     id: String,
     token: u64,
 }
 
-impl Drop for TestGuard<'_> {
+impl Drop for TestGuard {
     fn drop(&mut self) {
         if let Ok(mut map) = self.tests.lock()
             && map.get(&self.id).is_some_and(|(t, _)| *t == self.token)
@@ -826,15 +942,31 @@ impl SshManager {
         Ok(())
     }
 
+    /// Closes the connection, after the ones made through it, the farthest first.
     pub async fn disconnect(&self, connection_id: &str) -> Result<(), SshError> {
-        let conn = self.sessions.lock().await.remove(connection_id);
-        if let Some(conn) = conn {
-            // Marked before the disconnect so channel users see why their channels end.
-            mark_ended(&conn.ended, SessionEnd::Disconnected);
-            let _ = conn
-                .handle
-                .disconnect(russh::Disconnect::ByApplication, "", "en")
-                .await;
+        let mut closing = Vec::new();
+        {
+            let mut sessions = self.sessions.lock().await;
+            let behind: Vec<String> = sessions
+                .iter()
+                .filter(|(_, c)| c.path.iter().any(|id| id == connection_id))
+                .map(|(id, _)| id.clone())
+                .collect();
+            closing.extend(behind.iter().filter_map(|id| sessions.remove(id)));
+            closing.sort_by_key(|c| std::cmp::Reverse(c.path.len()));
+            closing.extend(sessions.remove(connection_id));
+        }
+        // One server that does not answer delays the ones before it by `HANG_UP`, at most once
+        // per hop.
+        let mut closing = closing.into_iter().peekable();
+        while let Some(first) = closing.next() {
+            let depth = first.path.len();
+            let mut together = tokio::task::JoinSet::new();
+            together.spawn(close(first));
+            while let Some(next) = closing.next_if(|c| c.path.len() == depth) {
+                together.spawn(close(next));
+            }
+            while together.join_next().await.is_some() {}
         }
         Ok(())
     }
@@ -848,6 +980,7 @@ impl SshManager {
                 ended: c.ended.subscribe(),
                 identity: c.identity.clone(),
                 lease: None,
+                _user: c.users.clone(),
             }),
             Some(_) => {
                 if let Some(c) = sessions.remove(connection_id) {
@@ -895,13 +1028,32 @@ impl SshManager {
         still_current: StillCurrent<'_>,
         emit: Emit,
     ) -> Result<ConnectionInfo, SshError> {
-        self.connect_timed(target, credential, still_current, emit)
+        let (_keep, cancel) = oneshot::channel();
+        self.connect_timed(target, credential, still_current, cancel, emit)
             .await
             .map(|c| c.info)
     }
 
-    /// Like `connect`; `opened` is `None` when the connection was already open.
+    /// Like `connect`; `opened` is `None` when the connection was already open. The jump host of
+    /// `target` must be connected already. Sending on `cancel`, or dropping its sender, ends
+    /// the attempt with `Cancelled` and closes what it opened.
     pub async fn connect_timed(
+        &self,
+        target: &Target,
+        credential: Option<Credential>,
+        still_current: StillCurrent<'_>,
+        cancel: oneshot::Receiver<()>,
+        emit: Emit,
+    ) -> Result<Connected, SshError> {
+        tokio::select! {
+            biased;
+            _ = cancel => Err(SshError::Cancelled),
+            result = self.run_connect(target, credential, still_current, emit) => result,
+        }
+    }
+
+    /// Cancel safe: nothing is awaited between registering the connection and returning.
+    async fn run_connect(
         &self,
         target: &Target,
         credential: Option<Credential>,
@@ -932,6 +1084,8 @@ impl SshManager {
             }
         }
 
+        // Before the secrets are read: nothing is asked for a host that cannot be reached.
+        let carrier = self.carrier_of(target).await?;
         let Loaded {
             credentials,
             remember,
@@ -945,8 +1099,11 @@ impl SshManager {
             ended,
             shared,
             guard: _guard,
-            ..
-        } = match self.open(target, &credentials, &emit, Mode::Connect).await {
+            cutter,
+        } = match self
+            .open(target, carrier.as_ref(), &credentials, &emit, Mode::Connect)
+            .await
+        {
             Ok(opened) => opened,
             Err(e) => {
                 if let (SshError::AuthFailed(_), Some(Source::Saved), Credentials::Password(p)) =
@@ -985,23 +1142,37 @@ impl SshManager {
             }
             current
         };
+        // A jump host disconnected meanwhile took down only the connections it found.
+        if let (Some(carrier), Some(hop)) = (&carrier, target.route.last())
+            && !sessions
+                .get(&hop.connection_id)
+                .is_some_and(|c| c.is_live() && Arc::ptr_eq(&c.handle, &carrier.handle))
+        {
+            return Err(SshError::JumpEnded {
+                jump: hop.name.clone(),
+            });
+        }
         if !current {
             drop(sessions);
             mark_ended(&ended, SessionEnd::Disconnected);
-            let _ = handle
-                .disconnect(russh::Disconnect::ByApplication, "", "en")
-                .await;
+            hang_up(&handle, cutter).await;
             log::info!(
                 "connection {} dropped: the host changed while connecting",
                 target.connection_id
             );
             return Err(SshError::HostChanged);
         }
-        self.ends.watch(&target.connection_id, ended.subscribe());
+        let handle = Arc::new(handle);
+        let path = carrier.as_ref().map(|c| c.path.clone()).unwrap_or_default();
+        self.ends
+            .watch(&target.connection_id, ended.subscribe(), path.clone());
+        if let Some(link) = ended.link.clone() {
+            follow_carrier(link, ended.clone(), Arc::downgrade(&handle));
+        }
         sessions.insert(
             target.connection_id.clone(),
             Connection {
-                handle: Arc::new(handle),
+                handle,
                 ended,
                 info: info.clone(),
                 identity: Arc::new(HostIdentity {
@@ -1011,10 +1182,13 @@ impl SshManager {
                         .ok()
                         .and_then(|a| a.clone())
                         .unwrap_or_default(),
-                    endpoint: format!("{}:{}:{}", target.hostname, target.port, target.username),
+                    endpoint: target.endpoint(),
                 }),
                 reuse: (source != Some(Source::Typed) || stored).then(|| target.clone()),
                 extras: Vec::new(),
+                path,
+                users: Arc::default(),
+                cutter,
             },
         );
         emit(ConnectEvent::Status {
@@ -1027,10 +1201,36 @@ impl SshManager {
         })
     }
 
-    /// TCP connect, handshake with the host key check, authentication.
+    /// [`Self::open_stream`], given up when the jump host's own connection ends: russh would
+    /// notice only once a host key prompt is answered.
     async fn open(
         &self,
         target: &Target,
+        carrier: Option<&Carrier>,
+        credentials: &Credentials,
+        emit: &Emit,
+        mode: Mode,
+    ) -> Result<Opened, SshError> {
+        let opening = self.open_stream(target, carrier, credentials, emit, mode);
+        let Some(carrier) = carrier else {
+            return opening.await;
+        };
+        tokio::select! {
+            biased;
+            result = opening => match result {
+                Err(SshError::Network) => Err(carrier.blame(target).await),
+                result => result,
+            },
+            e = carrier.gone(target) => Err(e),
+        }
+    }
+
+    /// TCP connect (or a channel of `carrier`, the connection of the target's last jump host),
+    /// handshake with the host key check, authentication.
+    async fn open_stream(
+        &self,
+        target: &Target,
+        carrier: Option<&Carrier>,
         credentials: &Credentials,
         emit: &Emit,
         mode: Mode,
@@ -1039,21 +1239,23 @@ impl SshManager {
             state: ConnectState::Connecting,
         });
 
-        let stream = timeout(
-            self.timeouts.connect,
-            TcpStream::connect((target.hostname.as_str(), target.port)),
-        )
-        .await
-        .map_err(|_| SshError::Timeout)?
-        .map_err(|_| SshError::Network)?;
-        let (stream, socket) = if mode == Mode::Test {
-            let (stream, closer) = closable(stream)?;
-            (stream, Some(closer))
-        } else {
-            (stream, None)
+        let (ready, handshake) = watch::channel(false);
+        let (stream, cutter) = match carrier {
+            Some(carrier) => cuttable(read_ahead(self.through(carrier, target).await?, handshake)),
+            // A target with jump hosts and no carrier must never connect directly.
+            None if !target.route.is_empty() => return Err(SshError::Network),
+            None => cuttable(
+                timeout(
+                    self.timeouts.connect,
+                    TcpStream::connect((target.hostname.as_str(), target.port)),
+                )
+                .await
+                .map_err(|_| SshError::Timeout)?
+                .map_err(|_| SshError::Network)?,
+            ),
         };
 
-        let ended: EndSignal = Arc::new(watch::channel(None).0);
+        let ended = EndSignal::new(carrier.map(Carrier::link));
         let shared = Arc::new(Shared::default());
         let guard = ConnectGuard {
             shared: shared.clone(),
@@ -1074,6 +1276,8 @@ impl SshManager {
         };
         let config = Arc::new(client::Config {
             keepalive_interval: Some(Duration::from_secs(30)),
+            // Each hop gives up after the one before it, so a dead link is blamed on the right one.
+            keepalive_max: client::Config::default().keepalive_max + target.route.len(),
             ..Default::default()
         });
 
@@ -1102,23 +1306,22 @@ impl SshManager {
             Err(_) => Err(SshError::Timeout),
         };
         if let Err(e) = outcome {
-            let _ = handle
-                .disconnect(russh::Disconnect::ByApplication, "", "en")
-                .await;
+            hang_up(&handle, cutter).await;
             return Err(e);
         }
+        let _ = ready.send(true);
         Ok(Opened {
             handle,
             ended,
             shared,
             guard,
-            socket,
+            cutter,
         })
     }
 
     /// Registers a test before anything else runs, so a `cancel_test` sent at any point
     /// afterwards is seen. A running id is `invalid_input`; more than `MAX_TESTS` is `busy`.
-    pub fn start_test(&self, test_id: &str) -> Result<TestTicket<'_>, SshError> {
+    pub fn start_test(&self, test_id: &str) -> Result<TestTicket, SshError> {
         let token = self.next_test.fetch_add(1, Ordering::Relaxed);
         let (tx, cancelled) = oneshot::channel();
         let mut tests = self.tests.lock().map_err(|_| SshError::Io)?;
@@ -1134,28 +1337,70 @@ impl SshManager {
         tests.insert(test_id.to_owned(), (token, tx));
         Ok(TestTicket {
             _guard: TestGuard {
-                tests: &self.tests,
+                tests: self.tests.clone(),
                 id: test_id.to_owned(),
                 token,
             },
-            cancelled,
+            cancelled: Some(cancelled),
+            route: TestRoute::default(),
         })
     }
 
-    /// Connects, checks the host key and authenticates like `connect`, then disconnects.
-    /// Nothing is registered, remembered or forgotten.
+    /// Opens the next jump host of the test's route, or borrows its connection when it is open.
+    /// It stays open until the test ends, so a failed hop can be tried again with another
+    /// `credential`. Nothing is registered, remembered or forgotten.
+    pub async fn probe_jump(
+        &self,
+        ticket: &mut TestTicket,
+        target: &Target,
+        credential: Option<Credential>,
+        emit: Emit,
+    ) -> Result<(), SshError> {
+        let TestTicket {
+            cancelled, route, ..
+        } = ticket;
+        tokio::select! {
+            biased;
+            _ = test_cancelled(cancelled) => Err(SshError::Cancelled),
+            result = async {
+                if let Some(open) = self.carrier_as(target).await {
+                    route.borrow(open);
+                    return Ok(());
+                }
+                let carrier = route.carrier_of(target)?;
+                let probed = self
+                    .probe_open(target, carrier.as_ref(), credential, &emit)
+                    .await?;
+                let path = carrier.map(|c| c.path).unwrap_or_default();
+                route.own(target, path, probed.opened);
+                Ok(())
+            } => result,
+        }
+    }
+
+    /// Connects, checks the host key and authenticates like `connect`, then disconnects and
+    /// closes the jump hosts opened for the test. Nothing is registered, remembered or forgotten.
     pub async fn probe(
         &self,
-        ticket: TestTicket<'_>,
+        ticket: &mut TestTicket,
         target: &Target,
         credential: Option<Credential>,
         emit: Emit,
     ) -> Result<HostTestResult, SshError> {
-        let TestTicket { _guard, cancelled } = ticket;
+        let TestTicket {
+            cancelled, route, ..
+        } = ticket;
         tokio::select! {
             biased;
-            _ = cancelled => Err(SshError::Cancelled),
-            result = self.run_probe(target, credential, emit) => result,
+            _ = test_cancelled(cancelled) => Err(SshError::Cancelled),
+            result = async {
+                let carrier = route.carrier_of(target)?;
+                let result = self
+                    .run_probe(target, carrier.as_ref(), credential, emit)
+                    .await?;
+                route.close().await;
+                Ok(result)
+            } => result,
         }
     }
 
@@ -1172,43 +1417,19 @@ impl SshManager {
     async fn run_probe(
         &self,
         target: &Target,
+        carrier: Option<&Carrier>,
         credential: Option<Credential>,
         emit: Emit,
     ) -> Result<HostTestResult, SshError> {
         let started = Instant::now();
-        let credential = credential.map(|c| Credential {
-            secret: c.secret,
-            remember: false,
-        });
-        let Loaded {
-            credentials,
-            source,
-            ..
-        } = load_blocking(&self.secrets, target, credential, Purpose::Test).await?;
+        let Probed { opened, source } = self.probe_open(target, carrier, credential, &emit).await?;
         let Opened {
             handle,
             shared,
-            mut socket,
+            cutter,
             ..
-        } = match self.open(target, &credentials, &emit, Mode::Test).await {
-            Ok(opened) => opened,
-            Err(SshError::AuthFailed(message)) => {
-                let refused = match (&credentials, &source) {
-                    (Credentials::Password(_), Some(s)) => s.password_refused(),
-                    _ => None,
-                };
-                return Err(SshError::AuthFailed(refused.unwrap_or(message)));
-            }
-            Err(e) => return Err(e),
-        };
-        let _ = handle
-            .disconnect(russh::Disconnect::ByApplication, "", "en")
-            .await;
-        drop(handle);
-        // A clean end: russh sends the disconnect and closes the socket itself.
-        if let Some(s) = socket.as_mut() {
-            s.armed = false;
-        }
+        } = opened;
+        hang_up(&handle, cutter).await;
         emit(ConnectEvent::Status {
             state: ConnectState::Connected,
         });
@@ -1220,6 +1441,38 @@ impl SshManager {
             secret_source: source.as_ref().map(Source::public),
             duration_ms: u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
         })
+    }
+
+    async fn probe_open(
+        &self,
+        target: &Target,
+        carrier: Option<&Carrier>,
+        credential: Option<Credential>,
+        emit: &Emit,
+    ) -> Result<Probed, SshError> {
+        let credential = credential.map(|c| Credential {
+            secret: c.secret,
+            remember: false,
+        });
+        let Loaded {
+            credentials,
+            source,
+            ..
+        } = load_blocking(&self.secrets, target, credential, Purpose::Test).await?;
+        match self
+            .open(target, carrier, &credentials, emit, Mode::Test)
+            .await
+        {
+            Ok(opened) => Ok(Probed { opened, source }),
+            Err(SshError::AuthFailed(message)) => {
+                let refused = match (&credentials, &source) {
+                    (Credentials::Password(_), Some(s)) => s.password_refused(),
+                    _ => None,
+                };
+                Err(SshError::AuthFailed(refused.unwrap_or(message)))
+            }
+            Err(e) => Err(e),
+        }
     }
 }
 
@@ -1553,11 +1806,14 @@ async fn connect_agent() -> Result<DynAgent, SshError> {
 }
 
 mod extra;
+mod route;
 
 use extra::Extra;
 #[cfg(test)]
 pub use extra::MAX_EXTRAS;
 pub use extra::{ChannelError, Lease};
+pub use route::Hop;
+use route::{Carrier, Link, TestRoute, follow_carrier, mark_lost};
 
 #[cfg(test)]
 mod tests;

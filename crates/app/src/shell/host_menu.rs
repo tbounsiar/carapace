@@ -1,9 +1,9 @@
 //! The actions on a host: terminals, files, tunnels, connect or disconnect. The sidebar row and the
 //! dashboard card put them above the edit, move and delete items, so both menus match.
 
-use gpui_kit::App;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use gpui_kit::{App, InteractiveElement as _, ParentElement as _, div};
 
 use crate::connect::{self, Connections};
 use crate::i18n::{t, tf};
@@ -16,6 +16,7 @@ pub struct HostMenu {
     environment_id: Option<String>,
     connected: bool,
     busy: bool,
+    has_jump: bool,
     /// Open connections under other environments: (environment id, name).
     others: Vec<(Option<String>, String)>,
 }
@@ -50,6 +51,9 @@ impl HostMenu {
             environment_id,
             connected: status.dot == crate::ui::DotStatus::Connected,
             busy: status.busy,
+            has_jump: model
+                .host(host_id)
+                .is_some_and(|h| h.jump_host_id.is_some()),
             others,
         }
     }
@@ -71,6 +75,7 @@ impl HostMenu {
             .item(crate::system_terminal::menu_item(
                 self.host_id.clone(),
                 self.environment_id.clone(),
+                self.has_jump,
             ))
             .item(
                 PopupMenuItem::new(t("sidebar.menu.openFiles", "Browse files"))
@@ -92,11 +97,21 @@ impl HostMenu {
                         connect::disconnect_notifying(&host, env.as_deref(), window, cx)
                     }),
             )
+        } else if self.busy {
+            let label = t("jumpHost.cancelMenu", "Cancel connecting");
+            menu.item(
+                PopupMenuItem::element({
+                    let label = label.clone();
+                    move |_, _| div().id("host-menu-cancel-connect").child(label.clone())
+                })
+                .accessibility_label(label)
+                .icon(IconName::X)
+                .on_click(move |_, _, cx| connect::cancel(&host, env.as_deref(), cx)),
+            )
         } else {
             menu.item(
                 PopupMenuItem::new(t("sidebar.connect", "Connect"))
                     .icon(IconName::Plug)
-                    .disabled(self.busy)
                     .on_click(move |_, window, cx| {
                         connect::connect(host.clone(), env.clone(), window, cx).detach()
                     }),

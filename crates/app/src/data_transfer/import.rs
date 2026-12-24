@@ -2,7 +2,10 @@
 //! result with its undo.
 
 use carapace_core::data_transfer::ops::{self, FileScopeView, ImportPreview, ImportResult};
-use carapace_core::data_transfer::plan::{ImportPlan, ItemKind, Row, SecretScope, Strategy};
+use carapace_core::data_transfer::plan::{
+    ChangeValue, Destination, ImportPlan, ItemKind, JumpView, RouteChange, Row, SecretScope,
+    SecretSent, SentBy, Strategy,
+};
 use carapace_core::error::CommandError;
 use carapace_core::text::Text;
 use gpui_kit::component::alert::Alert;
@@ -11,10 +14,11 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::dialog::{DialogButtonProps, DialogFooter};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::radio::{Radio, RadioGroup};
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, FontWeight, IntoElement, ParentElement as _,
-    Render, SharedString, Styled as _, Window, div, px,
+    Render, SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px, rems,
 };
 
 use super::{count_text, join, kind_label, notify, notify_error, pick_open};
@@ -27,6 +31,8 @@ pub struct ImportView {
     preview: ImportPreview,
     strategy: Strategy,
     trust: bool,
+    /// Hosts losing their jump host, and requests the host they go through, were accepted.
+    direct: bool,
     busy: bool,
     /// The data changed since the preview, which was computed again.
     refreshed: bool,
@@ -82,7 +88,7 @@ impl ImportView {
         }
     }
 
-    /// Nothing blocks it, and secrets sent to new servers were trusted.
+    /// Nothing blocks it, and what sends secrets or connections elsewhere was accepted.
     fn can_apply(&self) -> bool {
         let plan = self.plan();
         !self.busy
@@ -90,6 +96,7 @@ impl ImportView {
             && plan.blocking.is_empty()
             && !nothing(plan)
             && (plan.secrets_sent_to.is_empty() || self.trust)
+            && (self.direct || !plan.route_changes.iter().any(RouteChange::makes_direct))
     }
 
     fn render_preview(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -145,6 +152,7 @@ impl ImportView {
                     .on_click(cx.listener(|this, index: &usize, _, cx| {
                         this.strategy = Strategy::ALL[*index];
                         this.trust = false;
+                        this.direct = false;
                         cx.notify();
                     })),
             );
@@ -183,6 +191,29 @@ impl ImportView {
                 )
                 .child(rows_table(&plan.rows, muted));
         }
+        let (direct, changed): (Vec<_>, Vec<_>) =
+            plan.route_changes.iter().partition(|c| c.makes_direct());
+        let route_lines =
+            |changes: Vec<&RouteChange>| changes.into_iter().map(route_line).collect();
+        if !changed.is_empty() {
+            body = body.child(full_list("import-routes", route_lines(changed), cx));
+        }
+        if !plan.missing_jump_hosts.is_empty() {
+            let missing = t(
+                "dataTransfer.detail.jumpMissing",
+                "Jump host missing: this host will not connect until you choose one",
+            );
+            let lines = plan
+                .missing_jump_hosts
+                .iter()
+                .map(|m| format!("{} — {missing}", place(&m.location, &m.host)).into())
+                .collect();
+            body = body.child(div().text_color(cx.theme().danger).child(full_list(
+                "import-missing-jumps",
+                lines,
+                cx,
+            )));
+        }
         if !plan.affected_connected_hosts.is_empty() {
             let names = host_names(&plan.affected_connected_hosts, cx);
             let count = plan.affected_connected_hosts.len().to_string();
@@ -191,7 +222,7 @@ impl ImportView {
                     "import-connections",
                     tf(
                         "dataTransfer.import.connectionsBody",
-                        "{names} {count, plural, one {is deleted, moved to another project or open in a deleted environment. It is disconnected.} other {are deleted, moved to another project or open in a deleted environment. They are disconnected.}}",
+                        "{names} {count, plural, one {is deleted, moved to another project, open in a deleted environment or reached through such a host. It is disconnected.} other {are deleted, moved to another project, open in a deleted environment or reached through such a host. They are disconnected.}}",
                         &[("names", &names), ("count", &count)],
                     ),
                 )
@@ -238,26 +269,27 @@ impl ImportView {
             );
         }
         if !plan.secrets_sent_to.is_empty() {
-            let lines = plan.secrets_sent_to.iter().map(|s| {
-                let line = match &s.from {
+            let line = |s: &SecretSent| {
+                let (from, to) = destinations(s.from.as_ref(), &s.to);
+                match &from {
                     Some(from) => tf(
                         "dataTransfer.secretsSent.lineFrom",
                         "{host} will send {variable} to {to} instead of {from}",
                         &[
                             ("host", &s.host),
                             ("variable", &s.variable),
-                            ("to", &s.to),
+                            ("to", &to),
                             ("from", from),
                         ],
                     ),
                     None => tf(
                         "dataTransfer.secretsSent.line",
                         "{host} will send {variable} to {to}",
-                        &[("host", &s.host), ("variable", &s.variable), ("to", &s.to)],
+                        &[("host", &s.host), ("variable", &s.variable), ("to", &to)],
                     ),
-                };
-                div().text_sm().child(line)
-            });
+                }
+            };
+            let lines = plan.secrets_sent_to.iter().map(line).collect();
             body = body.child(
                 v_flex()
                     .gap_1()
@@ -268,7 +300,7 @@ impl ImportView {
                             "Saved secrets will go to new servers",
                         ),
                     ))
-                    .children(lines)
+                    .child(full_list("import-secret-lines", lines, cx))
                     .child(
                         Checkbox::new("import-trust")
                             .self_start()
@@ -276,6 +308,30 @@ impl ImportView {
                             .label(t("dataTransfer.import.trust", "I trust these servers"))
                             .on_click(cx.listener(|this, checked: &bool, _, cx| {
                                 this.trust = *checked;
+                                cx.notify();
+                            })),
+                    ),
+            );
+        }
+        if !direct.is_empty() {
+            body = body.child(
+                v_flex()
+                    .gap_1()
+                    .child(Alert::warning(
+                        "import-made-direct",
+                        t(
+                            "dataTransfer.import.directWarning",
+                            "These will connect directly, without the host they go through",
+                        ),
+                    ))
+                    .child(full_list("import-direct-lines", route_lines(direct), cx))
+                    .child(
+                        Checkbox::new("import-direct")
+                            .self_start()
+                            .checked(self.direct)
+                            .label(t("dataTransfer.import.direct", "Connect them directly"))
+                            .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                this.direct = *checked;
                                 cx.notify();
                             })),
                     ),
@@ -340,6 +396,117 @@ impl Render for ImportView {
             Some(result) => self.render_result(&result, cx),
             None => self.render_preview(cx),
         }
+    }
+}
+
+/// "Project / Collection / host".
+fn place(location: &[String], host: &str) -> String {
+    let mut parts: Vec<&str> = location.iter().map(String::as_str).collect();
+    parts.push(host);
+    parts.join(" / ")
+}
+
+/// The lines of a [`full_list`] that show without scrolling; the next one is cut in half.
+const LIST_ROWS: usize = 6;
+
+/// Every line: what an import does to routes and secrets is never cut. A long list scrolls and
+/// says how long it is, the scrollbar alone does not always show.
+fn full_list(id: &'static str, lines: Vec<SharedString>, cx: &App) -> impl IntoElement {
+    let count = lines.len();
+    v_flex()
+        .gap_1()
+        .child(
+            v_flex()
+                .max_h(rems(10.75))
+                .gap_1()
+                .overflow_y_scrollbar()
+                // By default an id is per call site: the lists would scroll together.
+                .id(id)
+                .children(
+                    lines
+                        .into_iter()
+                        .map(|line| div().flex_none().text_sm().child(line)),
+                ),
+        )
+        .when(count > LIST_ROWS, |d| {
+            d.child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(tf(
+                        "dataTransfer.import.listTotal",
+                        "{count} in total. Scroll the list to see them all.",
+                        &[("count", &count.to_string())],
+                    )),
+            )
+        })
+}
+
+fn jump_text(value: &ChangeValue) -> SharedString {
+    match value {
+        ChangeValue::Jump(JumpView::Host { name }) => name.clone().into(),
+        ChangeValue::Jump(JumpView::Missing) => t("jumpHost.missing", "Host missing"),
+        _ => t("jumpHost.none", "None (direct connection)"),
+    }
+}
+
+fn route_line(c: &RouteChange) -> SharedString {
+    let (from, to) = (jump_text(&c.from), jump_text(&c.to));
+    let args = [("from", from.as_ref()), ("to", to.as_ref())];
+    let detail = match c.kind {
+        SentBy::Host => tf(
+            "dataTransfer.detail.jumpHost",
+            "Jump host: {from} → {to}",
+            &args,
+        ),
+        SentBy::Request => tf(
+            "dataTransfer.detail.viaHost",
+            "Sent through: {from} → {to}",
+            &args,
+        ),
+    };
+    format!("{} — {detail}", place(&c.location, &c.host)).into()
+}
+
+/// "deploy@10.0.0.5:22 via bastion → app-gw". `addresses` adds where each jump host is.
+fn destination_text(d: &Destination, addresses: bool) -> String {
+    if d.via.is_empty() {
+        return d.address.clone();
+    }
+    let jump = d
+        .via
+        .iter()
+        .map(|h| {
+            if addresses {
+                format!("{} ({})", h.name, h.address)
+            } else {
+                h.name.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" → ");
+    tf(
+        "jumpHost.addressVia",
+        "{address} via {jump}",
+        &[("address", &d.address), ("jump", &jump)],
+    )
+    .to_string()
+}
+
+/// Both ends as text. When only the address of a jump host changed, the names alone would read
+/// the same on both sides, so the addresses are added.
+fn destinations(from: Option<&Destination>, to: &Destination) -> (Option<String>, String) {
+    let both = |addresses| {
+        (
+            from.map(|f| destination_text(f, addresses)),
+            destination_text(to, addresses),
+        )
+    };
+    let short = both(false);
+    if short.0.as_ref() == Some(&short.1) {
+        both(true)
+    } else {
+        short
     }
 }
 
@@ -531,6 +698,7 @@ fn refresh(view: Entity<ImportView>, cx: &mut App) {
                 v.busy = false;
                 v.refreshed = true;
                 v.trust = false;
+                v.direct = false;
                 cx.notify();
             }),
             Err(e) => {
@@ -651,6 +819,7 @@ fn open_dialog(preview: ImportPreview, window: &mut Window, cx: &mut App) {
         preview,
         strategy: Strategy::Merge,
         trust: false,
+        direct: false,
         busy: false,
         refreshed: false,
         result: None,
@@ -782,6 +951,42 @@ mod tests {
             removed,
             skipped: 0,
         }
+    }
+
+    #[test]
+    fn a_destination_names_its_route_and_its_addresses_when_the_names_are_equal() {
+        use carapace_core::data_transfer::plan::Hop;
+        let to = |hops: &[(&str, &str)]| Destination {
+            address: "deploy@10.0.0.5:22".into(),
+            via: hops
+                .iter()
+                .map(|(name, address)| Hop {
+                    id: String::new(),
+                    name: (*name).into(),
+                    address: (*address).into(),
+                })
+                .collect(),
+        };
+        let direct = to(&[]);
+        let two = to(&[("bastion", "u@a:22"), ("gw", "u@b:22")]);
+        assert_eq!(
+            destinations(Some(&direct), &two),
+            (
+                Some("deploy@10.0.0.5:22".into()),
+                "deploy@10.0.0.5:22 via bastion → gw".into()
+            )
+        );
+        let (old, new) = (
+            to(&[("bastion", "u@a:22")]),
+            to(&[("bastion", "u@evil:22")]),
+        );
+        assert_eq!(
+            destinations(Some(&old), &new),
+            (
+                Some("deploy@10.0.0.5:22 via bastion (u@a:22)".into()),
+                "deploy@10.0.0.5:22 via bastion (u@evil:22)".into()
+            )
+        );
     }
 
     #[test]

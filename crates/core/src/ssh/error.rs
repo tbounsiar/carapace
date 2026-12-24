@@ -27,6 +27,16 @@ pub enum SshError {
     /// A stored passphrase that does not unlock the key, with where it came from.
     #[error("{0}")]
     PassphraseRefused(Text),
+    /// The jump host refuses to forward. Names are the saved hosts'.
+    #[error("{jump} does not allow port forwarding, which a jump host needs.")]
+    JumpProhibited { jump: String },
+    #[error("{jump} could not reach {address}.")]
+    JumpUnreachable { jump: String, address: String },
+    /// The jump host's connection is not open (any more).
+    #[error("The connection to {jump} ended.")]
+    JumpEnded { jump: String },
+    #[error("{jump} was edited since it connected. Disconnect it, then try again.")]
+    JumpChanged { jump: String },
     #[error("the test was cancelled")]
     Cancelled,
     #[error("too many connection tests are running")]
@@ -56,6 +66,10 @@ impl SshError {
             Self::AuthFailed(_) => "auth_failed",
             Self::SecretRequired => "secret_required",
             Self::InvalidPassphrase | Self::PassphraseRefused(_) => "invalid_passphrase",
+            Self::JumpProhibited { .. } => "jump_prohibited",
+            Self::JumpUnreachable { .. } => "jump_unreachable",
+            Self::JumpEnded { .. } => "jump_ended",
+            Self::JumpChanged { .. } => "jump_changed",
             Self::Cancelled => "cancelled",
             Self::Busy => "busy",
             Self::KeychainUnavailable => "keychain_unavailable",
@@ -123,6 +137,27 @@ impl Localized for SshError {
             Self::InvalidPassphrase => crate::text!(
                 "errors.ssh.invalidPassphrase",
                 "the passphrase does not unlock the private key"
+            ),
+            Self::JumpProhibited { jump } => crate::text!(
+                "errors.ssh.jumpProhibited",
+                "{jump} does not allow port forwarding, which a jump host needs.",
+                jump = jump.as_str()
+            ),
+            Self::JumpUnreachable { jump, address } => crate::text!(
+                "errors.ssh.jumpUnreachable",
+                "{jump} could not reach {address}.",
+                jump = jump.as_str(),
+                address = address.as_str()
+            ),
+            Self::JumpEnded { jump } => crate::text!(
+                "errors.ssh.jumpEnded",
+                "The connection to {jump} ended.",
+                jump = jump.as_str()
+            ),
+            Self::JumpChanged { jump } => crate::text!(
+                "errors.ssh.jumpChanged",
+                "{jump} was edited since it connected. Disconnect it, then try again.",
+                jump = jump.as_str()
             ),
             Self::Cancelled => crate::text!("errors.ssh.cancelled", "the test was cancelled"),
             Self::Busy => crate::text!("errors.ssh.busy", "too many connection tests are running"),

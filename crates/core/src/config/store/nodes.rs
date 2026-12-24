@@ -1,7 +1,9 @@
 use std::collections::{HashMap, HashSet};
 
+use super::super::jump;
 use super::super::model::{
-    Collection, ConfigFile, Host, HostInput, Node, Request, RequestDefinition, Tunnel, TunnelInput,
+    AuthMethod, Collection, ConfigFile, Host, HostInput, Node, Request, RequestDefinition, Tunnel,
+    TunnelInput,
 };
 use super::super::validate::{self, MAX_DEPTH, MAX_NODES, collection_chain, same_name};
 use super::{ConfigError, ConfigStore, new_id};
@@ -434,6 +436,9 @@ impl ConfigStore {
             if host_taken(cfg, project_id, parent_id, &v.name, None) {
                 return Err(ConfigError::Conflict("host"));
             }
+            if let Some(jump) = &v.jump_host_id {
+                jump::validate(cfg, project_id, "", jump)?;
+            }
             let host = Host {
                 id: new_id(),
                 name: v.name,
@@ -443,6 +448,7 @@ impl ConfigStore {
                 port: v.port,
                 username: v.username,
                 auth: v.auth,
+                jump_host_id: v.jump_host_id,
                 tunnels: Vec::new(),
             };
             cfg.nodes.push(Node::Host(host.clone()));
@@ -455,6 +461,7 @@ impl ConfigStore {
         self.mutate(|cfg| {
             let h = host_mut(cfg, host_id)?;
             let (project, parent) = (h.project_id.clone(), h.parent_id.clone());
+            let jump_changed = h.jump_host_id != v.jump_host_id;
             if host_taken(
                 cfg,
                 project.as_deref(),
@@ -464,12 +471,35 @@ impl ConfigStore {
             ) {
                 return Err(ConfigError::Conflict("host"));
             }
+            // Checked only when it changes: a host whose jump host was deleted since still saves
+            // its other edits, and connecting is refused.
+            if jump_changed && let Some(jump) = &v.jump_host_id {
+                jump::validate(cfg, project.as_deref(), host_id, jump)?;
+            }
             let host = host_mut(cfg, host_id)?;
             host.name = v.name;
             host.hostname = v.hostname;
             host.port = v.port;
             host.username = v.username;
             host.auth = v.auth;
+            host.jump_host_id = v.jump_host_id;
+            Ok(host.clone())
+        })
+    }
+
+    /// Changes the authentication only, on the host as saved now.
+    pub fn set_host_auth(&self, host_id: &str, auth: AuthMethod) -> Result<Host, ConfigError> {
+        self.mutate(|cfg| {
+            let host = host_mut(cfg, host_id)?;
+            host.auth = validate::host(&HostInput {
+                name: host.name.clone(),
+                hostname: host.hostname.clone(),
+                port: host.port.clone(),
+                username: host.username.clone(),
+                auth,
+                jump_host_id: host.jump_host_id.clone(),
+            })?
+            .auth;
             Ok(host.clone())
         })
     }
