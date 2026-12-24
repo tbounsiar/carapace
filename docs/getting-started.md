@@ -38,6 +38,7 @@ Choose **New host** (on a dashboard, or **New host here** in a collection's menu
 
 - **Name**: unique within its collection (or at the top of its scope). Hosts in different collections can share a name.
 - **Hostname**, **Port**, **Username**: plain values or [variables](variables.md) such as `${host}`. Write `$$` for a literal `$`. Below the address fields, the editor shows what the host resolves to ("Resolves to user@host:port") or which variables are missing.
+- **Jump host**: another saved host to go through, when this computer cannot reach the host directly. See [Jump hosts](jump-hosts.md).
 - **Authentication**:
   - **Password**: pick a secret variable, or leave **Ask when connecting**.
   - **Private key file**: a key path (for example `~/.ssh/id_ed25519`). The key button picks a key registered in [SSH keys](ssh-keys.md); the folder button browses for a file. **Passphrase**: a secret variable, or **Ask when connecting**. It is only used for an encrypted key.
