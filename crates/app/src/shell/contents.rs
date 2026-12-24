@@ -190,6 +190,12 @@ fn host_card(host: &Host, cx: &App) -> AnyElement {
     let status = connect::connection_status(&host.id, cx);
     let connected = status.dot == DotStatus::Connected;
     let node = Node::Host(host.clone());
+    let jump = AppModel::global(cx).read(cx).jump_of(host);
+    let mut details = vec![auth_label(&host.auth)];
+    details.extend(crate::tunnels::card_details(&host.id, cx));
+    if let Some(Some(jump)) = &jump {
+        details.push(tf("jumpHost.via", "via {jump}", &[("jump", jump)]));
+    }
     let card = HostCard::new(
         SharedString::from(format!("card-{}", host.id)),
         host.name.clone(),
@@ -199,10 +205,8 @@ fn host_card(host: &Host, cx: &App) -> AnyElement {
     .min_w(px(CARD_MIN_WIDTH))
     .max_w(px(CARD_MAX_WIDTH))
     .status(status.dot, status.word.clone())
-    .details(match crate::tunnels::card_details(&host.id, cx) {
-        Some(tunnels) => SharedString::from(format!("{} · {tunnels}", auth_label(&host.auth))),
-        None => auth_label(&host.auth),
-    })
+    .details(details.join(" · "))
+    .problem((jump == Some(None)).then(|| t("jumpHost.missing", "Host missing")))
     .menu(
         tf(
             "dashboard.card.actionsFor",

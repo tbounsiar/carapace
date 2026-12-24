@@ -30,5 +30,11 @@
   "timeout": "连接超时",
   "userKnownHostsUnreadable": "无法读取 ~/.ssh/known_hosts 来验证主机密钥：{kind, select, permission_denied {权限被拒绝} is_a_directory {它是目录} invalid_data {数据无效} other {输入/输出错误}}。请修复或移走该文件，然后重试。",
   "variablePassphraseRefused": "来自变量 {name} 的密码短语无法解锁私钥",
-  "variablePasswordRefused": "服务器拒绝了来自变量 {name} 的密码"
+  "variablePasswordRefused": "服务器拒绝了来自变量 {name} 的密码",
+  "jumpHostMissing": "未连接：{host} 的跳板机不存在。请编辑 {host} 以选择其他跳板机。",
+  "jumpHostLoop": "未连接：{host} 的路径经由 {jump} 形成循环。",
+  "jumpHostTooLong": "未连接：{host} 的路径超过 {max} 个跳板机。",
+  "jumpProhibited": "{jump} 不允许端口转发，而跳板机需要此功能。",
+  "jumpUnreachable": "{jump} 无法连接到 {address}。",
+  "jumpEnded": "与 {jump} 的连接已结束。"
 }

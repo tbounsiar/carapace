@@ -1,5 +1,6 @@
 {
   "hostname": "le nom d'hôte ne peut pas être transmis à ssh",
+  "jumpHost": "Indisponible pour les hôtes avec un hôte de rebond. Utilisez Nouveau terminal.",
   "keyPath": "le chemin de la clé privée doit être absolu ou commencer par ~/",
   "noSsh": "le client ssh est introuvable ; installez OpenSSH",
   "noTerminalLinux": "aucun terminal pris en charge n'a été trouvé : installez gnome-terminal, konsole ou xterm, ou définissez $TERMINAL sur l'un d'eux",

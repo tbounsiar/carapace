@@ -1,6 +1,6 @@
 //! Opening a host's SSH connection from the UI: resolves the host, runs the core connect and
-//! answers its prompts (unknown host key, changed host key, missing or refused secret). One
-//! connection per (host, environment), shared by every terminal and files tab of that host.
+//! answers its prompts (unknown host key, changed host key, missing or refused secret). A host
+//! with jump hosts is reached through them, connected first ([`route`]). One connection per (host, environment), shared by every terminal and files tab of that host.
 //!
 //! Screens call [`connect`], [`disconnect`] and [`status`], and observe [`Connections`].
 //! [`connect`] tells the user about a failure itself; callers only use the result.
@@ -8,6 +8,7 @@
 mod dialogs;
 pub mod prompts;
 mod registry;
+mod route;
 
 use std::pin::pin;
 use std::sync::Arc;
@@ -16,31 +17,34 @@ use carapace_core::error::CommandError;
 use carapace_core::keychain::check_secret;
 use carapace_core::resolve;
 use carapace_core::ssh::{
-    ConnectEvent, ConnectionInfo, Credential, Emit, EndReason, SshError, connection_id,
+    ConnectEvent, ConnectionInfo, Credential, Emit, EndReason, Hop, SshError, connection_id,
 };
 use futures::channel::mpsc;
 use futures::future::LocalBoxFuture;
 use futures::stream::FuturesUnordered;
 use futures::{FutureExt as _, StreamExt as _};
+use gpui_kit::component::Sizable as _;
 use gpui_kit::component::WindowExt as _;
+use gpui_kit::component::button::Button;
 use gpui_kit::component::notification::Notification;
-use gpui_kit::{App, AsyncApp, AsyncWindowContext, Entity, SharedString, Task, Window};
+use gpui_kit::{App, AsyncWindowContext, Entity, SharedString, Task, Window};
 
 use crate::backend::BackendExt;
 use crate::i18n::t;
 use crate::model::AppModel;
 use crate::ui::DotStatus;
-use dialogs::{ChangedKey, SecretAsk};
-use prompts::Next;
-use registry::SharedFlow;
+use dialogs::{ChangedKey, CloseOnDrop, SecretAsk};
+use prompts::{HopContext, Next};
+use route::{Failure, LegResult};
 
 pub use dialogs::{HostKeyQuestion, ask_test_host_key, ask_test_secret};
-pub use registry::{ConnState, ConnectionStatus, Connections, init};
+pub use registry::{ConnState, ConnectionStatus, Connections, init, jump_ended_text};
+pub use route::name_list;
 
 /// Connects `host_id` under `environment_id` (none: no environment), or returns the open
 /// connection. Prompts the user when the core asks. A prompt the user closes ends with
 /// `cancelled`. A connect already under way for the same connection is joined, not repeated.
-/// The flow stops once every caller dropped its task.
+/// The flow stops once every caller dropped its task, or on [`cancel`].
 pub fn connect(
     host_id: String,
     environment_id: Option<String>,
@@ -49,91 +53,21 @@ pub fn connect(
 ) -> Task<Result<ConnectionInfo, CommandError>> {
     let connections = Connections::global(cx);
     let id = connection_id(&host_id, environment_id.as_deref());
+    if let Some(c) = &connections {
+        c.update(cx, |c, _| c.asked_for(&id));
+    }
     if let Some(flow) = connections.as_ref().and_then(|c| c.read(cx).running(&id)) {
         return cx.spawn(async move |_| flow.await);
     }
-    // Rows the user stops after this point are not started at connect.
-    let began = std::time::Instant::now();
-    let started = connections.clone().map(|c| {
-        let token = c.update(cx, |c, cx| c.begin(&host_id, environment_id.as_deref(), cx));
-        (c, token)
-    });
-    let mut unfinished = Unfinished {
-        connect: started.clone().map(|(c, token)| (c, id.clone(), token)),
-        cx: cx.to_async(),
-    };
-    let tracked = id.clone();
-    let task = window.spawn(cx, async move |cx| {
-        let flow = Flow {
-            host_id,
-            environment_id,
-            connection_id: id,
-            connections,
-        };
-        let result = flow.run(cx).await;
-        // Only a connection this flow opened starts its tunnels: one already open has them.
-        // Callers that join a running flow share its result and never start them again.
-        let fresh = matches!(result, Ok((_, true)));
-        let result = result.map(|(info, _)| info);
-        unfinished.end(final_state(&result), cx);
-        if let Ok(info) = &result {
-            // Changes saved while the host was unreachable go up now.
-            let conn = info.connection_id.clone();
-            let _ = cx.update(|_, cx| {
-                let edits = cx.backend().edits.clone();
-                drop(
-                    cx.backend()
-                        .spawn(async move { edits.connection_up(&conn).await }),
-                );
-            });
-            if fresh {
-                let info = info.clone();
-                let _ = cx.update(|_, cx| crate::tunnels::start_at_connect(&info, began, cx));
-            }
-        }
-        result
-    });
-    let flow: SharedFlow = task.boxed_local().shared();
-    if let Some((c, token)) = started {
-        c.update(cx, |c, _| c.track(tracked, token, &flow));
-    }
-    cx.spawn(async move |_| flow.await)
+    route::start(host_id, environment_id, connections, window, cx)
 }
 
-/// The state a connect leaves: idle when the user closed one of its prompts.
-fn final_state(result: &Result<ConnectionInfo, CommandError>) -> ConnState {
-    match result {
-        Ok(_) => ConnState::Connected,
-        Err(err) if err.code == cancelled().code => ConnState::Idle,
-        Err(_) => ConnState::Failed,
-    }
-}
-
-/// A connect that has not ended yet. Dropped unended (every caller dropped its task while a
-/// prompt was open), it puts the connection back to idle so no screen keeps showing it busy.
-struct Unfinished {
-    connect: Option<(Entity<Connections>, String, u64)>,
-    cx: AsyncApp,
-}
-
-impl Unfinished {
-    fn end(&mut self, state: ConnState, cx: &mut AsyncWindowContext) {
-        if let Some((connections, id, token)) = self.connect.take() {
-            connections.update(cx, |c, cx| c.finish(&id, token, state, cx));
-        }
-    }
-}
-
-impl Drop for Unfinished {
-    fn drop(&mut self) {
-        // The drop may run inside an update of the app: the reset waits for the next turn.
-        if let Some((connections, id, token)) = self.connect.take() {
-            self.cx
-                .spawn(async move |cx| {
-                    connections.update(cx, |c, cx| c.finish(&id, token, ConnState::Idle, cx));
-                })
-                .detach();
-        }
+/// Stops the connect of `host_id` under way: its prompts close, and so do the jump hosts it
+/// opened that nothing else needs. Nothing is notified, the user asked for it.
+pub fn cancel(host_id: &str, environment_id: Option<&str>, cx: &mut App) {
+    let id = connection_id(host_id, environment_id);
+    if let Some(c) = Connections::global(cx) {
+        c.update(cx, |c, _| c.cancel(&id));
     }
 }
 
@@ -158,24 +92,46 @@ pub fn disconnect(
         if result.is_ok()
             && let Some(c) = connections
         {
-            c.update(cx, |c, cx| {
-                c.update_registry(cx, |r| r.ended(&id, EndReason::User))
-            });
+            c.update(cx, |c, cx| c.ended(&id, EndReason::User, None, cx));
         }
         result
     })
 }
 
-/// [`disconnect`], telling the user when it fails.
+/// [`disconnect`], telling the user when it fails. Asks first when other hosts are connected
+/// through this one.
 pub fn disconnect_notifying(
     host_id: &str,
     environment_id: Option<&str>,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let task = disconnect(host_id, environment_id, cx);
+    let host_id = host_id.to_owned();
+    let environment_id = environment_id.map(str::to_owned);
+    let id = connection_id(&host_id, environment_id.as_deref());
+    let ssh = cx.backend().ssh.clone();
+    let behind = cx.backend().spawn(async move { ssh.behind(&id).await });
     window
         .spawn(cx, async move |cx| {
+            let behind = behind.await.unwrap_or_default();
+            if !behind.is_empty() {
+                let asked = cx.update(|window, cx| {
+                    let model = AppModel::global(cx);
+                    let model = model.read(cx);
+                    let name = |id: &str| model.host(id).map(|h| h.name.clone());
+                    let jump = name(&host_id).unwrap_or_default();
+                    let names = behind.iter().filter_map(|c| name(&c.host_id)).collect();
+                    dialogs::confirm_disconnect(jump, names, window, cx)
+                });
+                let Ok(pending) = asked else { return };
+                if pending.answer.await != Ok(true) {
+                    return;
+                }
+            }
+            let Ok(task) = cx.update(|_, cx| disconnect(&host_id, environment_id.as_deref(), cx))
+            else {
+                return;
+            };
             if let Err(err) = task.await {
                 let _ = cx.update(|window, cx| {
                     notify_error(
@@ -199,6 +155,29 @@ pub fn connection_status(host_id: &str, cx: &App) -> ConnectionStatus {
     }
 }
 
+/// "Connecting to bastion (1 of 3)" while the route of `host_id` is being connected; `None` for a
+/// host without jump hosts.
+pub fn progress(host_id: &str, environment_id: Option<&str>, cx: &App) -> Option<SharedString> {
+    let connections = Connections::global(cx)?.read(cx);
+    connections.registry.progress(host_id, environment_id)
+}
+
+/// The jump host whose end took the connection of `host_id` with it, by name.
+pub fn lost_jump(host_id: &str, environment_id: Option<&str>, cx: &App) -> Option<String> {
+    let id = connection_id(host_id, environment_id);
+    let entry = Connections::global(cx)?.read(cx).registry.get(&id)?;
+    registry::host_name(entry.jump.as_deref()?, cx)
+}
+
+/// The Cancel button of a screen waiting for the connection of `host_id`.
+pub fn cancel_button(host_id: &str, environment_id: Option<&str>) -> Button {
+    let (host_id, environment_id) = (host_id.to_owned(), environment_id.map(str::to_owned));
+    Button::new("connect-cancel")
+        .small()
+        .label(t("jumpHost.cancel", "Cancel"))
+        .on_click(move |_, _, cx| cancel(&host_id, environment_id.as_deref(), cx))
+}
+
 /// The state shown for a host's connection (the dot in the sidebar and on its tabs).
 #[allow(dead_code, reason = "called by the terminal and files tabs")]
 pub fn status(host_id: &str, cx: &App) -> DotStatus {
@@ -216,11 +195,16 @@ fn notify_error(err: &CommandError, title: SharedString, window: &mut Window, cx
     );
 }
 
+/// The connect of one host, with its jump hosts already up.
 struct Flow {
     host_id: String,
     environment_id: Option<String>,
     connection_id: String,
     connections: Option<Entity<Connections>>,
+    /// Its place in the route it is connected for; `None` for a direct connection.
+    hop: Option<HopContext>,
+    /// The jump hosts connected for it. A host edited since to take another route is refused.
+    route: Option<Vec<Hop>>,
 }
 
 /// One connect call: what it returned and, when it failed on a changed host key, that key.
@@ -258,10 +242,7 @@ impl Flow {
         }
     }
 
-    async fn run(
-        &self,
-        cx: &mut AsyncWindowContext,
-    ) -> Result<(ConnectionInfo, bool), CommandError> {
+    async fn run(&self, cx: &mut AsyncWindowContext) -> LegResult {
         let mut asking: Option<SecretAsk> = None;
         let result = self.run_asking(&mut asking, cx).await;
         if let Some(ask) = asking {
@@ -276,7 +257,7 @@ impl Flow {
         &self,
         asking: &mut Option<SecretAsk>,
         cx: &mut AsyncWindowContext,
-    ) -> Result<(ConnectionInfo, bool), CommandError> {
+    ) -> LegResult {
         let mut credential: Option<Credential> = None;
         loop {
             let Attempt { result, changed } = self.attempt(credential.take(), cx).await?;
@@ -303,11 +284,11 @@ impl Flow {
             match next {
                 Next::ConfirmReplace => {
                     let Some(changed) = changed else {
-                        return Err(err);
+                        return Err(err.into());
                     };
                     self.set_state(ConnState::AwaitingHostKey, cx);
                     if !self.replace_key(changed, cx).await? {
-                        return Err(err);
+                        return Err(Failure::quiet(err));
                     }
                     self.set_state(ConnState::Connecting, cx);
                 }
@@ -322,7 +303,13 @@ impl Flow {
                             let subject = self.subject(prompt.kind, cx).await?;
                             let opened = cx
                                 .update(|window, cx| {
-                                    dialogs::ask_secret(prompt, subject, window, cx)
+                                    dialogs::ask_secret(
+                                        prompt,
+                                        subject,
+                                        self.hop.as_ref(),
+                                        window,
+                                        cx,
+                                    )
                                 })
                                 .map_err(|_| cancelled())?;
                             asking.insert(opened)
@@ -333,13 +320,10 @@ impl Flow {
                             self.set_state(ConnState::Connecting, cx);
                             credential = Some(typed);
                         }
-                        None => return Err(cancelled()),
+                        None => return Err(cancelled().into()),
                     }
                 }
-                Next::Notify => {
-                    let _ = cx.update(|window, cx| self.notify(&err, window, cx));
-                    return Err(err);
-                }
+                Next::Notify => return Err(err.into()),
             }
         }
     }
@@ -356,6 +340,9 @@ impl Flow {
         });
         let host_id = self.host_id.clone();
         let environment_id = self.environment_id.clone();
+        let route = self.route.clone();
+        // Dropped with this attempt (cancelled, or nobody waits any more): the core stops too.
+        let (_connecting, cancel) = tokio::sync::oneshot::channel();
         let (run, ssh) = cx
             .update(|_, cx| {
                 let backend = cx.backend();
@@ -368,10 +355,13 @@ impl Flow {
                     }
                     let env = environment_id.as_deref();
                     let target = resolve::target(&store, &host_id, env)?;
+                    if route.is_some_and(|r| r != target.route) {
+                        return Err(SshError::HostChanged.into());
+                    }
                     let current =
                         || resolve::target(&store, &host_id, env).is_ok_and(|now| now == target);
                     let connected = core
-                        .connect_timed(&target, credential, &current, emit)
+                        .connect_timed(&target, credential, &current, cancel, emit)
                         .await?;
                     Ok::<_, CommandError>((connected.info, connected.opened.is_some()))
                 });
@@ -382,7 +372,8 @@ impl Flow {
         let mut run = pin!(run.fuse());
         let mut answers: FuturesUnordered<LocalBoxFuture<'static, (String, bool)>> =
             FuturesUnordered::new();
-        let mut open = Vec::new();
+        // Closed with the attempt: a prompt the core stopped waiting for has nothing to answer.
+        let mut open: Vec<CloseOnDrop> = Vec::new();
         let mut changed = None;
         let result = loop {
             futures::select_biased! {
@@ -398,9 +389,9 @@ impl Flow {
                     ConnectEvent::HostKeyPrompt { request_id, hostname, port, algorithm, fingerprint, .. } => {
                         self.set_state(ConnState::AwaitingHostKey, cx);
                         let question = HostKeyQuestion { hostname, port, algorithm, fingerprint };
-                        match cx.update(|window, cx| dialogs::ask_host_key(question, window, cx)) {
+                        match cx.update(|window, cx| dialogs::ask_host_key(question, self.hop.as_ref(), window, cx)) {
                             Ok(pending) => {
-                                open.push(pending.dialog);
+                                open.push(pending.close);
                                 answers.push(
                                     async move { (request_id, pending.answer.await == Ok(true)) }
                                         .boxed_local(),
@@ -416,12 +407,6 @@ impl Flow {
                 result = run => break result.unwrap_or_else(|| Err(cancelled())),
             }
         };
-        // A prompt the core stopped waiting for has nothing left to answer.
-        let _ = cx.update(|window, cx| {
-            for id in open {
-                window.close_dialog_by_id(id, cx);
-            }
-        });
         while let Ok(event) = events.try_recv() {
             changed = changed_key(event).or(changed);
         }
@@ -436,7 +421,7 @@ impl Flow {
     ) -> Result<bool, CommandError> {
         let fingerprint = changed.fingerprint.clone();
         let pending = cx
-            .update(|window, cx| dialogs::confirm_replace(changed, window, cx))
+            .update(|window, cx| dialogs::confirm_replace(changed, self.hop.as_ref(), window, cx))
             .map_err(|_| cancelled())?;
         if pending.answer.await != Ok(true) {
             return Ok(false);
@@ -493,27 +478,9 @@ impl Flow {
         })
         .map_err(|_| cancelled())
     }
-
-    fn notify(&self, err: &CommandError, window: &mut Window, cx: &mut App) {
-        if let Some(names) = prompts::missing_names(err) {
-            let model = AppModel::global(cx);
-            let model = model.read(cx);
-            let environment = self.environment_id.as_deref().and_then(|env| {
-                let project = model.host(&self.host_id)?.project_id.as_deref()?;
-                Some(model.project(project)?.environment(env)?.name.clone())
-            });
-            let (title, body) = prompts::missing_text(&names, environment.as_deref());
-            window.push_notification(Notification::error(body).title(title).autohide(false), cx);
-            return;
-        }
-        let title = if err.code == "missing_variables" {
-            t("hostConnection.missingVariables", "Missing variables")
-        } else {
-            t("hostConnection.connectionFailed", "Connection failed")
-        };
-        notify_error(err, title, window, cx);
-    }
 }
 
+#[cfg(test)]
+mod route_tests;
 #[cfg(test)]
 mod tests;

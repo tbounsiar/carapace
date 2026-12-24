@@ -122,6 +122,14 @@ impl Running {
             .count()
     }
 
+    fn listens(&self, connection_id: &str, tunnel_id: &str) -> bool {
+        self.statuses.iter().any(|s| {
+            s.connection_id == connection_id
+                && s.tunnel_id == tunnel_id
+                && s.state == State::Listening
+        })
+    }
+
     /// Listening tunnels of `host_id` on connections other than `except`: (connection id, count),
     /// sorted by connection id.
     pub fn elsewhere(&self, host_id: &str, except: &str) -> Vec<(String, usize)> {
@@ -315,6 +323,22 @@ pub fn stop_on(host_id: String, connection: String, cx: &mut App) {
             .stop_where(move |c, h, _| c == connection && h == host_id)
             .await
     }));
+}
+
+/// The host's "start at connect" tunnels listening on `connection`.
+pub fn at_connect_listening(connection: &str, host_id: &str, cx: &App) -> usize {
+    let Some(running) = Running::global(cx) else {
+        return 0;
+    };
+    let model = AppModel::global(cx);
+    let Some(host) = model.read(cx).host(host_id) else {
+        return 0;
+    };
+    let running = running.read(cx);
+    host.tunnels
+        .iter()
+        .filter(|t| t.start_at_connect && running.listens(connection, &t.id))
+        .count()
 }
 
 /// After a connection the user opened: starts the host's "start at connect" tunnels on it.

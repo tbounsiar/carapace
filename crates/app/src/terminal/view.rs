@@ -78,6 +78,10 @@ pub struct TerminalView {
     pub(super) focus: FocusHandle,
     pub(super) emulator: Emulator,
     phase: Phase,
+    /// The environment of the last connect.
+    environment: Option<String>,
+    /// The jump host whose end closed the connection, by name.
+    lost_jump: Option<String>,
     /// A shell ran in this tab once: its scrollback stays and a new one is a reopen.
     started: bool,
     terminals: Arc<TerminalManager>,
@@ -107,12 +111,18 @@ impl TerminalView {
         terminals: Arc<TerminalManager>,
         cx: &mut Context<Self>,
     ) -> Self {
+        if let Some(connections) = crate::connect::Connections::global(cx) {
+            cx.observe(&connections, |view, _, cx| view.follow_connection(cx))
+                .detach();
+        }
         Self {
             host_id,
             number,
             focus: cx.focus_handle(),
             emulator: Emulator::new(GridSize::default()),
             phase: Phase::Connecting,
+            environment: None,
+            lost_jump: None,
             started: false,
             terminals,
             run: Task::ready(()),
@@ -129,6 +139,19 @@ impl TerminalView {
             font_size: None,
             #[cfg(test)]
             sent: Vec::new(),
+        }
+    }
+
+    fn follow_connection(&mut self, cx: &mut Context<Self>) {
+        match self.phase {
+            Phase::Connecting => cx.notify(),
+            // Kept: the next connect of the host, from any screen, clears it there.
+            Phase::Ended(CloseReason::ConnectionLost) if self.lost_jump.is_none() => {
+                self.lost_jump =
+                    crate::connect::lost_jump(&self.host_id, self.environment.as_deref(), cx);
+                cx.notify();
+            }
+            _ => {}
         }
     }
 
@@ -164,10 +187,12 @@ impl TerminalView {
             self.emulator.advance(b"\r\n");
         }
         self.phase = Phase::Connecting;
+        self.lost_jump = None;
         self.start_blink(window, cx);
         let environment = AppModel::global(cx)
             .read(cx)
             .active_environment(&self.host_id);
+        self.environment = environment.clone();
         let connect = crate::connect::connect(self.host_id.clone(), environment, window, cx);
         let terminals = self.terminals.clone();
         let ssh = cx.backend().ssh.clone();
@@ -283,6 +308,7 @@ impl TerminalView {
                 TerminalEvent::Exit { .. } => {}
                 TerminalEvent::Closed { reason } => {
                     self.phase = Phase::Ended(reason);
+                    self.follow_connection(cx);
                     self.marked = None;
                     self.reported_button = None;
                 }
@@ -687,7 +713,14 @@ impl TerminalView {
             return None;
         }
         let state = match &self.phase {
-            Phase::Connecting => EmptyState::new(t("workspace.status.connecting", "Connecting…")),
+            Phase::Connecting => {
+                let environment = self.environment.as_deref();
+                let word = crate::connect::progress(&self.host_id, environment, cx)
+                    .unwrap_or_else(|| t("workspace.status.connecting", "Connecting…"));
+                EmptyState::new(word)
+                    .announced()
+                    .child(crate::connect::cancel_button(&self.host_id, environment))
+            }
             Phase::Failed(message) => {
                 EmptyState::new(t("common.connection.error", "Connection failed"))
                     .description(message.clone())
@@ -782,7 +815,9 @@ impl TerminalView {
         };
         let theme = cx.theme();
         let lost = *reason == CloseReason::ConnectionLost;
-        let text = if lost {
+        let text = if let Some(jump) = self.lost_jump.as_deref().filter(|_| lost) {
+            crate::connect::jump_ended_text(jump)
+        } else if lost {
             t("terminal.panel.lost", "Connection lost.")
         } else {
             let reason = match reason {

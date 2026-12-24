@@ -1,5 +1,6 @@
 {
   "hostname": "无法将主机名传给 ssh",
+  "jumpHost": "不适用于使用跳板机的主机。请使用“新建终端”。",
   "keyPath": "私钥路径必须是绝对路径或以 ~/ 开头",
   "noSsh": "未找到 ssh 客户端；请安装 OpenSSH",
   "noTerminalLinux": "未找到受支持的终端：请安装 gnome-terminal、konsole 或 xterm，或将 $TERMINAL 设为其中之一",

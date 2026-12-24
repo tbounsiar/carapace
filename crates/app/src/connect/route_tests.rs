@@ -1,0 +1,368 @@
+//! Connects through jump hosts, from the click to real SSH servers in this process.
+
+use std::time::Duration;
+
+use carapace_core::config::HostInput;
+use carapace_core::config::model::AuthMethod;
+use carapace_core::error::CommandError;
+use carapace_core::resolve;
+use carapace_core::secrets::{MemoryBackend, SecretKind};
+use carapace_core::ssh::ConnectionInfo;
+use carapace_core::ssh::test_server::{
+    SERVER_PASSWORD, TestServer, isolated_manager_with, start_server, trust_in,
+};
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, Task, TestAppContext};
+
+use super::registry::init_for_tests;
+use super::tests::window;
+use super::{Connections, DotStatus};
+use crate::backend::{Backend, BackendExt as _, NoLauncher};
+use crate::model::AppModel;
+
+struct Chain {
+    window: AnyWindowHandle,
+    connections: Entity<Connections>,
+    servers: Vec<TestServer>,
+    /// Each host is reached through the one before it.
+    hosts: Vec<String>,
+    _dirs: [tempfile::TempDir; 2],
+}
+
+type Connect = Task<Result<ConnectionInfo, CommandError>>;
+
+impl Chain {
+    fn new(cx: &mut TestAppContext, seed: u8, names: &[&str]) -> Self {
+        cx.executor().allow_parking();
+        let runtime = Backend::test_runtime();
+        let servers: Vec<TestServer> = (0..names.len() as u8)
+            .map(|i| runtime.block_on(start_server(seed + i)))
+            .collect();
+        let (home, keys) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        for server in &servers {
+            trust_in(keys.path(), server);
+        }
+        let (secrets, _) = MemoryBackend::store();
+        let guard = runtime.enter();
+        let manager = isolated_manager_with(keys.path(), secrets.clone());
+        drop(guard);
+        let backend = Backend::for_tests_with(
+            home.path().to_path_buf(),
+            runtime,
+            secrets,
+            manager,
+            std::sync::Arc::new(NoLauncher),
+        );
+        let mut hosts: Vec<String> = Vec::new();
+        for (name, server) in names.iter().zip(&servers) {
+            let host = backend.store.create_host(
+                None,
+                None,
+                &HostInput {
+                    name: (*name).into(),
+                    hostname: "127.0.0.1".into(),
+                    port: server.port.to_string(),
+                    username: "me".into(),
+                    auth: AuthMethod::Password { password: None },
+                    jump_host_id: hosts.last().cloned(),
+                },
+            );
+            hosts.push(host.unwrap().id);
+        }
+        let window = window(cx);
+        let connections = cx.update(|cx| {
+            cx.set_global(backend);
+            crate::model::init(cx);
+            crate::tunnels::init_for_tests(cx);
+            let connections = init_for_tests(cx);
+            connections.update(cx, |c, cx| c.follow_ends(cx));
+            connections
+        });
+        let chain = Self {
+            window,
+            connections,
+            servers,
+            hosts,
+            _dirs: [home, keys],
+        };
+        let last = chain.hosts.last().unwrap().clone();
+        poll(cx, "the model", |cx| {
+            cx.read(|cx| AppModel::global(cx).read(cx).host(&last).is_some())
+        });
+        chain
+    }
+
+    /// Saves the right password of a host, so that it connects without a prompt.
+    fn save_password(&self, i: usize, cx: &mut TestAppContext) {
+        cx.read(|cx| {
+            let target = resolve::target(&cx.backend().store, &self.hosts[i], None).unwrap();
+            let kind = SecretKind::Password;
+            cx.backend()
+                .secrets
+                .set_saved(
+                    target.saved.as_ref().unwrap(),
+                    kind,
+                    &target.bound_to(kind),
+                    &SERVER_PASSWORD.into(),
+                )
+                .unwrap();
+        });
+    }
+
+    fn connect(&self, i: usize, cx: &mut TestAppContext) -> Connect {
+        let id = self.hosts[i].clone();
+        cx.update_window(self.window, |_, w, cx| super::connect(id, None, w, cx))
+            .unwrap()
+    }
+
+    fn cancel(&self, i: usize, cx: &mut TestAppContext) {
+        cx.update(|cx| super::cancel(&self.hosts[i], None, cx));
+    }
+
+    fn shows(&self, id: &'static str, cx: &mut TestAppContext) -> bool {
+        cx.update_window(self.window, |_, w, cx| {
+            w.render_frame(cx);
+            w.try_find(id).is_some()
+        })
+        .unwrap()
+    }
+
+    fn wait_for(&self, id: &'static str, cx: &mut TestAppContext) {
+        poll(cx, id, |cx| self.shows(id, cx));
+    }
+
+    fn click(&self, id: &'static str, cx: &mut TestAppContext) {
+        cx.update_window(self.window, |_, w, cx| {
+            w.render_frame(cx);
+            w.click(id, cx)
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+
+    /// Answers the password prompt that is open.
+    fn type_password(&self, cx: &mut TestAppContext) {
+        self.wait_for("credential-submit", cx);
+        cx.update_window(self.window, |_, w, cx| {
+            w.input(SERVER_PASSWORD, cx);
+            w.press("enter", cx);
+        })
+        .unwrap();
+    }
+
+    fn dot(&self, i: usize, cx: &mut TestAppContext) -> DotStatus {
+        cx.read(|cx| {
+            let c = self.connections.read(cx);
+            c.registry.status(&self.hosts[i], None).dot
+        })
+    }
+
+    fn word(&self, i: usize, cx: &mut TestAppContext) -> String {
+        cx.read(|cx| {
+            let c = self.connections.read(cx);
+            c.registry.status(&self.hosts[i], None).word.to_string()
+        })
+    }
+
+    fn sessions(&self) -> Vec<usize> {
+        self.servers.iter().map(|s| s.open_sessions()).collect()
+    }
+}
+
+fn poll(cx: &mut TestAppContext, what: &str, done: impl Fn(&mut TestAppContext) -> bool) {
+    for _ in 0..800 {
+        cx.run_until_parked();
+        if done(cx) {
+            return;
+        }
+        // Timers of the app (retries, dialog closing) run on the test clock.
+        cx.executor().advance_clock(Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("never happened: {what}");
+}
+
+fn finish(task: Connect, cx: &mut TestAppContext) -> Result<ConnectionInfo, CommandError> {
+    let done = cx.spawn(async move |_| task.await);
+    poll(cx, "the end of the connect", |_| done.is_ready());
+    cx.foreground_executor().block_test(done)
+}
+
+#[gpui_kit::test]
+fn each_hop_is_named_and_asked_for_in_order(cx: &mut TestAppContext) {
+    let c = Chain::new(cx, 100, &["bastion", "gw", "db"]);
+    let connect = c.connect(2, cx);
+    c.wait_for("credential-submit", cx);
+    assert!(c.word(2, cx).contains("bastion (1 of 3)"));
+    // Nothing is opened to a hop before its turn.
+    assert!(c.servers[0].forwards().is_empty());
+    c.type_password(cx);
+    poll(cx, "the second hop", |cx| {
+        c.word(2, cx).contains("gw (2 of 3)")
+    });
+    c.type_password(cx);
+    poll(cx, "the host", |cx| c.word(2, cx).contains("db (3 of 3)"));
+    c.type_password(cx);
+    assert_eq!(finish(connect, cx).unwrap().host_id, c.hosts[2]);
+    for i in 0..3 {
+        assert_eq!(c.dot(i, cx), DotStatus::Connected);
+        assert_eq!(c.servers[i].passwords(), [SERVER_PASSWORD]);
+    }
+    assert_eq!(c.servers[2].open_sessions(), 1);
+}
+
+#[gpui_kit::test]
+fn two_hosts_through_one_closed_jump_host_ask_for_it_once(cx: &mut TestAppContext) {
+    let c = Chain::new(cx, 104, &["bastion", "gw", "db"]);
+    c.save_password(1, cx);
+    c.save_password(2, cx);
+    let (first, second) = (c.connect(1, cx), c.connect(2, cx));
+    c.type_password(cx);
+    finish(first, cx).unwrap();
+    finish(second, cx).unwrap();
+    assert_eq!(c.servers[0].passwords(), [SERVER_PASSWORD]);
+    assert_eq!(c.sessions(), [1, 1, 1]);
+}
+
+#[gpui_kit::test]
+fn cancelling_closes_the_jump_hosts_it_opened(cx: &mut TestAppContext) {
+    let c = Chain::new(cx, 108, &["bastion", "gw", "db"]);
+    // During the first prompt.
+    let connect = c.connect(2, cx);
+    c.wait_for("credential-submit", cx);
+    c.cancel(2, cx);
+    assert_eq!(finish(connect, cx).unwrap_err().code, "cancelled");
+    poll(cx, "no prompt left", |cx| !c.shows("dialog", cx));
+
+    // During the prompt of the second hop, with the first one up.
+    c.save_password(0, cx);
+    let connect = c.connect(2, cx);
+    c.wait_for("credential-submit", cx);
+    assert_eq!(c.dot(0, cx), DotStatus::Connected);
+    c.cancel(2, cx);
+    finish(connect, cx).unwrap_err();
+    poll(cx, "no connection left", |_| c.sessions() == [0, 0, 0]);
+    poll(cx, "every host idle", |cx| {
+        (0..3).all(|i| c.dot(i, cx) == DotStatus::Idle)
+    });
+}
+
+#[gpui_kit::test]
+fn cancelling_keeps_a_jump_host_the_user_opened(cx: &mut TestAppContext) {
+    let c = Chain::new(cx, 112, &["bastion", "db"]);
+    c.save_password(0, cx);
+    let bastion = c.connect(0, cx);
+    finish(bastion, cx).unwrap();
+    let connect = c.connect(1, cx);
+    c.wait_for("credential-submit", cx);
+    c.cancel(1, cx);
+    finish(connect, cx).unwrap_err();
+    for _ in 0..20 {
+        cx.executor().advance_clock(Duration::from_millis(50));
+        cx.run_until_parked();
+    }
+    assert_eq!(c.dot(0, cx), DotStatus::Connected);
+}
+
+#[gpui_kit::test]
+fn closing_a_prompt_cancels_the_whole_connect(cx: &mut TestAppContext) {
+    let c = Chain::new(cx, 116, &["bastion", "db"]);
+    c.save_password(0, cx);
+    let connect = c.connect(1, cx);
+    c.wait_for("credential-cancel", cx);
+    c.click("credential-cancel", cx);
+    assert_eq!(finish(connect, cx).unwrap_err().code, "cancelled");
+    poll(cx, "no connection left", |_| c.sessions() == [0, 0]);
+}
+
+#[gpui_kit::test]
+fn a_failure_names_its_hop_and_keeps_the_ones_before(cx: &mut TestAppContext) {
+    let c = Chain::new(cx, 120, &["bastion", "db"]);
+    let refused = carapace_core::ssh::test_server::prohibited();
+    c.servers[0].refuse_forwarding(Some(refused));
+    c.save_password(1, cx);
+    let connect = c.connect(1, cx);
+    c.type_password(cx);
+    let err = finish(connect, cx).unwrap_err();
+    assert_eq!(err.code, "jump_prohibited");
+    let text = crate::i18n::error_text(&err);
+    assert!(text.starts_with("Stopped at db (2 of 2): "), "{text}");
+    assert_eq!(c.dot(0, cx), DotStatus::Connected);
+
+    // The retry does not ask for the first hop again.
+    c.servers[0].refuse_forwarding(None);
+    let retry = c.connect(1, cx);
+    finish(retry, cx).unwrap();
+    assert_eq!(c.servers[0].passwords(), [SERVER_PASSWORD]);
+}
+
+#[gpui_kit::test]
+fn losing_a_jump_host_is_told_once_and_named(cx: &mut TestAppContext) {
+    let c = Chain::new(cx, 124, &["bastion", "gw", "db"]);
+    (0..3).for_each(|i| c.save_password(i, cx));
+    let connect = c.connect(2, cx);
+    finish(connect, cx).unwrap();
+    cx.read(|cx| cx.backend().block_on_for_tests(c.servers[0].drop_clients()));
+    poll(cx, "every host lost", |cx| {
+        (0..3).all(|i| c.dot(i, cx) == DotStatus::Lost)
+    });
+    for i in [1, 2] {
+        let jump = cx.read(|cx| super::lost_jump(&c.hosts[i], None, cx));
+        assert_eq!(jump.as_deref(), Some("bastion"));
+    }
+    assert_eq!(cx.read(|cx| c.connections.read(cx).told_for_tests()), 1);
+    // The whole route opens again.
+    let again = c.connect(2, cx);
+    finish(again, cx).unwrap();
+    assert_eq!(c.dot(0, cx), DotStatus::Connected);
+}
+
+#[gpui_kit::test]
+fn disconnecting_a_jump_host_in_use_asks_first(cx: &mut TestAppContext) {
+    let c = Chain::new(cx, 128, &["bastion", "db"]);
+    (0..2).for_each(|i| c.save_password(i, cx));
+    let connect = c.connect(1, cx);
+    finish(connect, cx).unwrap();
+    let ask = |cx: &mut TestAppContext, i: usize| {
+        cx.update_window(c.window, |_, w, cx| {
+            super::disconnect_notifying(&c.hosts[i], None, w, cx)
+        })
+        .unwrap();
+    };
+    ask(cx, 0);
+    c.wait_for("jump-disconnect-confirm", cx);
+    // Enter is Cancel.
+    cx.update_window(c.window, |_, w, cx| {
+        assert_eq!(w.find("jump-disconnect-cancel").focused(), Some(true));
+        w.press("enter", cx)
+    })
+    .unwrap();
+    poll(cx, "the question closed", |cx| !c.shows("dialog", cx));
+    assert_eq!(c.sessions(), [1, 1]);
+
+    ask(cx, 0);
+    c.wait_for("jump-disconnect-confirm", cx);
+    c.click("jump-disconnect-confirm", cx);
+    poll(cx, "both closed", |_| c.sessions() == [0, 0]);
+    poll(cx, "both idle", |cx| {
+        (0..2).all(|i| c.dot(i, cx) == DotStatus::Idle)
+    });
+
+    // Without a host behind it, nothing is asked.
+    let connect = c.connect(0, cx);
+    finish(connect, cx).unwrap();
+    ask(cx, 0);
+    poll(cx, "closed at once", |_| c.sessions() == [0, 0]);
+    assert!(!c.shows("dialog", cx));
+}
+
+#[gpui_kit::test]
+fn a_missing_jump_host_never_connects_directly(cx: &mut TestAppContext) {
+    let c = Chain::new(cx, 132, &["bastion", "db"]);
+    (0..2).for_each(|i| c.save_password(i, cx));
+    cx.read(|cx| cx.backend().store.delete_host(&c.hosts[0]))
+        .unwrap();
+    let connect = c.connect(1, cx);
+    assert_eq!(finish(connect, cx).unwrap_err().code, "jump_missing");
+    assert_eq!(c.servers[1].accepted(), 0);
+}

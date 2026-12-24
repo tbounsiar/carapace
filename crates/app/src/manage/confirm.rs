@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use carapace_core::config::Node;
+use carapace_core::config::{Node, jump};
 use carapace_core::edit;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::ButtonVariant;
@@ -107,7 +107,33 @@ fn taken_along(ids: &HashSet<String>, cx: &App) -> String {
     let mut lines = crate::tunnels::delete_line(ids, cx);
     lines.push_str(&tab_line(ids, cx));
     lines.push_str(&edited_line(ids, cx));
+    lines.push_str(&jump_line(ids, cx));
     lines
+}
+
+/// The hosts that stay and use one of these as jump host.
+fn jump_line(ids: &HashSet<String>, cx: &App) -> String {
+    let removed: Vec<String> = ids.iter().cloned().collect();
+    let model = AppModel::global(cx).read(cx);
+    let users = match &model.config {
+        Some(config) => jump::users_of(config, &removed),
+        None => return String::new(),
+    };
+    if users.is_empty() {
+        return String::new();
+    }
+    let names: Vec<String> = users.iter().map(|h| h.name.clone()).collect();
+    format!(
+        " {}",
+        tf(
+            "jumpHost.deleteUsed",
+            "{count, plural, one {# host uses it as jump host and will not connect until you edit it: {names}.} other {# hosts use it as jump host and will not connect until you edit them: {names}.}}",
+            &[
+                ("count", &names.len().to_string()),
+                ("names", &crate::connect::name_list(&names)),
+            ],
+        )
+    )
 }
 
 /// The workspace tabs of these hosts: closed with them.
@@ -383,6 +409,44 @@ mod tests {
             let ids = HashSet::from(["h1".to_owned(), "c1".to_owned()]);
             assert_eq!(taken_along(&ids, cx), " 2 running tunnels will stop.");
             assert_eq!(taken_along(&HashSet::from(["h2".to_owned()]), cx), "");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn deleting_a_jump_host_names_the_hosts_that_stay(cx: &mut gpui_kit::TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = tempfile::tempdir().unwrap();
+        let (backend, _memory) = crate::backend::Backend::for_tests(dir.path().to_path_buf());
+        let host = |name: &str, jump: Option<&str>| {
+            let input = carapace_core::config::HostInput {
+                name: name.into(),
+                hostname: "h".into(),
+                port: "22".into(),
+                username: "u".into(),
+                auth: carapace_core::config::model::AuthMethod::Agent,
+                jump_host_id: jump.map(Into::into),
+            };
+            backend.store.create_host(None, None, &input).unwrap().id
+        };
+        let bastion = host("bastion", None);
+        let gw = host("gw", Some(&bastion));
+        host("db", Some(&gw));
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(backend);
+            crate::model::init(cx);
+        });
+        for _ in 0..200 {
+            cx.run_until_parked();
+            if cx.read(|cx| AppModel::global(cx).read(cx).config.is_some()) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        cx.read(|cx| {
+            let line = |ids: &[&String]| jump_line(&ids.iter().map(|i| (*i).clone()).collect(), cx);
+            assert!(line(&[&bastion]).ends_with("until you edit it: gw."));
+            assert!(line(&[&bastion, &gw]).ends_with("until you edit it: db."));
         });
     }
 }

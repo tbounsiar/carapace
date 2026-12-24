@@ -21,8 +21,8 @@ fn spawn_probe_for(
     let id = test_id.to_owned();
     (
         tokio::spawn(async move {
-            let ticket = manager.start_test(&id)?;
-            manager.probe(ticket, &target, credential, emit).await
+            let mut ticket = manager.start_test(&id)?;
+            manager.probe(&mut ticket, &target, credential, emit).await
         }),
         rx,
     )
@@ -716,12 +716,12 @@ async fn a_cancel_sent_before_the_probe_starts_is_not_lost() {
     let server = start_server(56).await;
     let env = env(server.port, Duration::from_secs(10), key_auth);
     trust_server(&env, &server);
-    let ticket = env.manager.start_test("t1").unwrap();
+    let mut ticket = env.manager.start_test("t1").unwrap();
     env.manager.cancel_test("t1").unwrap();
     let emit: Emit = Arc::new(|_| {});
     assert_eq!(
         env.manager
-            .probe(ticket, &env.target, None, emit)
+            .probe(&mut ticket, &env.target, None, emit)
             .await
             .unwrap_err(),
         SshError::Cancelled

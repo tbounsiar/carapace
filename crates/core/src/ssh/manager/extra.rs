@@ -2,7 +2,7 @@
 //! `MaxSessions` counts every channel), the channel is opened on another connection to the same
 //! host. They belong to the primary connection id and are never listed as connections.
 
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use russh::client::Msg;
@@ -10,9 +10,10 @@ use russh::{Channel, ChannelOpenFailure};
 use tokio::sync::{oneshot, watch};
 use tokio::time::timeout;
 
+use super::super::cut::Cutter;
 use super::{
     Emit, EndSignal, Mode, Opened, Purpose, Session, SessionEnd, SessionRef, SshError, SshManager,
-    load_blocking, mark_ended,
+    hang_up, load_blocking, mark_ended,
 };
 
 const OPEN_TIMEOUT: Duration = Duration::from_secs(15);
@@ -52,6 +53,8 @@ impl ChannelError {
 pub(super) struct Extra {
     handle: Session,
     ended: EndSignal,
+    /// Taken by whoever closes it.
+    cutter: Mutex<Option<Cutter>>,
     /// russh keeps a session running (keepalives) after every `Handle` is dropped, so the
     /// disconnect is always spawned, on the runtime the extra was opened on.
     runtime: tokio::runtime::Handle,
@@ -62,18 +65,22 @@ pub(super) struct Extra {
 impl Drop for Extra {
     fn drop(&mut self) {
         mark_ended(&self.ended, SessionEnd::Disconnected);
-        let handle = self.handle.clone();
-        self.runtime.spawn(async move {
-            let _ = handle
-                .disconnect(russh::Disconnect::ByApplication, "", "en")
-                .await;
-        });
+        if let Some(cutter) = self.take_cutter() {
+            let handle = self.handle.clone();
+            self.runtime
+                .spawn(async move { hang_up(&handle, cutter).await });
+        }
     }
 }
 
 impl Extra {
+    fn take_cutter(&self) -> Option<Cutter> {
+        let mut cutter = self.cutter.lock().unwrap_or_else(|e| e.into_inner());
+        cutter.take()
+    }
+
     fn is_live(&self) -> bool {
-        !self.handle.is_closed() && self.ended.borrow().is_none()
+        !self.handle.is_closed() && !self.ended.is_set()
     }
 }
 
@@ -223,7 +230,7 @@ impl SshManager {
             return Vec::new();
         };
         conn.extras.retain(|w| w.strong_count() > 0);
-        let identity = conn.identity.clone();
+        let (identity, users) = (conn.identity.clone(), conn.users.clone());
         conn.extras
             .iter()
             .filter_map(Weak::upgrade)
@@ -233,6 +240,7 @@ impl SshManager {
                 ended: x.ended.subscribe(),
                 identity: identity.clone(),
                 lease: Some(Lease { _extra: x }),
+                _user: users.clone(),
             })
             .collect()
     }
@@ -279,15 +287,25 @@ impl SshManager {
                 return Err(ChannelError::Connect(e));
             }
         };
+        let carrier = self
+            .carrier_of(&target)
+            .await
+            .map_err(ChannelError::Connect)?;
         let emit: Emit = Arc::new(|_| {});
         let Opened {
             handle,
             ended,
             shared,
             guard: _guard,
-            ..
+            cutter,
         } = self
-            .open(&target, &loaded.credentials, &emit, Mode::Extra)
+            .open(
+                &target,
+                carrier.as_ref(),
+                &loaded.credentials,
+                &emit,
+                Mode::Extra,
+            )
             .await
             .map_err(|e| {
                 log::warn!(
@@ -331,9 +349,7 @@ impl SshManager {
             (failure, _) => {
                 drop(sessions);
                 mark_ended(&ended, SessionEnd::Disconnected);
-                let _ = handle
-                    .disconnect(russh::Disconnect::ByApplication, "", "en")
-                    .await;
+                hang_up(&handle, cutter).await;
                 let failure = failure.unwrap_or(ChannelError::NotConnected);
                 log::warn!(
                     "connection {connection_id}: extra connection dropped before use ({})",
@@ -346,11 +362,13 @@ impl SshManager {
         let extra = Arc::new(Extra {
             handle: Arc::new(handle),
             ended,
+            cutter: Mutex::new(Some(cutter)),
             runtime: tokio::runtime::Handle::current(),
             _alive: alive,
         });
         primary.extras.retain(|w| w.strong_count() > 0);
         primary.extras.push(Arc::downgrade(&extra));
+        let user = primary.users.clone();
         drop(sessions);
         follow_primary(primary_ended, Arc::downgrade(&extra), dropped);
         log::info!("connection {connection_id}: extra connection opened");
@@ -359,6 +377,7 @@ impl SshManager {
             ended: extra.ended.subscribe(),
             identity,
             lease: Some(Lease { _extra: extra }),
+            _user: user,
         })
     }
 }
@@ -378,10 +397,11 @@ fn follow_primary(
         };
         if let Some(extra) = extra.upgrade() {
             mark_ended(&extra.ended, end);
-            let _ = extra
-                .handle
-                .disconnect(russh::Disconnect::ByApplication, "", "en")
-                .await;
+            let (handle, cutter) = (extra.handle.clone(), extra.take_cutter());
+            drop(extra);
+            if let Some(cutter) = cutter {
+                hang_up(&handle, cutter).await;
+            }
         }
     });
 }

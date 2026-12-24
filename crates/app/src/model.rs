@@ -70,6 +70,22 @@ impl AppModel {
         cx.global::<GlobalModel>().0.clone()
     }
 
+    /// The name of a host's jump host: `None` for a direct connection, `Some(None)` when it is
+    /// missing from the host's scope.
+    pub fn jump_of(&self, host: &Host) -> Option<Option<String>> {
+        let id = host.jump_host_id.as_deref()?;
+        Some(
+            self.host(id)
+                .filter(|j| j.project_id == host.project_id)
+                .map(|j| j.name.clone()),
+        )
+    }
+
+    /// `None` before the model exists, as in tests of single views.
+    pub fn try_global(cx: &App) -> Option<Entity<AppModel>> {
+        cx.try_global::<GlobalModel>().map(|g| g.0.clone())
+    }
+
     /// Reads the configuration file again, off the UI thread.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         let store = cx.backend().store.clone();
@@ -241,12 +257,24 @@ pub enum Address {
 }
 
 #[cfg(test)]
+impl AppModel {
+    pub fn for_tests(config: ConfigFile) -> Self {
+        Self {
+            config: Some(config),
+            load_error: None,
+            scope: Scope::Home,
+            load: Task::ready(()),
+            scope_saves: Arc::default(),
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use carapace_core::config::model::AuthMethod;
     use carapace_core::config::{ConfigFile, Host};
-    use gpui_kit::Task;
 
-    use super::{Address, AppModel, Scope};
+    use super::{Address, AppModel};
 
     fn model() -> AppModel {
         let config: ConfigFile = serde_json::from_value(serde_json::json!({
@@ -266,13 +294,7 @@ mod tests {
             }]
         }))
         .unwrap();
-        AppModel {
-            config: Some(config),
-            load_error: None,
-            scope: Scope::Home,
-            load: Task::ready(()),
-            scope_saves: std::sync::Arc::default(),
-        }
+        AppModel::for_tests(config)
     }
 
     fn host(project: Option<&str>, hostname: &str) -> Host {

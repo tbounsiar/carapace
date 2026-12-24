@@ -1,5 +1,6 @@
 {
   "hostname": "der Hostname kann nicht an ssh übergeben werden",
+  "jumpHost": "Für Hosts mit Jump-Host nicht verfügbar. Verwenden Sie „Neues Terminal“.",
   "keyPath": "der Pfad zum privaten Schlüssel muss absolut sein oder mit ~/ beginnen",
   "noSsh": "der ssh-Client wurde nicht gefunden; installieren Sie OpenSSH",
   "noTerminalLinux": "kein unterstütztes Terminal gefunden: installieren Sie gnome-terminal, konsole oder xterm oder setzen Sie $TERMINAL auf eines davon",

@@ -30,5 +30,11 @@
   "timeout": "the connection timed out",
   "userKnownHostsUnreadable": "Could not read ~/.ssh/known_hosts to verify the host key: {kind, select, permission_denied {permission denied} is_a_directory {is a directory} invalid_data {invalid data} other {input/output error}}. Fix or move that file, then retry.",
   "variablePassphraseRefused": "the passphrase from variable {name} does not unlock the private key",
-  "variablePasswordRefused": "the password from variable {name} was refused by the server"
+  "variablePasswordRefused": "the password from variable {name} was refused by the server",
+  "jumpHostMissing": "Not connected: the jump host of {host} is missing. Edit {host} to choose another.",
+  "jumpHostLoop": "Not connected: the route of {host} loops through {jump}.",
+  "jumpHostTooLong": "Not connected: the route of {host} has more than {max} jump hosts.",
+  "jumpProhibited": "{jump} does not allow port forwarding, which a jump host needs.",
+  "jumpUnreachable": "{jump} could not reach {address}.",
+  "jumpEnded": "The connection to {jump} ended."
 }

@@ -12,6 +12,7 @@ pub mod environments;
 pub mod form_dialog;
 pub mod host_editor;
 mod host_test;
+mod jump_field;
 pub(crate) mod location;
 mod move_dialog;
 pub(crate) mod name_dialog;
@@ -21,7 +22,7 @@ pub mod variables;
 
 use std::future::Future;
 
-use carapace_core::config::Node;
+use carapace_core::config::{Node, jump};
 use carapace_core::edit;
 use carapace_core::error::CommandError;
 use gpui_kit::assets::IconName;
@@ -449,6 +450,25 @@ pub fn move_node_asking(node_id: String, to: Destination, window: &mut Window, c
                 ))
             }
         }
+    };
+    let broken: Vec<String> = model.config.as_ref().map_or_else(Vec::new, |config| {
+        jump::broken_by_move(config, &node_id, to.project_id.as_deref())
+            .iter()
+            .map(|h| h.name.clone())
+            .collect()
+    });
+    let content = if broken.is_empty() {
+        content
+    } else {
+        let line = tf(
+            "jumpHost.moveBreaks",
+            "{count, plural, one {# host loses its jump host: {names}.} other {# hosts lose their jump host: {names}.}}",
+            &[
+                ("count", &broken.len().to_string()),
+                ("names", &crate::connect::name_list(&broken)),
+            ],
+        );
+        format!("{content} {line}").into()
     };
     let title = match way {
         "out" => t(

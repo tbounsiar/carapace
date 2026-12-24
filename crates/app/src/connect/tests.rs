@@ -10,6 +10,7 @@ use secrecy::ExposeSecret as _;
 
 use super::dialogs::{self, ChangedKey, HostKeyQuestion, Pending, SecretAsk};
 use super::prompts::{SecretKind, SecretPrompt};
+use super::route::Kind;
 
 struct Blank;
 
@@ -19,7 +20,7 @@ impl Render for Blank {
     }
 }
 
-fn window(cx: &mut TestAppContext) -> AnyWindowHandle {
+pub(super) fn window(cx: &mut TestAppContext) -> AnyWindowHandle {
     cx.update(|cx| {
         gpui_kit::init(cx);
         cx.set_reduce_motion(true);
@@ -35,12 +36,12 @@ fn open<T: 'static>(
     handle: AnyWindowHandle,
     cx: &mut TestAppContext,
     build: impl FnOnce(&mut Window, &mut gpui_kit::App) -> Pending<T>,
-) -> oneshot::Receiver<T> {
+) -> Pending<T> {
     let pending = cx
         .update_window(handle, |_, window, cx| build(window, cx))
         .unwrap();
     cx.run_until_parked();
-    pending.answer
+    pending
 }
 
 async fn settled(handle: AnyWindowHandle, cx: &mut TestAppContext) {
@@ -82,69 +83,77 @@ fn act(
 #[gpui_kit::test]
 async fn unknown_key_is_trusted_only_by_its_accept_button(cx: &mut TestAppContext) {
     let handle = window(cx);
-    let mut answer = open(handle, cx, |w, cx| dialogs::ask_host_key(question(), w, cx));
+    let mut answer = open(handle, cx, |w, cx| {
+        dialogs::ask_host_key(question(), None, w, cx)
+    });
     act(handle, cx, |w, cx| w.click("host-key-accept", cx));
     settled(handle, cx).await;
-    assert_eq!(answer.try_recv(), Ok(Some(true)));
+    assert_eq!(answer.answer.try_recv(), Ok(Some(true)));
 }
 
 #[gpui_kit::test]
 async fn unknown_key_is_rejected_by_escape_enter_and_reject(cx: &mut TestAppContext) {
     let handle = window(cx);
     for key in ["escape", "enter"] {
-        let mut answer = open(handle, cx, |w, cx| dialogs::ask_host_key(question(), w, cx));
+        let mut answer = open(handle, cx, |w, cx| {
+            dialogs::ask_host_key(question(), None, w, cx)
+        });
         act(handle, cx, |w, cx| w.press(key, cx));
         settled(handle, cx).await;
-        assert_eq!(answer.try_recv(), Ok(Some(false)), "{key}");
+        assert_eq!(answer.answer.try_recv(), Ok(Some(false)), "{key}");
     }
-    let mut answer = open(handle, cx, |w, cx| dialogs::ask_host_key(question(), w, cx));
+    let mut answer = open(handle, cx, |w, cx| {
+        dialogs::ask_host_key(question(), None, w, cx)
+    });
     act(handle, cx, |w, cx| {
         assert_eq!(w.find("host-key-reject").focused(), Some(true));
         w.click("host-key-reject", cx)
     });
     settled(handle, cx).await;
-    assert_eq!(answer.try_recv(), Ok(Some(false)));
+    assert_eq!(answer.answer.try_recv(), Ok(Some(false)));
 }
 
 #[gpui_kit::test]
 async fn a_dialog_closed_from_outside_rejects(cx: &mut TestAppContext) {
     let handle = window(cx);
-    let mut answer = open(handle, cx, |w, cx| dialogs::ask_host_key(question(), w, cx));
+    let mut answer = open(handle, cx, |w, cx| {
+        dialogs::ask_host_key(question(), None, w, cx)
+    });
     act(handle, cx, |w, cx| {
         use gpui_kit::component::WindowExt as _;
         w.close_all_dialogs(cx)
     });
     settled(handle, cx).await;
-    assert!(!matches!(answer.try_recv(), Ok(Some(true))));
+    assert!(!matches!(answer.answer.try_recv(), Ok(Some(true))));
 }
 
 #[gpui_kit::test]
 async fn a_changed_key_is_replaced_only_on_request(cx: &mut TestAppContext) {
     let handle = window(cx);
     let mut answer = open(handle, cx, |w, cx| {
-        dialogs::confirm_replace(changed(), w, cx)
+        dialogs::confirm_replace(changed(), None, w, cx)
     });
     act(handle, cx, |w, cx| w.press("escape", cx));
     settled(handle, cx).await;
-    assert_eq!(answer.try_recv(), Ok(Some(false)));
+    assert_eq!(answer.answer.try_recv(), Ok(Some(false)));
 
     // Enter answers with the focused Close, never Replace.
     let mut answer = open(handle, cx, |w, cx| {
-        dialogs::confirm_replace(changed(), w, cx)
+        dialogs::confirm_replace(changed(), None, w, cx)
     });
     act(handle, cx, |w, cx| {
         assert_eq!(w.find("host-key-close").focused(), Some(true));
         w.press("enter", cx)
     });
     settled(handle, cx).await;
-    assert_eq!(answer.try_recv(), Ok(Some(false)));
+    assert_eq!(answer.answer.try_recv(), Ok(Some(false)));
 
     let mut answer = open(handle, cx, |w, cx| {
-        dialogs::confirm_replace(changed(), w, cx)
+        dialogs::confirm_replace(changed(), None, w, cx)
     });
     act(handle, cx, |w, cx| w.click("host-key-replace", cx));
     settled(handle, cx).await;
-    assert_eq!(answer.try_recv(), Ok(Some(true)));
+    assert_eq!(answer.answer.try_recv(), Ok(Some(true)));
 }
 
 fn password() -> SecretPrompt {
@@ -157,7 +166,7 @@ fn password() -> SecretPrompt {
 fn ask(handle: AnyWindowHandle, cx: &mut TestAppContext) -> SecretAsk {
     let ask = cx
         .update_window(handle, |_, w, cx| {
-            dialogs::ask_secret(password(), "me@example.test:22".into(), w, cx)
+            dialogs::ask_secret(password(), "me@example.test:22".into(), None, w, cx)
         })
         .unwrap();
     cx.run_until_parked();
@@ -269,14 +278,14 @@ async fn cancel_and_connect_are_footer_buttons_of_one_size(cx: &mut TestAppConte
 async fn a_test_secret_closes_its_dialog_on_submit(cx: &mut TestAppContext) {
     let handle = window(cx);
     let mut answer = open(handle, cx, |w, cx| {
-        dialogs::ask_test_secret(password(), "me@example.test:22".into(), w, cx)
+        dialogs::ask_test_secret(password(), "me@example.test:22".into(), None, w, cx)
     });
     act(handle, cx, |w, cx| {
         w.input("pw", cx);
         w.press("enter", cx);
     });
     settled(handle, cx).await;
-    let credential = answer.try_recv().unwrap().unwrap().unwrap();
+    let credential = answer.answer.try_recv().unwrap().unwrap().unwrap();
     assert_eq!(credential.secret.expose_secret(), "pw");
     assert!(!credential.remember);
 }
@@ -284,7 +293,9 @@ async fn a_test_secret_closes_its_dialog_on_submit(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn host_key_fingerprints_can_be_copied(cx: &mut TestAppContext) {
     let handle = window(cx);
-    let _answer = open(handle, cx, |w, cx| dialogs::ask_host_key(question(), w, cx));
+    let _answer = open(handle, cx, |w, cx| {
+        dialogs::ask_host_key(question(), None, w, cx)
+    });
     act(handle, cx, |w, cx| {
         let copy = w.find("host-key-fingerprint-copy");
         assert_eq!(copy.label(), Some("Copy fingerprint"));
@@ -315,7 +326,7 @@ async fn views_observing_the_registry_see_its_changes(cx: &mut TestAppContext) {
     cx.update(|cx| {
         connections.update(cx, |c, cx| c.update_registry(cx, |r| r.start("h1", None)));
         connections.update(cx, |c, cx| {
-            c.update_registry(cx, |r| r.ended("h1", EndReason::Lost))
+            c.update_registry(cx, |r| r.ended("h1", EndReason::Lost, None))
         });
     });
     cx.run_until_parked();
@@ -328,11 +339,18 @@ async fn views_observing_the_registry_see_its_changes(cx: &mut TestAppContext) {
 fn a_closed_prompt_leaves_the_connection_idle() {
     use carapace_core::error::CommandError;
 
-    use super::{ConnState, cancelled, final_state};
+    use super::route::{Failure, final_state};
+    use super::{ConnState, cancelled};
 
-    assert_eq!(final_state(&Err(cancelled())), ConnState::Idle);
+    assert_eq!(
+        final_state::<()>(&Err(Failure::quiet(cancelled()))),
+        ConnState::Idle
+    );
     let refused = CommandError::new("host_key_changed", "host key changed");
-    assert_eq!(final_state(&Err(refused)), ConnState::Failed);
+    assert_eq!(
+        final_state::<()>(&Err(Failure::quiet(refused))),
+        ConnState::Failed
+    );
 }
 
 #[gpui_kit::test]
@@ -341,11 +359,13 @@ async fn a_connect_dropped_while_prompting_goes_back_to_idle(cx: &mut TestAppCon
     use crate::ui::DotStatus;
 
     let connections = cx.update(init_for_tests);
-    let token = cx.update(|cx| connections.update(cx, |c, cx| c.begin("h1", None, cx)));
+    let token =
+        cx.update(|cx| connections.update(cx, |c, cx| c.begin(Kind::Route, "h1", None, cx)));
     let status =
         |cx: &mut TestAppContext| cx.read(|cx| connections.read(cx).registry.status("h1", None));
     assert!(status(cx).busy);
-    let unfinished = cx.update(|cx| super::Unfinished {
+    let unfinished = cx.update(|cx| super::route::Unfinished {
+        kind: Kind::Route,
         connect: Some((connections.clone(), "h1".to_owned(), token)),
         cx: cx.to_async(),
     });
@@ -364,19 +384,29 @@ async fn a_second_connect_joins_the_running_one(cx: &mut TestAppContext) {
     use super::registry::{SharedFlow, init_for_tests};
 
     let connections = cx.update(init_for_tests);
-    let first = cx.update(|cx| connections.update(cx, |c, cx| c.begin("h1", None, cx)));
+    let first =
+        cx.update(|cx| connections.update(cx, |c, cx| c.begin(Kind::Route, "h1", None, cx)));
+    let (stop, _stopped) = oneshot::channel();
     let flow: SharedFlow = futures::future::pending().boxed_local().shared();
-    cx.update(|cx| connections.update(cx, |c, _| c.track("h1".into(), first, &flow)));
+    cx.update(|cx| connections.update(cx, |c, _| c.track("h1".into(), first, &flow, stop)));
     assert!(cx.read(|cx| connections.read(cx).running("h1").is_some()));
 
     // An end reported by an older connect does not touch the one under way.
-    cx.update(|cx| connections.update(cx, |c, cx| c.finish("h1", first - 1, ConnState::Idle, cx)));
+    cx.update(|cx| {
+        connections.update(cx, |c, cx| {
+            c.finish(Kind::Route, "h1", first - 1, ConnState::Idle, cx)
+        })
+    });
     assert!(cx.read(|cx| connections.read(cx).registry.status("h1", None).busy));
 
     // Once nobody waits on it, the flow is gone and a new connect starts its own.
     drop(flow);
     assert!(cx.read(|cx| connections.read(cx).running("h1").is_none()));
-    cx.update(|cx| connections.update(cx, |c, cx| c.finish("h1", first, ConnState::Failed, cx)));
+    cx.update(|cx| {
+        connections.update(cx, |c, cx| {
+            c.finish(Kind::Route, "h1", first, ConnState::Failed, cx)
+        })
+    });
     assert!(!cx.read(|cx| connections.read(cx).registry.status("h1", None).busy));
 }
 

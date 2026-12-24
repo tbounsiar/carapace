@@ -8,7 +8,8 @@ use std::sync::Arc;
 
 use carapace_core::config::model::AuthMethod;
 use carapace_core::error::CommandError;
-use carapace_core::host_test::{self, Draft};
+use carapace_core::host_test::{Draft, Test};
+use carapace_core::resolve::{Leg, Place, RouteFailure};
 use carapace_core::ssh::{
     AuthKind, ConnectEvent, Credential, Emit, HostTestResult, SecretSource, TargetAuth,
 };
@@ -16,13 +17,15 @@ use futures::channel::{mpsc, oneshot};
 use futures::future::{Either, LocalBoxFuture};
 use futures::stream::FuturesUnordered;
 use futures::{FutureExt as _, StreamExt as _};
-use gpui_kit::component::WindowExt as _;
 use gpui_kit::{AsyncWindowContext, SharedString};
 
 use crate::backend::BackendExt;
-use crate::connect::prompts::{SecretKind, SecretPrompt, missing_names, sentence};
+use crate::connect::prompts::{
+    HopContext, SecretKind, SecretPrompt, missing_names, sentence, unresolved,
+};
 use crate::connect::{HostKeyQuestion, ask_test_host_key, ask_test_secret};
 use crate::i18n::{error_text, t, tf};
+use crate::model::AppModel;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TestState {
@@ -49,11 +52,12 @@ pub enum Origin {
     Stored,
 }
 
-/// What the test resolved before connecting: `user@host:port` and the key path.
-#[derive(Debug, Clone, Default, PartialEq)]
+/// One connection of the tested route: `user@host:port`, the key path, how it authenticates.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Planned {
     pub address: String,
     pub key_path: String,
+    pub auth: AuthMethod,
 }
 
 pub fn testing_view(address: &str) -> TestView {
@@ -75,6 +79,53 @@ pub fn cancelled_view() -> TestView {
         code: None,
         title: t("hostTest.cancelled", "Test cancelled."),
         detail: SharedString::default(),
+    }
+}
+
+/// A route is tested hop by hop: the line names the one being connected.
+fn hop_view(place: &Place) -> TestView {
+    TestView {
+        title: tf(
+            "jumpHost.test.running",
+            "Testing {hop} ({n} of {total})…",
+            &[
+                ("hop", &place.name),
+                ("n", &place.n.to_string()),
+                ("total", &place.total.to_string()),
+            ],
+        ),
+        ..testing_view("")
+    }
+}
+
+/// A failure in a route of several hops: which hop, and the ones that worked.
+fn failed_at(view: TestView, place: &Place, reached: &[String]) -> TestView {
+    if place.total == 1 || view.state != TestState::Failure {
+        return view;
+    }
+    let title = tf(
+        "jumpHost.failedAt",
+        "Stopped at {hop} ({n} of {total}): {error}",
+        &[
+            ("hop", &place.name),
+            ("n", &place.n.to_string()),
+            ("total", &place.total.to_string()),
+            ("error", &view.title),
+        ],
+    );
+    let mut detail = view.detail.to_string();
+    if !reached.is_empty() {
+        let line = tf(
+            "jumpHost.test.reached",
+            "Reached: {names}",
+            &[("names", &reached.join(", "))],
+        );
+        detail = format!("{detail} {line}").trim().to_owned();
+    }
+    TestView {
+        title,
+        detail: detail.into(),
+        ..view
     }
 }
 
@@ -135,10 +186,12 @@ fn auth_text(result: &HostTestResult, auth: &AuthMethod) -> SharedString {
     }
 }
 
+/// `route`: the names of the hops, the host last.
 pub fn success_view(
     result: &HostTestResult,
     auth: &AuthMethod,
     environment: Option<&str>,
+    route: &[String],
 ) -> TestView {
     let mut detail = format!(
         "{} · {}",
@@ -151,11 +204,22 @@ pub fn success_view(
     TestView {
         state: TestState::Success,
         code: None,
-        title: tf(
-            "hostTest.connectedAs",
-            "Connected as {address}",
-            &[("address", &result.address)],
-        ),
+        title: if route.len() > 1 {
+            tf(
+                "jumpHost.test.success",
+                "Connected as {address} through {route}",
+                &[
+                    ("address", &result.address),
+                    ("route", &route[..route.len() - 1].join(" → ")),
+                ],
+            )
+        } else {
+            tf(
+                "hostTest.connectedAs",
+                "Connected as {address}",
+                &[("address", &result.address)],
+            )
+        },
         detail: detail.into(),
     }
 }
@@ -482,64 +546,79 @@ fn cancelled() -> CommandError {
     CommandError::from(carapace_core::ssh::SshError::Cancelled)
 }
 
-/// Resolves the draft; `Err` is shown as a failure without connecting.
-pub async fn plan(draft: &Draft, cx: &mut AsyncWindowContext) -> Result<Planned, CommandError> {
-    let draft = draft.clone();
-    let read = cx
-        .update(|_, cx| {
-            let store = cx.backend().store.clone();
-            let read = cx
-                .backend()
-                .blocking(move || host_test::target(&store, &draft));
-            cx.spawn(async move |_| read.await)
-        })
-        .map_err(|_| cancelled())?;
-    let target = read.await.unwrap_or_else(|| Err(cancelled()))?;
-    Ok(Planned {
+/// A route that does not resolve; nothing was connected.
+fn unresolved_view(e: RouteFailure, auth: &AuthMethod) -> TestView {
+    let RouteFailure { hop, error } = e;
+    match hop {
+        Some(place) => failure(
+            error.code,
+            t(
+                "hostTest.failure.missingVariables.title",
+                "Missing variables",
+            ),
+            unresolved(&place, &error),
+        ),
+        None => {
+            let planned = Planned {
+                address: String::new(),
+                key_path: String::new(),
+                auth: auth.clone(),
+            };
+            failure_view(&error, origin(auth, false), auth, &planned)
+        }
+    }
+}
+
+fn planned(leg: &Leg, auth: AuthMethod) -> Planned {
+    let target = &leg.target;
+    Planned {
         address: format!("{}@{}:{}", target.username, target.hostname, target.port),
         key_path: match &target.auth {
             TargetAuth::Key { key_path, .. } => key_path.clone(),
             _ => String::new(),
         },
-    })
+        auth,
+    }
 }
 
-/// One core test, answering its host key prompts while it waits.
-async fn attempt(
-    draft: &Draft,
+/// Runs `work` on the core with the test, which comes back with the result. Dropping the future
+/// drops the test on the core side, closing what it opened.
+async fn step(
+    mut test: Test,
     credential: Option<Credential>,
+    hop: Option<&HopContext>,
     cx: &mut AsyncWindowContext,
-) -> Result<HostTestResult, CommandError> {
+) -> Option<(Test, Result<Option<HostTestResult>, CommandError>)> {
     let (tx, mut events) = mpsc::unbounded::<ConnectEvent>();
     let emit: Emit = Arc::new(move |event| {
         let _ = tx.unbounded_send(event);
     });
     // Dropping this sender (the editor closed or the test was cancelled) stops the core test.
     let (_stop, stopped) = oneshot::channel::<()>();
-    let draft = draft.clone();
-    let test_id = uuid_like();
     let (run, ssh) = cx
         .update(|_, cx| {
             let b = cx.backend();
-            let (store, ssh) = (b.store.clone(), b.ssh.clone());
+            let ssh = b.ssh.clone();
             let core = ssh.clone();
             let run = b.spawn(async move {
-                let test = pin!(host_test::run(
-                    &store, &core, &draft, &test_id, emit, credential
-                ));
-                match futures::future::select(test, stopped).await {
-                    Either::Left((result, _)) => result,
-                    Either::Right(_) => Err(cancelled()),
-                }
+                let result = {
+                    let step = pin!(test.step(&core, credential, emit));
+                    match futures::future::select(step, stopped).await {
+                        Either::Left((result, _)) => result,
+                        Either::Right(_) => Err(cancelled()),
+                    }
+                };
+                (test, result)
             });
             (cx.spawn(async move |_| run.await), ssh)
         })
-        .map_err(|_| cancelled())?;
+        .ok()?;
     let mut run = pin!(run.fuse());
     let mut answers: FuturesUnordered<LocalBoxFuture<'static, (String, bool)>> =
         FuturesUnordered::new();
+    // Closed with the step: a prompt the core stopped waiting for has nothing to answer.
     let mut open = Vec::new();
-    let result = loop {
+    loop {
         futures::select_biased! {
             (request_id, accept) = answers.select_next_some() => {
                 let _ = ssh.answer_host_key(&request_id, accept);
@@ -547,9 +626,9 @@ async fn attempt(
             event = events.select_next_some() => {
                 if let ConnectEvent::HostKeyPrompt { request_id, hostname, port, algorithm, fingerprint, .. } = event {
                     let question = HostKeyQuestion { hostname, port, algorithm, fingerprint };
-                    match cx.update(|window, cx| ask_test_host_key(question, window, cx)) {
+                    match cx.update(|window, cx| ask_test_host_key(question, hop, window, cx)) {
                         Ok(pending) => {
-                            open.push(pending.dialog);
+                            open.push(pending.close);
                             answers.push(
                                 async move { (request_id, pending.answer.await == Ok(true)) }
                                     .boxed_local(),
@@ -561,55 +640,107 @@ async fn attempt(
                     }
                 }
             },
-            result = run => break result.unwrap_or_else(|| Err(cancelled())),
+            result = run => return result,
         }
-    };
-    let _ = cx.update(|window, cx| {
-        for id in open {
-            window.close_dialog_by_id(id, cx);
-        }
-    });
-    result
+    }
 }
 
-fn uuid_like() -> String {
+fn next_test_id() -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
     format!("host-editor-test-{}", NEXT.fetch_add(1, Ordering::Relaxed))
 }
 
-/// Runs the test to its end and returns the view to show.
+/// Runs the test to its end, one hop at a time, and returns the view to show. `progress` gets
+/// the lines shown meanwhile.
 pub async fn run(
     draft: Draft,
-    planned: Planned,
     environment: Option<String>,
+    progress: impl Fn(TestView, &mut AsyncWindowContext),
     cx: &mut AsyncWindowContext,
 ) -> TestView {
     let auth = draft.host.auth.clone();
-    let mut credential: Option<Credential> = None;
+    let started = cx.update(|_, cx| {
+        let b = cx.backend();
+        let (store, ssh, draft) = (b.store.clone(), b.ssh.clone(), draft.clone());
+        let start = b.blocking(move || Test::start(&store, &ssh, &draft, &next_test_id()));
+        cx.spawn(async move |_| start.await)
+    });
+    let started = match started {
+        Ok(started) => started.await,
+        Err(_) => None,
+    };
+    let mut test = match started {
+        Some(Ok(test)) => test,
+        Some(Err(e)) => return unresolved_view(e, &auth),
+        None => return cancelled_view(),
+    };
+    let names: Vec<String> = test.names();
     loop {
-        let typed = credential.is_some();
-        let err = match attempt(&draft, credential.take(), cx).await {
-            Ok(result) => return success_view(&result, &auth, environment.as_deref()),
-            Err(err) => err,
+        let place = test.place();
+        let last = place.n == place.total;
+        let hop_auth = if last {
+            auth.clone()
+        } else {
+            let id = test.leg().target.host_id.clone();
+            let known = cx.update(|_, cx| {
+                let model = AppModel::global(cx);
+                model.read(cx).host(&id).map(|h| h.auth.clone())
+            });
+            match known {
+                Ok(Some(auth)) => auth,
+                _ => return cancelled_view(),
+            }
         };
-        if err.code == "cancelled" {
-            return cancelled_view();
-        }
-        let Some(prompt) = prompt_after(&auth, err.code, typed) else {
-            return failure_view(&err, origin(&auth, typed), &auth, &planned);
-        };
-        let subject = match prompt.kind {
-            SecretKind::Password => planned.address.clone(),
-            SecretKind::Passphrase => planned.key_path.clone(),
-        };
-        let Ok(pending) = cx.update(|window, cx| ask_test_secret(prompt, subject, window, cx))
-        else {
-            return cancelled_view();
-        };
-        match pending.answer.await {
-            Ok(Some(c)) => credential = Some(c),
-            _ => return cancelled_view(),
+        let planned = planned(test.leg(), hop_auth);
+        let hop = (place.total > 1).then(|| HopContext {
+            place: place.clone(),
+            target: names[names.len() - 1].clone(),
+            previous: place.n.checked_sub(2).map(|i| names[i].clone()),
+        });
+        progress(
+            if hop.is_some() {
+                hop_view(&place)
+            } else {
+                testing_view(&planned.address)
+            },
+            cx,
+        );
+        let mut credential: Option<Credential> = None;
+        loop {
+            let typed = credential.is_some();
+            let Some((back, result)) = step(test, credential.take(), hop.as_ref(), cx).await else {
+                return cancelled_view();
+            };
+            test = back;
+            let err = match result {
+                Ok(Some(result)) => {
+                    return success_view(&result, &auth, environment.as_deref(), &names);
+                }
+                Ok(None) => break,
+                Err(err) => err,
+            };
+            if err.code == "cancelled" {
+                return cancelled_view();
+            }
+            let auth = &planned.auth;
+            let Some(prompt) = prompt_after(auth, err.code, typed) else {
+                let view = failure_view(&err, origin(auth, typed), auth, &planned);
+                return failed_at(view, &place, &test.reached());
+            };
+            let subject = match prompt.kind {
+                SecretKind::Password => planned.address.clone(),
+                SecretKind::Passphrase => planned.key_path.clone(),
+            };
+            let Ok(pending) =
+                cx.update(|window, cx| ask_test_secret(prompt, subject, hop.as_ref(), window, cx))
+            else {
+                return cancelled_view();
+            };
+            match pending.answer.await {
+                Ok(Some(c)) => credential = Some(c),
+                _ => return cancelled_view(),
+            }
         }
     }
 }
@@ -626,6 +757,7 @@ mod tests {
         Planned {
             address: "admin@db:22".into(),
             key_path: "/k/id".into(),
+            auth: AuthMethod::Agent,
         }
     }
 
@@ -706,8 +838,32 @@ mod tests {
         let pw = AuthMethod::Password {
             password: Some("${db_pw}".into()),
         };
-        let v = success_view(&result, &pw, Some("Staging"));
+        let v = success_view(&result, &pw, Some("Staging"), &["db".to_owned()]);
         assert_eq!(v.title, "Connected as admin@db:22");
         assert_eq!(v.detail, "Password from ${db_pw} · 120 ms · Staging");
+    }
+
+    #[test]
+    fn a_route_is_named_in_the_lines_of_a_test() {
+        let place = Place {
+            name: "app-gw".into(),
+            n: 2,
+            total: 3,
+        };
+        assert_eq!(hop_view(&place).title, "Testing app-gw (2 of 3)…");
+        let pw = AuthMethod::Password { password: None };
+        let v = failure_view(&err("network", "x"), Origin::Typed, &pw, &planned());
+        let v = failed_at(v, &place, &["bastion".to_owned()]);
+        assert_eq!(v.title, "Stopped at app-gw (2 of 3): Could not reach db:22");
+        assert!(v.detail.ends_with("Reached: bastion"));
+        let result = HostTestResult {
+            address: "admin@db:22".into(),
+            auth_kind: AuthKind::Agent,
+            secret_source: None,
+            duration_ms: 120,
+        };
+        let names = ["bastion", "app-gw", "db"].map(str::to_owned);
+        let v = success_view(&result, &AuthMethod::Agent, None, &names);
+        assert_eq!(v.title, "Connected as admin@db:22 through bastion → app-gw");
     }
 }

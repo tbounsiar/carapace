@@ -26,13 +26,45 @@ use gpui_kit::{
 };
 use secrecy::SecretString;
 
-use super::prompts::{SecretKind, SecretPrompt};
+use super::prompts::{HopContext, SecretKind, SecretPrompt};
 use crate::i18n::{t, tf};
 
-/// An open prompt: its dialog, and the answer once given.
+/// An open prompt: the answer once given. Its dialog closes when `close` is dropped.
 pub struct Pending<T> {
-    pub dialog: DialogId,
+    pub close: CloseOnDrop,
     pub answer: oneshot::Receiver<T>,
+}
+
+/// Closes a dialog when dropped, so a connect nobody awaits any more leaves no prompt behind.
+pub struct CloseOnDrop {
+    dialog: DialogId,
+    window: AnyWindowHandle,
+    cx: AsyncApp,
+}
+
+impl CloseOnDrop {
+    fn new(dialog: DialogId, window: &Window, cx: &App) -> Self {
+        Self {
+            dialog,
+            window: window.window_handle(),
+            cx: cx.to_async(),
+        }
+    }
+}
+
+impl Drop for CloseOnDrop {
+    fn drop(&mut self) {
+        // The drop may run inside an update of the window: the close waits for the next turn.
+        // Closing a dialog that is already closed does nothing.
+        let (window, dialog) = (self.window, self.dialog);
+        self.cx
+            .spawn(async move |cx| {
+                let _ = cx.update_window(window, |_, window, cx| {
+                    window.close_dialog_by_id(dialog, cx)
+                });
+            })
+            .detach();
+    }
 }
 
 type Answer<T> = Rc<RefCell<Option<oneshot::Sender<T>>>>;
@@ -111,6 +143,28 @@ fn fingerprint(id: &'static str, value: &str, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// The hop a prompt is for, above the rest of the dialog.
+fn hop_line(id: &'static str, hop: &HopContext, cx: &App) -> impl IntoElement {
+    div()
+        .id(id)
+        .role(gpui_kit::Role::Label)
+        .aria_label(hop.line())
+        .text_sm()
+        .text_color(cx.theme().muted_foreground)
+        .child(hop.line())
+}
+
+fn saved_host(list: DescriptionList, hop: Option<&HopContext>) -> DescriptionList {
+    match hop {
+        Some(hop) => list.item(
+            t("jumpHost.savedHost", "Saved host"),
+            SharedString::from(hop.place.name.clone()).into_any_element(),
+            1,
+        ),
+        None => list,
+    }
+}
+
 /// Kit's warning alert draws its text in the warning colour, which is too light to read on
 /// the light theme: the text takes the foreground colour and the icon keeps the warning one.
 fn warning(id: &'static str, message: SharedString, cx: &App) -> Alert {
@@ -120,28 +174,36 @@ fn warning(id: &'static str, message: SharedString, cx: &App) -> Alert {
 }
 
 /// Unknown host key: `true` only when the user picks "Accept and connect".
-pub fn ask_host_key(question: HostKeyQuestion, window: &mut Window, cx: &mut App) -> Pending<bool> {
+pub fn ask_host_key(
+    question: HostKeyQuestion,
+    hop: Option<&HopContext>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Pending<bool> {
     let accept = t("hostKeyDialog.unknown.acceptConnect", "Accept and connect");
-    ask_host_key_to(question, accept, window, cx)
+    ask_host_key_to(question, hop, accept, window, cx)
 }
 
 /// [`ask_host_key`] for a connection test: "Accept and test".
 pub fn ask_test_host_key(
     question: HostKeyQuestion,
+    hop: Option<&HopContext>,
     window: &mut Window,
     cx: &mut App,
 ) -> Pending<bool> {
     let accept = t("hostKeyDialog.unknown.acceptTest", "Accept and test");
-    ask_host_key_to(question, accept, window, cx)
+    ask_host_key_to(question, hop, accept, window, cx)
 }
 
 fn ask_host_key_to(
     question: HostKeyQuestion,
+    hop: Option<&HopContext>,
     accept_label: SharedString,
     window: &mut Window,
     cx: &mut App,
 ) -> Pending<bool> {
     let (answer, rx) = answer_channel();
+    let hop = hop.cloned();
     let reject = cx.focus_handle();
     let first = Cell::new(true);
     let dialog = window.open_dialog(cx, move |dialog, window, cx| {
@@ -159,6 +221,7 @@ fn ask_host_key_to(
             .child(
                 v_flex()
                     .gap_3()
+                    .children(hop.as_ref().map(|h| hop_line("host-key-hop", h, cx)))
                     .child(warning(
                         "host-key-warning",
                         tf(
@@ -169,8 +232,7 @@ fn ask_host_key_to(
                         cx,
                     ))
                     .child(
-                        DescriptionList::vertical()
-                            .columns(1)
+                        saved_host(DescriptionList::vertical().columns(1), hop.as_ref())
                             .item(t("hostKeyDialog.host", "Host"), mono(host.clone(), cx), 1)
                             .item(
                                 t("hostKeyDialog.algorithm", "Algorithm"),
@@ -215,12 +277,21 @@ fn ask_host_key_to(
             })
             .on_close(move |_, _, _| settle(&closed, false))
     });
-    Pending { dialog, answer: rx }
+    Pending {
+        close: CloseOnDrop::new(dialog, window, cx),
+        answer: rx,
+    }
 }
 
 /// Changed host key: `true` only when the user picks "Replace stored key".
-pub fn confirm_replace(changed: ChangedKey, window: &mut Window, cx: &mut App) -> Pending<bool> {
+pub fn confirm_replace(
+    changed: ChangedKey,
+    hop: Option<&HopContext>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Pending<bool> {
     let (answer, rx) = answer_channel();
+    let hop = hop.cloned();
     let close = cx.focus_handle();
     let first = Cell::new(true);
     let dialog = window.open_dialog(cx, move |dialog, window, cx| {
@@ -246,6 +317,7 @@ pub fn confirm_replace(changed: ChangedKey, window: &mut Window, cx: &mut App) -
             .child(
                 v_flex()
                     .gap_3()
+                    .children(hop.as_ref().map(|h| hop_line("host-key-hop", h, cx)))
                     .child(Alert::error(
                         "host-key-changed-warning",
                         tf(
@@ -255,8 +327,7 @@ pub fn confirm_replace(changed: ChangedKey, window: &mut Window, cx: &mut App) -
                         ),
                     ))
                     .child(
-                        DescriptionList::vertical()
-                            .columns(1)
+                        saved_host(DescriptionList::vertical().columns(1), hop.as_ref())
                             .item(t("hostKeyDialog.host", "Host"), mono(host.clone(), cx), 1)
                             .item(
                                 t("hostKeyDialog.algorithm", "Algorithm"),
@@ -297,7 +368,79 @@ pub fn confirm_replace(changed: ChangedKey, window: &mut Window, cx: &mut App) -
             })
             .on_close(move |_, _, _| settle(&closed, false))
     });
-    Pending { dialog, answer: rx }
+    Pending {
+        close: CloseOnDrop::new(dialog, window, cx),
+        answer: rx,
+    }
+}
+
+/// Disconnecting a jump host other hosts are connected through: `true` only when the user picks
+/// "Disconnect all".
+pub fn confirm_disconnect(
+    jump: String,
+    behind: Vec<String>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Pending<bool> {
+    let (answer, rx) = answer_channel();
+    let keep = cx.focus_handle();
+    let first = Cell::new(true);
+    let count = behind.len().to_string();
+    let names = super::name_list(&behind);
+    let dialog = window.open_dialog(cx, move |dialog, window, cx| {
+        if first.replace(false) {
+            keep.focus(window, cx);
+        }
+        let confirm = answer.clone();
+        let ok = answer.clone();
+        let cancel = answer.clone();
+        let closed = answer.clone();
+        dialog
+            .title(tf(
+                "jumpHost.disconnect.title",
+                "Disconnect {jump}?",
+                &[("jump", &jump)],
+            ))
+            .child(div().child(tf(
+                "jumpHost.disconnect.content",
+                "{count, plural, one {# host is connected through it and will be disconnected: {names}.} other {# hosts are connected through it and will be disconnected: {names}.}}",
+                &[("count", &count), ("names", &names)],
+            )))
+            .footer(
+                DialogFooter::new()
+                    .child(
+                        dismiss(
+                            "jump-disconnect-cancel",
+                            t("common.cancel", "Cancel"),
+                            &answer,
+                        )
+                        .track_focus(&keep),
+                    )
+                    .child(
+                        Button::new("jump-disconnect-confirm")
+                            .danger()
+                            .label(t("jumpHost.disconnect.yes", "Disconnect all"))
+                            .on_click(move |_, window, cx| {
+                                settle(&confirm, true);
+                                window.close_dialog(cx);
+                            }),
+                    ),
+            )
+            // Enter is the safe answer.
+            .on_ok(move |_, _, _| {
+                settle(&ok, false);
+                true
+            })
+            .on_cancel(move |_, _, _| {
+                settle(&cancel, false);
+                true
+            })
+            .on_close(move |_, _, _| settle(&closed, false))
+    });
+    Pending {
+        close: CloseOnDrop::new(dialog, window, cx),
+        answer: rx,
+    }
 }
 
 /// Password or passphrase for `subject` (`user@host:port` or a key path), during a connect.
@@ -306,6 +449,7 @@ pub fn confirm_replace(changed: ChangedKey, window: &mut Window, cx: &mut App) -
 pub fn ask_secret(
     prompt: SecretPrompt,
     subject: String,
+    hop: Option<&HopContext>,
     window: &mut Window,
     cx: &mut App,
 ) -> SecretAsk {
@@ -330,7 +474,7 @@ pub fn ask_secret(
     let input = cx.new(|cx| InputState::new(window, cx).masked(true));
     let dialog = secret_dialog(
         prompt,
-        subject,
+        (subject, hop.cloned()),
         false,
         sink,
         (state.clone(), input.clone()),
@@ -338,13 +482,11 @@ pub fn ask_secret(
         cx,
     );
     SecretAsk {
-        dialog,
+        dialog: CloseOnDrop::new(dialog, window, cx),
         kind: prompt.kind,
         answers,
         state,
         input,
-        window: window.window_handle(),
-        cx: cx.to_async(),
     }
 }
 
@@ -353,6 +495,7 @@ pub fn ask_secret(
 pub fn ask_test_secret(
     prompt: SecretPrompt,
     subject: String,
+    hop: Option<&HopContext>,
     window: &mut Window,
     cx: &mut App,
 ) -> Pending<Option<Credential>> {
@@ -360,8 +503,19 @@ pub fn ask_test_secret(
     let sink: Sink = Rc::new(move |value| settle(&answer, value));
     let state = Rc::new(SecretState::new(prompt.refused));
     let input = cx.new(|cx| InputState::new(window, cx).masked(true));
-    let dialog = secret_dialog(prompt, subject, true, sink, (state, input), window, cx);
-    Pending { dialog, answer: rx }
+    let dialog = secret_dialog(
+        prompt,
+        (subject, hop.cloned()),
+        true,
+        sink,
+        (state, input),
+        window,
+        cx,
+    );
+    Pending {
+        close: CloseOnDrop::new(dialog, window, cx),
+        answer: rx,
+    }
 }
 
 /// Where a credential dialog sends what the user did: `Some` on submit, `None` when closed.
@@ -392,28 +546,11 @@ impl SecretState {
 /// the dialog shows it and takes the next try) or closes it. Dropped, it closes the dialog,
 /// so a connect nobody awaits any more leaves no prompt stuck busy.
 pub struct SecretAsk {
-    pub dialog: DialogId,
+    dialog: CloseOnDrop,
     kind: SecretKind,
     answers: mpsc::UnboundedReceiver<Option<Credential>>,
     state: Rc<SecretState>,
     input: Entity<InputState>,
-    window: AnyWindowHandle,
-    cx: AsyncApp,
-}
-
-impl Drop for SecretAsk {
-    fn drop(&mut self) {
-        // The drop may run inside an update of the window: the close waits for the next turn.
-        // Closing a dialog that is already closed does nothing.
-        let (window, dialog) = (self.window, self.dialog);
-        self.cx
-            .spawn(async move |cx| {
-                let _ = cx.update_window(window, |_, window, cx| {
-                    window.close_dialog_by_id(dialog, cx)
-                });
-            })
-            .detach();
-    }
 }
 
 impl SecretAsk {
@@ -435,7 +572,7 @@ impl SecretAsk {
     }
 
     pub fn close(&self, window: &mut Window, cx: &mut App) {
-        window.close_dialog_by_id(self.dialog, cx);
+        window.close_dialog_by_id(self.dialog.dialog, cx);
     }
 }
 
@@ -452,7 +589,7 @@ impl SecretAsk {
 
 fn secret_dialog(
     prompt: SecretPrompt,
-    subject: String,
+    (subject, hop): (String, Option<HopContext>),
     close_on_submit: bool,
     sink: Sink,
     (state, input): (Rc<SecretState>, Entity<InputState>),
@@ -526,6 +663,7 @@ fn secret_dialog(
             .child(
                 v_flex()
                     .gap_3()
+                    .children(hop.as_ref().map(|h| hop_line("secret-hop", h, cx)))
                     .child(mono(subject.clone(), cx))
                     .children(refusal.map(|message| Alert::error("credential-error", message)))
                     .child(
