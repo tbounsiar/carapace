@@ -139,12 +139,6 @@ pub struct Change {
     pub to: ChangeValue,
 }
 
-impl Change {
-    pub fn makes_direct(&self) -> bool {
-        self.to == ChangeValue::Jump(JumpView::None)
-    }
-}
-
 /// A string for every field but `auth`, which is the authentication as the host stores it,
 /// `jumpHost` and `viaHost`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -297,20 +291,27 @@ pub struct ImportPlan {
     /// Hosts that will not connect after the import because their jump host is not in their
     /// scope: those the file placed, and those here that lose it.
     pub missing_jump_hosts: Vec<MissingJumpHost>,
-    /// Hosts here that lose their jump host, and requests the host they are sent through, and
-    /// connect directly after the import, all of them.
-    pub made_direct: Vec<MadeDirect>,
+    /// Hosts here whose jump host changes, and requests whose host to send through does: all of
+    /// them, `items` is cut.
+    pub route_changes: Vec<RouteChange>,
     pub blocking: Vec<Text>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct MadeDirect {
+pub struct RouteChange {
     pub kind: SentBy,
     /// The item's name.
     pub host: String,
     pub location: Vec<String>,
     pub from: ChangeValue,
+    pub to: ChangeValue,
+}
+
+impl RouteChange {
+    pub fn makes_direct(&self) -> bool {
+        self.to == ChangeValue::Jump(JumpView::None)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -2703,6 +2704,17 @@ pub fn plan(ctx: &Context<'_>, strategy: Strategy) -> Outcome {
             closing.push(h);
         }
     }
+    // A jump host takes the hosts connected through it with it.
+    let gone: HashSet<&str> = removed.iter().chain(&moved).map(String::as_str).collect();
+    let links = Links::of(ctx.local);
+    for (h, _) in ctx.connected {
+        let route = local_hosts.get(h.as_str()).and_then(|l| links.route(l));
+        if !closing.contains(&h.as_str())
+            && route.is_some_and(|r| r.iter().any(|j| gone.contains(j.id.as_str())))
+        {
+            closing.push(h);
+        }
+    }
     let affected = closing
         .iter()
         .filter_map(|id| local_hosts.get(id).map(|h| h.name.clone()))
@@ -2735,19 +2747,22 @@ pub fn plan(ctx: &Context<'_>, strategy: Strategy) -> Outcome {
 
     let mut items = std::mem::take(&mut b.items);
     items.sort_by_key(group);
-    let made_direct = items
+    let route_changes = items
         .iter()
         .flat_map(|i| i.changes.iter().map(move |c| (i, c)))
-        .filter(|(_, c)| c.makes_direct())
-        .map(|(i, c)| MadeDirect {
-            kind: if c.field == Field::ViaHost {
-                SentBy::Request
-            } else {
-                SentBy::Host
-            },
-            host: i.name.clone(),
-            location: i.location.clone(),
-            from: c.from.clone(),
+        .filter_map(|(i, c)| {
+            let kind = match c.field {
+                Field::JumpHost => SentBy::Host,
+                Field::ViaHost => SentBy::Request,
+                _ => return None,
+            };
+            Some(RouteChange {
+                kind,
+                host: i.name.clone(),
+                location: i.location.clone(),
+                from: c.from.clone(),
+                to: c.to.clone(),
+            })
         })
         .collect();
     let skipped: Vec<PlanItem> = items
@@ -2774,7 +2789,7 @@ pub fn plan(ctx: &Context<'_>, strategy: Strategy) -> Outcome {
         removed_environment_ids: b.removed_environments.clone(),
         secrets_sent_to,
         missing_jump_hosts,
-        made_direct,
+        route_changes,
         blocking,
     };
     Outcome {

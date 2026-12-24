@@ -396,16 +396,38 @@ fn merging_a_file_that_cannot_hold_jump_hosts_keeps_the_ones_here() {
 }
 
 #[test]
-fn every_host_made_direct_is_named_however_long_the_plan() {
-    let mut here = vec![host(1, "bastion", None, None)];
+fn every_changed_route_is_named_however_long_the_plan() {
+    let mut here = vec![host(1, "bastion", None, None), host(2, "other", None, None)];
     let mut there = here.clone();
     for i in 0..600 {
-        let name = format!("db{i}");
-        here.push(via(host(1000 + i, &name, None, None), 1));
-        there.push(host(1000 + i, &name, None, None));
+        let db = || host(1000 + i, &format!("db{i}"), None, None);
+        here.push(via(db(), 1));
+        there.push(if i % 2 == 0 { db() } else { via(db(), 2) });
     }
     let out = run(&home(here), &home_file(there), Strategy::Replace);
     assert!(out.plan.more_items > 0);
-    assert_eq!(out.plan.made_direct.len(), 600);
-    assert_eq!(out.plan.made_direct[0].from, to_host("bastion"));
+    let changes = &out.plan.route_changes;
+    assert_eq!(changes.len(), 600);
+    assert_eq!(changes.iter().filter(|c| c.makes_direct()).count(), 300);
+    assert!(changes.iter().all(|c| c.from == to_host("bastion")));
+}
+
+#[test]
+fn deleting_a_connected_jump_host_names_the_hosts_behind_it() {
+    let here = home(vec![
+        host(1, "bastion", None, None),
+        via(host(2, "gw", None, None), 1),
+        via(host(3, "db", None, None), 2),
+        host(4, "web", None, None),
+    ]);
+    // Everything but the bastion stays.
+    let f = home_file(here.nodes[1..].to_vec());
+    let affected = |connected: &[u32]| {
+        let out = run_with(&here, &f, &[], connected, true, Strategy::Replace);
+        let mut names = out.plan.affected_connected_hosts;
+        names.sort();
+        names
+    };
+    assert_eq!(affected(&[1, 2, 3, 4]), ["bastion", "db", "gw"]);
+    assert_eq!(affected(&[4]), Vec::<String>::new());
 }

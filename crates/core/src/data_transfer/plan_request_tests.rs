@@ -335,9 +335,10 @@ fn a_changed_or_removed_host_of_a_request_is_shown() {
             );
             let made: Vec<_> = out
                 .plan
-                .made_direct
+                .route_changes
                 .iter()
-                .map(|m| (m.kind, &m.host))
+                .filter(|c| c.makes_direct())
+                .map(|c| (c.kind, &c.host))
                 .collect();
             if direct {
                 assert_eq!(made, [(SentBy::Request, &"call".to_string())]);
