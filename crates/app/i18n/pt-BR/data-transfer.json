@@ -130,6 +130,7 @@
     "deleted": "{gender, select, f {Excluída} other {Excluído}} deste computador",
     "redirects": "Altera o endereço de {count, plural, one {# host} other {# hosts}}: {names}",
     "jumpHost": "Host de salto: {from} → {to}",
+    "viaHost": "Enviada por: {from} → {to}",
     "jumpMissing": "Host de salto ausente: este host não se conectará até você escolher um"
   },
   "workspace": {
@@ -177,8 +178,8 @@
     "refreshed": "Seus dados mudaram desde esta prévia. A prévia foi atualizada.",
     "secretsWarning": "Segredos salvos irão para novos servidores",
     "trust": "Confio nestes servidores",
-    "directWarning": "Estes hosts se conectarão diretamente, sem o host de salto",
-    "direct": "Conectar estes hosts diretamente",
+    "directWarning": "Estes itens se conectarão diretamente, sem o host pelo qual passam",
+    "direct": "Conectá-los diretamente",
     "backupNote": "Um backup dos seus dados atuais é salvo antes.",
     "submit": "Importar",
     "submitReplace": "Substituir…",

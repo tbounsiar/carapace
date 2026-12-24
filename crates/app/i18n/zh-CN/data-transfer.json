@@ -130,6 +130,7 @@
     "deleted": "已从此电脑中删除",
     "redirects": "更改 {count, plural, other {# 个主机}}的地址：{names}",
     "jumpHost": "跳板机：{from} → {to}",
+    "viaHost": "发送经由：{from} → {to}",
     "jumpMissing": "跳板机不存在：在您选择跳板机之前，此主机不会连接"
   },
   "workspace": {
@@ -177,8 +178,8 @@
     "refreshed": "您的数据在此预览之后发生了更改。预览已更新。",
     "secretsWarning": "已保存的机密将发送到新的服务器",
     "trust": "我信任这些服务器",
-    "directWarning": "这些主机将直接连接，不再经过跳板机",
-    "direct": "直接连接这些主机",
+    "directWarning": "以下各项将直接连接，不再经过原来的主机",
+    "direct": "直接连接",
     "backupNote": "会先保存当前数据的备份。",
     "submit": "导入",
     "submitReplace": "替换…",

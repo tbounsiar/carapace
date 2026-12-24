@@ -130,6 +130,7 @@
     "deleted": "{gender, select, f {Supprimée} other {Supprimé}} de cet ordinateur",
     "redirects": "Change l’adresse de {count, plural, one {# hôte} other {# hôtes}} : {names}",
     "jumpHost": "Hôte de rebond : {from} → {to}",
+    "viaHost": "Envoyée via : {from} → {to}",
     "jumpMissing": "Hôte de rebond introuvable : cet hôte ne se connectera pas tant que vous n’en aurez pas choisi un"
   },
   "workspace": {
@@ -177,8 +178,8 @@
     "refreshed": "Vos données ont changé depuis cet aperçu. L’aperçu a été mis à jour.",
     "secretsWarning": "Des secrets enregistrés iront vers de nouveaux serveurs",
     "trust": "Je fais confiance à ces serveurs",
-    "directWarning": "Ces hôtes se connecteront directement, sans leur hôte de rebond",
-    "direct": "Connecter ces hôtes directement",
+    "directWarning": "Ces éléments se connecteront directement, sans l’hôte par lequel ils passent",
+    "direct": "Les connecter directement",
     "backupNote": "Une sauvegarde de vos données actuelles est d’abord enregistrée.",
     "submit": "Importer",
     "submitReplace": "Remplacer…",

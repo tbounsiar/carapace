@@ -130,6 +130,7 @@
     "deleted": "Von diesem Computer gelöscht",
     "redirects": "Ändert die Adresse von {count, plural, one {# Host} other {# Hosts}}: {names}",
     "jumpHost": "Jump-Host: {from} → {to}",
+    "viaHost": "Gesendet über: {from} → {to}",
     "jumpMissing": "Jump-Host fehlt: Dieser Host verbindet sich erst, wenn Sie einen auswählen"
   },
   "workspace": {
@@ -177,8 +178,8 @@
     "refreshed": "Ihre Daten haben sich seit dieser Vorschau geändert. Die Vorschau wurde aktualisiert.",
     "secretsWarning": "Gespeicherte Secrets gehen an neue Server",
     "trust": "Ich vertraue diesen Servern",
-    "directWarning": "Diese Hosts verbinden sich direkt, ohne ihren Jump-Host",
-    "direct": "Diese Hosts direkt verbinden",
+    "directWarning": "Diese verbinden sich direkt, ohne den Host, über den sie laufen",
+    "direct": "Direkt verbinden",
     "backupNote": "Zuerst wird eine Sicherung Ihrer aktuellen Daten gespeichert.",
     "submit": "Importieren",
     "submitReplace": "Ersetzen…",

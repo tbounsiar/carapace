@@ -20,6 +20,7 @@
 
 ### Fixes
 
+- Import: a request whose **Send through** host changes shows it in the preview, its secrets are listed when they take another route, and a request that would be sent directly from now on has to be accepted first. Before, nothing said so.
 - Tab and Shift+Tab reach the shell in a terminal (completion) instead of moving the focus.
 - The new-terminal button and Ctrl+Shift+T (Cmd+T) do nothing when the active tab's host was deleted.
 - Files: pressing Enter in the Rename or New folder dialog with a name that is already taken keeps the dialog open and shows why, as the button did; before, the dialog closed and nothing was renamed.

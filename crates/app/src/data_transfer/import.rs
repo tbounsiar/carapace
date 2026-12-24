@@ -3,7 +3,8 @@
 
 use carapace_core::data_transfer::ops::{self, FileScopeView, ImportPreview, ImportResult};
 use carapace_core::data_transfer::plan::{
-    ChangeValue, Destination, Field, ImportPlan, ItemKind, JumpView, Row, SecretScope, Strategy,
+    ChangeValue, Destination, Field, ImportPlan, ItemKind, JumpView, Row, SecretScope, SentBy,
+    Strategy,
 };
 use carapace_core::error::CommandError;
 use carapace_core::text::Text;
@@ -29,7 +30,7 @@ pub struct ImportView {
     preview: ImportPreview,
     strategy: Strategy,
     trust: bool,
-    /// Hosts losing their jump host were accepted.
+    /// Hosts losing their jump host, and requests the host they go through, were accepted.
     direct: bool,
     busy: bool,
     /// The data changed since the preview, which was computed again.
@@ -314,7 +315,7 @@ impl ImportView {
             let lines = plan.made_direct.iter().map(|m| {
                 div()
                     .text_sm()
-                    .child(jump_line(&m.location, &m.host, &m.from, &direct))
+                    .child(jump_line(m.kind, &m.location, &m.host, &m.from, &direct))
             });
             body = body.child(
                 v_flex()
@@ -323,7 +324,7 @@ impl ImportView {
                         "import-made-direct",
                         t(
                             "dataTransfer.import.directWarning",
-                            "These hosts will connect directly, without their jump host",
+                            "These will connect directly, without the host they go through",
                         ),
                     ))
                     .children(lines)
@@ -331,10 +332,7 @@ impl ImportView {
                         Checkbox::new("import-direct")
                             .self_start()
                             .checked(self.direct)
-                            .label(t(
-                                "dataTransfer.import.direct",
-                                "Connect these hosts directly",
-                            ))
+                            .label(t("dataTransfer.import.direct", "Connect them directly"))
                             .on_click(cx.listener(|this, checked: &bool, _, cx| {
                                 this.direct = *checked;
                                 cx.notify();
@@ -442,22 +440,39 @@ fn jump_changes(plan: &ImportPlan) -> Vec<SharedString> {
     plan.items
         .iter()
         .flat_map(|i| i.changes.iter().map(move |c| (i, c)))
-        .filter(|(_, c)| c.field == Field::JumpHost && !c.makes_direct())
-        .map(|(i, c)| jump_line(&i.location, &i.name, &c.from, &c.to))
+        .filter(|(_, c)| matches!(c.field, Field::JumpHost | Field::ViaHost) && !c.makes_direct())
+        .map(|(i, c)| {
+            let kind = if c.field == Field::ViaHost {
+                SentBy::Request
+            } else {
+                SentBy::Host
+            };
+            jump_line(kind, &i.location, &i.name, &c.from, &c.to)
+        })
         .collect()
 }
 
 fn jump_line(
+    kind: SentBy,
     location: &[String],
     host: &str,
     from: &ChangeValue,
     to: &ChangeValue,
 ) -> SharedString {
-    let detail = tf(
-        "dataTransfer.detail.jumpHost",
-        "Jump host: {from} → {to}",
-        &[("from", &jump_text(from)), ("to", &jump_text(to))],
-    );
+    let (from, to) = (jump_text(from), jump_text(to));
+    let args = [("from", from.as_ref()), ("to", to.as_ref())];
+    let detail = match kind {
+        SentBy::Host => tf(
+            "dataTransfer.detail.jumpHost",
+            "Jump host: {from} → {to}",
+            &args,
+        ),
+        SentBy::Request => tf(
+            "dataTransfer.detail.viaHost",
+            "Sent through: {from} → {to}",
+            &args,
+        ),
+    };
     format!("{} — {detail}", place(location, host)).into()
 }
 

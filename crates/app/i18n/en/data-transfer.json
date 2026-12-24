@@ -130,6 +130,7 @@
     "deleted": "Deleted from this computer",
     "redirects": "Changes the address of {count, plural, one {# host} other {# hosts}}: {names}",
     "jumpHost": "Jump host: {from} → {to}",
+    "viaHost": "Sent through: {from} → {to}",
     "jumpMissing": "Jump host missing: this host will not connect until you choose one"
   },
   "workspace": {
@@ -177,8 +178,8 @@
     "refreshed": "Your data changed since this preview. The preview was updated.",
     "secretsWarning": "Saved secrets will go to new servers",
     "trust": "I trust these servers",
-    "directWarning": "These hosts will connect directly, without their jump host",
-    "direct": "Connect these hosts directly",
+    "directWarning": "These will connect directly, without the host they go through",
+    "direct": "Connect them directly",
     "backupNote": "A backup of your current data is saved first.",
     "submit": "Import",
     "submitReplace": "Replace…",
