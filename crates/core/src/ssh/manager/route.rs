@@ -2,6 +2,7 @@
 //! `direct-tcpip` channel of the previous hop: the SSH session runs end to end from this computer,
 //! so the jump host sees an address and encrypted bytes, never a credential.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
@@ -67,6 +68,28 @@ impl super::Connection {
         self.identity.endpoint == endpoint
             && self.path.iter().eq(route.iter().map(|h| &h.connection_id))
     }
+}
+
+/// The last connection of `route`, when every one of it is open, to the address its host has now
+/// and through the hops before it.
+fn last_of(
+    sessions: &HashMap<String, super::Connection>,
+    route: &[Hop],
+) -> Result<Option<Carrier>, SshError> {
+    let mut last = None;
+    for (i, hop) in route.iter().enumerate() {
+        let conn = sessions
+            .get(&hop.connection_id)
+            .filter(|c| c.is_live())
+            .ok_or_else(|| ended(hop))?;
+        if !conn.is_at(&hop.endpoint(), &route[..i]) {
+            return Err(SshError::JumpChanged {
+                jump: hop.name.clone(),
+            });
+        }
+        last = Some(Carrier::of(&hop.connection_id, conn));
+    }
+    Ok(last)
 }
 
 /// The live connection that carries another one.
@@ -260,21 +283,7 @@ impl SshManager {
     /// jump host that is not connected is an error, never a direct connection, and so is one
     /// edited since it connected: it is not the route the user sees and saved the password for.
     pub(super) async fn carrier_of(&self, target: &Target) -> Result<Option<Carrier>, SshError> {
-        let sessions = self.sessions.lock().await;
-        let mut carrier = None;
-        for (i, hop) in target.route.iter().enumerate() {
-            let conn = sessions
-                .get(&hop.connection_id)
-                .filter(|c| c.is_live())
-                .ok_or_else(|| ended(hop))?;
-            if !conn.is_at(&hop.endpoint(), &target.route[..i]) {
-                return Err(SshError::JumpChanged {
-                    jump: hop.name.clone(),
-                });
-            }
-            carrier = Some(Carrier::of(&hop.connection_id, conn));
-        }
-        Ok(carrier)
+        last_of(&*self.sessions.lock().await, &target.route)
     }
 
     /// A stream to `target` through `carrier`: the jump host resolves the name and connects.
@@ -334,10 +343,11 @@ impl SshManager {
         out.into_iter().map(|c| c.info.clone()).collect()
     }
 
-    /// The open connection of a test's jump host, unless the host was edited since: a test is
-    /// about the route as it is now.
+    /// The open connection of a test's jump host, unless that host or one before it was edited
+    /// since: a test is about the route as it is now.
     pub(super) async fn carrier_as(&self, target: &Target) -> Option<Carrier> {
         let sessions = self.sessions.lock().await;
+        last_of(&sessions, &target.route).ok()?;
         let id = &target.connection_id;
         let conn = sessions.get(id).filter(|c| c.is_live())?;
         conn.is_at(&target.endpoint(), &target.route)
