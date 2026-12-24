@@ -712,3 +712,51 @@ async fn a_jump_host_edited_since_it_connected_carries_nothing_new() {
     c.targets[2].route = c.targets[..2].iter().map(hop).collect();
     c.connect_all().await;
 }
+
+#[tokio::test]
+async fn a_test_does_not_borrow_a_jump_host_behind_an_edited_one() {
+    let mut c = chain(211, 3).await;
+    c.connect(0).await.unwrap();
+    c.connect(1).await.unwrap();
+    c.targets[0].username = "other".into();
+    c.targets[1].route = vec![hop(&c.targets[0])];
+    c.targets[2].route = c.targets[..2].iter().map(hop).collect();
+    let mut ticket = c.manager.start_test("t").unwrap();
+    c.hop_probe(&mut ticket, 0).await.unwrap();
+    c.hop_probe(&mut ticket, 1).await.unwrap();
+    // The open one goes through the first host as it was.
+    assert_eq!(c.servers[1].accepted(), 2);
+    c.last_probe(&mut ticket).await.unwrap();
+}
+
+/// What a shell of the test server answers to `text`.
+async fn echo(channel: &mut russh::Channel<russh::client::Msg>, text: &'static [u8]) {
+    channel.data(text).await.unwrap();
+    while let Some(msg) = channel.wait().await {
+        if let russh::ChannelMsg::Data { data } = msg {
+            assert_eq!(&data[..], text);
+            return;
+        }
+    }
+    panic!("the shell ended");
+}
+
+#[tokio::test]
+async fn a_flooding_host_whose_connection_is_stuck_does_not_stall_its_jump_host() {
+    let c = chain(214, 2).await;
+    c.connect_all().await;
+    let (mut other, _session) = c.manager.open_channel("c0").await.unwrap();
+    other.request_shell(true).await.unwrap();
+    echo(&mut other, b"before").await;
+    // Nobody reads this shell: its connection stops taking data, as it does when it is stuck
+    // writing to a host that does not read.
+    let (flooded, _held) = c.manager.open_channel("c1").await.unwrap();
+    flooded.request_shell(true).await.unwrap();
+    flooded.data(SHELL_FLOOD).await.unwrap();
+    eventually("the flood", || c.servers[1].flood_sent() > 1024 * 1024).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    timeout(Duration::from_secs(15), echo(&mut other, b"after"))
+        .await
+        .expect("the other session stalls");
+    assert!(c.connected().await.contains(&"c0".to_owned()));
+}

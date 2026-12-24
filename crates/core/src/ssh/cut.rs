@@ -2,9 +2,9 @@
 //! owns its stream and outlives a cancelled connect, and a channel of another connection has no
 //! socket to shut down, so the stream itself is made to fail.
 
-use std::future::Future as _;
 use std::io;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
@@ -12,7 +12,7 @@ use std::time::Duration;
 use tokio::io::{
     AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _, ReadBuf, copy, split,
 };
-use tokio::sync::{oneshot, watch};
+use tokio::sync::{Notify, mpsc, oneshot, watch};
 
 pub trait Wire: AsyncRead + AsyncWrite + Send + Unpin {}
 impl<T: AsyncRead + AsyncWrite + Send + Unpin> Wire for T {}
@@ -102,45 +102,106 @@ impl Drop for Cutter {
 /// Bytes a server may send ahead of a handshake that is not reading.
 const AHEAD: usize = 256 * 1024;
 
+/// Bytes in the pipe to the user, on top of the ones kept for it.
+const PIPE: usize = 64 * 1024;
+
 /// How long the last bytes of a closed connection may take to leave.
 const FLUSH: Duration = Duration::from_secs(2);
 
-/// Reads `channel` ahead of its user. russh delivers a channel's data from the loop that serves
-/// the whole connection: a channel nobody reads, as during a host key prompt, would stall every
-/// other one of the jump host. Until `ready` turns true, a server that sends more than fits is
-/// dropped instead; after that it is slowed down like any other.
+/// Bytes kept for the user of an open connection before the channel is no longer read.
+const BACKLOG: usize = 8 * 1024 * 1024;
+
+/// With the backlog full, the user must take at least `STALL_BYTES` in each `STALL`.
+const STALL: Duration = Duration::from_secs(10);
+const STALL_BYTES: usize = 64 * 1024;
+
+/// What was read from the channel and not yet passed on.
+#[derive(Default)]
+struct Backlog {
+    waiting: AtomicUsize,
+    /// All the bytes passed on so far.
+    taken: AtomicUsize,
+    moved: Notify,
+}
+
+impl Backlog {
+    fn took(&self, n: usize) {
+        self.waiting.fetch_sub(n, Ordering::Relaxed);
+        self.taken.fetch_add(n, Ordering::Relaxed);
+        self.moved.notify_one();
+    }
+
+    /// Waits until the backlog fits again; `false` when its user takes next to nothing.
+    async fn fits(&self) -> bool {
+        let room = async {
+            while self.waiting.load(Ordering::Relaxed) > BACKLOG {
+                self.moved.notified().await;
+            }
+        };
+        tokio::pin!(room);
+        loop {
+            let before = self.taken.load(Ordering::Relaxed);
+            if tokio::time::timeout(STALL, &mut room).await.is_ok() {
+                return true;
+            }
+            if self.taken.load(Ordering::Relaxed) - before < STALL_BYTES {
+                return false;
+            }
+        }
+    }
+}
+
+/// Reads `channel` ahead of its user. russh grants a channel more data as soon as some arrives,
+/// and delivers it from the loop that serves the whole connection: a channel nobody reads, as
+/// during a host key prompt or once a server stopped reading what it is sent, stalls every other
+/// one of the jump host. Until `ready` turns true, a server that sends more than `AHEAD` is
+/// dropped. After that a backlog is kept; once full, a slow user slows the jump host down to its
+/// pace, and one that takes nothing is dropped.
 pub fn read_ahead(channel: impl Wire + 'static, ready: watch::Receiver<bool>) -> impl Wire {
-    let (near, far) = tokio::io::duplex(AHEAD);
+    let (near, far) = tokio::io::duplex(PIPE);
     let (near, near_end) = cuttable(near);
     let dropped = near_end.watch();
     tokio::spawn(async move {
         let (mut from_channel, mut to_channel) = split(channel);
         let (mut from_user, mut to_user) = split(far);
-        let down = async {
+        let backlog = Backlog::default();
+        let (queue, mut queued) = mpsc::unbounded_channel::<Vec<u8>>();
+        // Resolves to whether what is queued still goes to the user.
+        let read = async {
+            let queue = queue;
             let mut buf = vec![0; 32 * 1024];
             loop {
                 let n = match from_channel.read(&mut buf).await {
-                    Ok(0) | Err(_) => return,
+                    Ok(0) | Err(_) => return true,
                     Ok(n) => n,
                 };
-                let write = to_user.write_all(&buf[..n]);
-                tokio::pin!(write);
-                let done = std::future::poll_fn(|cx| {
-                    Poll::Ready(match write.as_mut().poll(cx) {
-                        Poll::Ready(r) => Some(r.is_ok()),
-                        Poll::Pending => None,
-                    })
-                });
-                match done.await {
-                    Some(true) => {}
-                    Some(false) => return,
-                    None if !*ready.borrow() => {
-                        log::warn!("a server sent too much before its handshake ended");
-                        return;
-                    }
-                    None if write.await.is_err() => return,
-                    None => {}
+                let waiting = backlog.waiting.fetch_add(n, Ordering::Relaxed) + n;
+                if queue.send(buf[..n].to_vec()).is_err() {
+                    return false;
                 }
+                if waiting > AHEAD && !*ready.borrow() {
+                    log::warn!("a server sent too much before its handshake ended");
+                    return false;
+                }
+                if waiting > BACKLOG && !backlog.fits().await {
+                    log::warn!("a connection that stopped taking data was dropped");
+                    return false;
+                }
+            }
+        };
+        let pass_on = async {
+            while let Some(data) = queued.recv().await {
+                if to_user.write_all(&data).await.is_err() {
+                    return;
+                }
+                backlog.took(data.len());
+            }
+        };
+        let down = async {
+            tokio::pin!(read, pass_on);
+            tokio::select! {
+                rest = &mut read => if rest { pass_on.as_mut().await },
+                () = &mut pass_on => {}
             }
         };
         let up = async {
@@ -295,5 +356,39 @@ mod tests {
         user.read_exact(&mut got).await.unwrap();
         user.write_all(b"ok").await.unwrap();
         assert_eq!(&sent.await.unwrap(), b"ok");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_user_that_stops_taking_data_is_dropped() {
+        let (channel, mut server) = tokio::io::duplex(1024);
+        let (_ready, open) = watch::channel(true);
+        let _user = read_ahead(channel, open);
+        let start = tokio::time::Instant::now();
+        let flood = vec![7; BACKLOG + AHEAD * 4];
+        assert!(server.write_all(&flood).await.is_err());
+        assert!(start.elapsed() < STALL * 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_transfer_larger_than_the_backlog_loses_nothing() {
+        let (channel, mut server) = tokio::io::duplex(1024);
+        let (_ready, open) = watch::channel(true);
+        let mut user = read_ahead(channel, open);
+        let sent: Vec<u8> = (0..BACKLOG + AHEAD * 8).map(|i| (i % 251) as u8).collect();
+        let expected = sent.clone();
+        let sending = tokio::spawn(async move {
+            server.write_all(&sent).await.unwrap();
+        });
+        let mut got = Vec::new();
+        let mut buf = vec![0; STALL_BYTES];
+        // Slower than the server at every moment, and with the backlog full for minutes.
+        while got.len() < AHEAD * 6 {
+            tokio::time::sleep(STALL / 3).await;
+            user.read_exact(&mut buf).await.unwrap();
+            got.extend_from_slice(&buf);
+        }
+        user.read_to_end(&mut got).await.unwrap();
+        sending.await.unwrap();
+        assert!(got == expected);
     }
 }
