@@ -16,7 +16,7 @@ pub const FORMAT: &str = "carapace-data";
 /// The latest version read. Version 2 adds request nodes, version 3 jump hosts.
 pub const VERSION: u64 = 3;
 const REQUESTS_SINCE: u64 = 2;
-const JUMP_HOSTS_SINCE: u64 = 3;
+pub(super) const JUMP_HOSTS_SINCE: u64 = 3;
 /// Same cap as `data.json`.
 pub const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
 /// Messages of an invalid file shown at most.

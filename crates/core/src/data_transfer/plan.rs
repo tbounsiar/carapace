@@ -1322,6 +1322,9 @@ impl<'a> Builder<'a> {
     /// Imported hosts connect through the imported or matched host under its id here. One that
     /// is not in the result, or not in the host's scope there, keeps the file's id: the host
     /// shows its jump host as missing and refuses to connect, never directly.
+    ///
+    /// A file of an earlier version cannot say that a host had a jump host: a merge keeps the one
+    /// the matched host has here, rather than make it direct.
     fn jump_hosts(&mut self) {
         let imported: HashSet<&str> = self.node_map.values().map(String::as_str).collect();
         let scopes: HashMap<&str, Option<&str>> = self
@@ -1343,11 +1346,17 @@ impl<'a> Builder<'a> {
                     .then(|| (h.id.clone(), here.clone()))
             })
             .collect();
+        let keeps =
+            self.strategy == Strategy::Merge && self.ctx.file.version < format::JUMP_HOSTS_SINCE;
         for node in &mut self.result.nodes {
-            if let Node::Host(h) = node
-                && let Some(jump) = mapped.get(&h.id)
-            {
+            let Node::Host(h) = node else { continue };
+            if let Some(jump) = mapped.get(&h.id) {
                 h.jump_host_id = Some(jump.clone());
+            } else if keeps
+                && h.jump_host_id.is_none()
+                && let Some(here) = self.ctx.local.host(&h.id)
+            {
+                h.jump_host_id = here.jump_host_id.clone();
             }
         }
     }

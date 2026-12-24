@@ -374,3 +374,23 @@ fn a_variable_that_moves_a_jump_host_lists_the_hosts_behind_it() {
     let item = out.plan.items.iter().find(|i| i.name == "gate").unwrap();
     assert_eq!(item.redirects, ["bastion"], "the address that moved");
 }
+
+#[test]
+fn merging_a_file_that_cannot_hold_jump_hosts_keeps_the_ones_here() {
+    let here = home(vec![
+        host(1, "bastion", None, None),
+        via(host(2, "db", None, None), 1),
+    ]);
+    let direct = vec![host(1, "bastion", None, None), host(2, "db", None, None)];
+    let mut f = home_file(direct);
+    f.version = 2;
+    let out = run(&here, &f, Strategy::Merge);
+    assert_eq!(h(&out.result, "db").jump_host_id, Some(id(1)));
+    assert!(jump_changes(&out).is_empty());
+    let out = run(&here, &f, Strategy::Replace);
+    assert_eq!(h(&out.result, "db").jump_host_id, None);
+    assert_eq!(jump_changes(&out).len(), 1);
+    f.version = 3;
+    let out = run(&here, &f, Strategy::Merge);
+    assert_eq!(h(&out.result, "db").jump_host_id, None);
+}
