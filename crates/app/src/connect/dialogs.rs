@@ -148,7 +148,7 @@ fn hop_line(id: &'static str, hop: &HopContext, cx: &App) -> impl IntoElement {
     div()
         .id(id)
         .role(gpui_kit::Role::Label)
-        .aria_label(hop.line())
+        .aria_value(hop.line())
         .text_sm()
         .text_color(cx.theme().muted_foreground)
         .child(hop.line())

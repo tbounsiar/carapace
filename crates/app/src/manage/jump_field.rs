@@ -217,7 +217,7 @@ pub fn field(picker: &Picker, state: State, name: &str) -> Field {
                         div()
                             .id("host-jump-route")
 .role(gpui_kit::Role::Label)
-                            .aria_label(spoken)
+                            .aria_value(spoken)
                             .child(text),
                     )
                     .child(t(
@@ -229,7 +229,7 @@ pub fn field(picker: &Picker, state: State, name: &str) -> Field {
                     h_flex()
                         .id("host-jump-note")
                         .role(gpui_kit::Role::Label)
-                        .aria_label(note.clone())
+                        .aria_value(note.clone())
                         .gap_1()
                         .when(missing, |d| {
                             d.text_color(danger)
