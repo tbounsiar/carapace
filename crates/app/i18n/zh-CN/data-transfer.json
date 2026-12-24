@@ -170,6 +170,7 @@
     "details": "详细信息（{count}）",
     "connectionsTitle": "{count, plural, other {# 个已连接的主机受到影响}}",
     "tabsTitle": "打开的标签页受到影响",
+    "listTotal": "共 {count} 项。滚动列表可查看全部。",
     "connectionsBody": "{names} {count, plural, other {将被删除、移动到其他项目、在已删除的环境中打开，或经由此类主机连接，并会断开连接。}}",
     "secretsTitle": "导入后需要设置的机密",
     "variablesTitle": "需要定义的变量",

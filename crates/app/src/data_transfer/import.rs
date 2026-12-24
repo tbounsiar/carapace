@@ -17,8 +17,8 @@ use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window, div, px, rems,
+    AnyElement, App, AppContext as _, Context, Entity, FontWeight, IntoElement, ParentElement as _,
+    Render, SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px, rems,
 };
 
 use super::{count_text, join, kind_label, notify, notify_error, pick_open};
@@ -196,7 +196,7 @@ impl ImportView {
         let route_lines =
             |changes: Vec<&RouteChange>| changes.into_iter().map(route_line).collect();
         if !changed.is_empty() {
-            body = body.child(full_list("import-routes", route_lines(changed)));
+            body = body.child(full_list("import-routes", route_lines(changed), cx));
         }
         if !plan.missing_jump_hosts.is_empty() {
             let missing = t(
@@ -208,11 +208,11 @@ impl ImportView {
                 .iter()
                 .map(|m| format!("{} — {missing}", place(&m.location, &m.host)).into())
                 .collect();
-            body = body.child(
-                div()
-                    .text_color(cx.theme().danger)
-                    .child(full_list("import-missing-jumps", lines)),
-            );
+            body = body.child(div().text_color(cx.theme().danger).child(full_list(
+                "import-missing-jumps",
+                lines,
+                cx,
+            )));
         }
         if !plan.affected_connected_hosts.is_empty() {
             let names = host_names(&plan.affected_connected_hosts, cx);
@@ -300,7 +300,7 @@ impl ImportView {
                             "Saved secrets will go to new servers",
                         ),
                     ))
-                    .child(full_list("import-secret-lines", lines))
+                    .child(full_list("import-secret-lines", lines, cx))
                     .child(
                         Checkbox::new("import-trust")
                             .self_start()
@@ -324,7 +324,7 @@ impl ImportView {
                             "These will connect directly, without the host they go through",
                         ),
                     ))
-                    .child(full_list("import-direct-lines", route_lines(direct)))
+                    .child(full_list("import-direct-lines", route_lines(direct), cx))
                     .child(
                         Checkbox::new("import-direct")
                             .self_start()
@@ -406,18 +406,40 @@ fn place(location: &[String], host: &str) -> String {
     parts.join(" / ")
 }
 
-/// Every line: what an import does to routes and secrets is never cut, a long list scrolls.
-fn full_list(id: &'static str, lines: Vec<SharedString>) -> impl IntoElement {
+/// The lines of a [`full_list`] that show without scrolling; the next one is cut in half.
+const LIST_ROWS: usize = 6;
+
+/// Every line: what an import does to routes and secrets is never cut. A long list scrolls and
+/// says how long it is, the scrollbar alone does not always show.
+fn full_list(id: &'static str, lines: Vec<SharedString>, cx: &App) -> impl IntoElement {
+    let count = lines.len();
     v_flex()
-        .id(id)
-        .max_h(rems(10.))
         .gap_1()
-        .overflow_y_scrollbar()
-        .children(
-            lines
-                .into_iter()
-                .map(|line| div().flex_none().text_sm().child(line)),
+        .child(
+            v_flex()
+                .max_h(rems(10.75))
+                .gap_1()
+                .overflow_y_scrollbar()
+                // By default an id is per call site: the lists would scroll together.
+                .id(id)
+                .children(
+                    lines
+                        .into_iter()
+                        .map(|line| div().flex_none().text_sm().child(line)),
+                ),
         )
+        .when(count > LIST_ROWS, |d| {
+            d.child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(tf(
+                        "dataTransfer.import.listTotal",
+                        "{count} in total. Scroll the list to see them all.",
+                        &[("count", &count.to_string())],
+                    )),
+            )
+        })
 }
 
 fn jump_text(value: &ChangeValue) -> SharedString {

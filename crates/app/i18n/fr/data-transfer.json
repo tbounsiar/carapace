@@ -170,6 +170,7 @@
     "details": "Détails ({count})",
     "connectionsTitle": "{count, plural, one {# hôte connecté est concerné} other {# hôtes connectés sont concernés}}",
     "tabsTitle": "Des onglets ouverts sont concernés",
+    "listTotal": "{count} au total. Faites défiler la liste pour tout voir.",
     "connectionsBody": "{names} {count, plural, one {est supprimé, déplacé vers un autre projet, ouvert dans un environnement supprimé ou joint via un tel hôte. Il est déconnecté.} other {sont supprimés, déplacés vers un autre projet, ouverts dans un environnement supprimé ou joints via un tel hôte. Ils sont déconnectés.}}",
     "secretsTitle": "Secrets à définir après l’importation",
     "variablesTitle": "Variables à définir",

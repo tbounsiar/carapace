@@ -170,6 +170,7 @@
     "details": "Detalles ({count})",
     "connectionsTitle": "{count, plural, one {# host conectado se ve afectado} other {# hosts conectados se ven afectados}}",
     "tabsTitle": "Hay pestañas abiertas afectadas",
+    "listTotal": "{count} en total. Desplace la lista para verlos todos.",
     "connectionsBody": "{names} {count, plural, one {se elimina, se mueve a otro proyecto, está abierto en un entorno eliminado o pasa por un host así. Se desconecta.} other {se eliminan, se mueven a otro proyecto, están abiertos en un entorno eliminado o pasan por un host así. Se desconectan.}}",
     "secretsTitle": "Secretos por definir después de importar",
     "variablesTitle": "Variables por definir",

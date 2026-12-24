@@ -170,6 +170,7 @@
     "details": "Details ({count})",
     "connectionsTitle": "{count, plural, one {# verbundener Host ist betroffen} other {# verbundene Hosts sind betroffen}}",
     "tabsTitle": "Offene Tabs sind betroffen",
+    "listTotal": "{count} insgesamt. Scrollen Sie in der Liste, um alle zu sehen.",
     "connectionsBody": "{names} {count, plural, one {wird gelöscht, in ein anderes Projekt verschoben, ist in einer gelöschten Umgebung geöffnet oder läuft über einen solchen Host. Die Verbindung wird getrennt.} other {werden gelöscht, in ein anderes Projekt verschoben, sind in einer gelöschten Umgebung geöffnet oder laufen über einen solchen Host. Ihre Verbindungen werden getrennt.}}",
     "secretsTitle": "Nach dem Import festzulegende Secrets",
     "variablesTitle": "Zu definierende Variablen",
