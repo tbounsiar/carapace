@@ -1,3 +1,4 @@
+use carapace_core::config::model::ApiKeyPlace;
 use carapace_core::error::CommandError;
 use carapace_core::http::format::Refusal;
 use carapace_core::http::requests::{self, PreviewState, Problem};
@@ -20,7 +21,8 @@ use gpui_kit::{
 
 use super::kv::{KvRows, MAX_ROWS};
 use super::view::{
-    AUTH_KINDS, AuthKind, BODY_KINDS, BodyKind, METHODS, RequestView, SECTIONS, Section,
+    API_KEY_PLACES, AUTH_KINDS, ApiKeyNote, AuthKind, BODY_KINDS, BodyKind, METHODS, RequestView,
+    SECTIONS, Section,
 };
 use super::{CONTEXT, SaveRequest, SendRequest, format, response};
 use crate::i18n::{error_text, t, tf};
@@ -53,6 +55,7 @@ fn auth_kind_label(kind: AuthKind) -> SharedString {
         AuthKind::None => t("requests.auth.kind.none", "None"),
         AuthKind::Basic => t("requests.auth.kind.basic", "Basic"),
         AuthKind::Bearer => t("requests.auth.kind.bearer", "Bearer"),
+        AuthKind::ApiKey => t("requests.auth.kind.apiKey", "API key"),
     }
 }
 
@@ -527,7 +530,8 @@ impl RequestView {
     fn auto_headers(&self, cx: &App) -> impl IntoElement {
         let preview = self.preview(cx);
         let url = (preview.state == PreviewState::Ok).then_some(preview.url.as_str());
-        let headers = format::automatic_headers(&self.draft(cx), url);
+        let key_name = self.resolved_key_name(cx);
+        let headers = format::automatic_headers(&self.draft(cx), url, key_name.as_deref());
         let theme = cx.theme();
         let mono = crate::terminal::mono_font(cx);
         v_flex()
@@ -781,7 +785,7 @@ impl RequestView {
                 v_flex()
                     .gap_1()
                     .child(note(label.clone(), cx))
-                    .child(Input::new(input).small())
+                    .child(Input::new(input).small().aria_label(label))
                     .when_some(error, |d, e| {
                         d.child(div().text_xs().text_color(danger).child(e))
                     })
@@ -809,6 +813,13 @@ impl RequestView {
                 .max_w(px(480.))
                 .child(secret_field(t("requests.auth.token", "Token"), &self.token))
                 .into_any_element(),
+            AuthKind::ApiKey => {
+                let value = div().id("req-auth-value").child(secret_field(
+                    t("requests.auth.apiKey.value", "Value"),
+                    &self.api_key_value,
+                ));
+                self.api_key_fields(value.into_any_element(), cx)
+            }
         };
         v_flex()
             .gap_3()
@@ -823,6 +834,85 @@ impl RequestView {
                     cx,
                 ))
             })
+            .into_any_element()
+    }
+
+    fn api_key_fields(&self, value: AnyElement, cx: &mut Context<Self>) -> AnyElement {
+        let this = cx.entity().downgrade();
+        let place = self.api_key_place;
+        let selected = API_KEY_PLACES.iter().position(|p| *p == place).unwrap_or(0);
+        let places = TabBar::new("req-auth-place")
+            .segmented()
+            .small()
+            .children(API_KEY_PLACES.map(|p| {
+                Tab::new().label(match p {
+                    ApiKeyPlace::Header => t("requests.auth.apiKey.header", "Header"),
+                    ApiKeyPlace::Query => t("requests.auth.apiKey.query", "Query parameter"),
+                })
+            }))
+            .selected_index(selected)
+            .on_click(move |ix, window, cx| {
+                let _ = this.update(cx, |v, cx| {
+                    v.set_api_key_place(API_KEY_PLACES[*ix], window, cx)
+                });
+            });
+        let typed = self.api_key_name.read(cx).value();
+        let name_error = if typed.trim().is_empty() {
+            Some(t("requests.auth.apiKey.nameRequired", "Enter a name."))
+        } else {
+            self.resolved_key_name(cx)
+                .and_then(|name| carapace_core::vars::api_key_name(place, &name).err())
+                .map(|text| error_text(&CommandError::new("invalid_input", text)))
+        };
+        let name_label = t("requests.auth.apiKey.name", "Name");
+        let line = self.api_key_note(cx).map(|n| match n {
+            ApiKeyNote::SentAs(preview) => tf(
+                "requests.auth.apiKey.sentAs",
+                "Sent as {preview}",
+                &[("preview", &preview)],
+            ),
+            ApiKeyNote::Replaced(name) => match place {
+                ApiKeyPlace::Header => tf(
+                    "requests.auth.apiKey.replacedHeader",
+                    "Not used: Headers already has {name}.",
+                    &[("name", &name)],
+                ),
+                ApiKeyPlace::Query => tf(
+                    "requests.auth.apiKey.replacedParam",
+                    "Not used: Params already has {name}.",
+                    &[("name", &name)],
+                ),
+            },
+        });
+        v_flex()
+            .gap_3()
+            .max_w(px(480.))
+            .child(
+                v_flex()
+                    .gap_1()
+                    .items_start()
+                    .child(note(t("requests.auth.apiKey.place", "Send in"), cx))
+                    .child(places),
+            )
+            .child(
+                v_flex()
+                    .id("req-auth-name")
+                    .gap_1()
+                    .child(note(name_label.clone(), cx))
+                    .child(
+                        Input::new(&self.api_key_name)
+                            .small()
+                            .aria_label(name_label),
+                    )
+                    .when_some(self.value_note(&typed, cx), |d, hint| {
+                        d.child(note(hint, cx))
+                    })
+                    .when_some(name_error, |d, e| {
+                        d.child(div().text_xs().text_color(cx.theme().danger).child(e))
+                    }),
+            )
+            .child(value)
+            .when_some(line, |d, line| d.child(note(line, cx).id("req-auth-note")))
             .into_any_element()
     }
 

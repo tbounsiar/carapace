@@ -796,3 +796,48 @@ fn a_new_authentication_keeps_every_other_field_as_saved_now() {
     invalid(s.set_host_auth(&id, blank));
     not_found(s.set_host_auth("gone", AuthMethod::Agent), "host");
 }
+
+#[test]
+fn only_a_file_with_an_api_key_has_the_version_older_builds_refuse() {
+    use crate::config::model::{ApiKeyPlace, RequestAuth};
+    let w = world();
+    let gw = w.s.create_host(None, None, &input("gw")).unwrap();
+    w.s.create_host(None, None, &through("db", &gw.id)).unwrap();
+    let r = w.s.create_request(None, None, "r", None).unwrap();
+    assert_eq!(version(&w.d), 6);
+    let keyed = RequestDefinition {
+        auth: RequestAuth::ApiKey {
+            place: ApiKeyPlace::Query,
+            name: "api_key".into(),
+            value: Some("${token}".into()),
+        },
+        ..RequestDefinition::default()
+    };
+    w.s.update_request(&r.id, &keyed).unwrap();
+    assert_eq!(version(&w.d), 7);
+    let again = ConfigStore::new(w.d.path().to_path_buf());
+    let cfg = again.snapshot().unwrap();
+    assert_eq!(cfg.request(&r.id).unwrap().definition, keyed);
+    w.s.update_request(&r.id, &RequestDefinition::default())
+        .unwrap();
+    assert_eq!(version(&w.d), 6);
+}
+
+#[test]
+fn an_api_key_value_is_one_secret_reference() {
+    use crate::config::model::{ApiKeyPlace, RequestAuth};
+    let (_d, s) = store();
+    let r = s.create_request(None, None, "r", None).unwrap();
+    let with = |name: &str, value: &str| RequestDefinition {
+        auth: RequestAuth::ApiKey {
+            place: ApiKeyPlace::Header,
+            name: name.into(),
+            value: Some(value.into()),
+        },
+        ..RequestDefinition::default()
+    };
+    s.update_request(&r.id, &with("X-${env}", "${token}"))
+        .unwrap();
+    assert!(s.update_request(&r.id, &with("X", "typed-key")).is_err());
+    assert!(s.update_request(&r.id, &with("X-${", "${token}")).is_err());
+}

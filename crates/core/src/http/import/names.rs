@@ -58,7 +58,7 @@ pub(super) fn slug(raw: &str) -> String {
 
 /// Names whose values are credentials. A match turns a literal value into a secret variable.
 /// Separators and case do not matter: `Ocp-Apim-Subscription-Key`, `app_key`, `x_pwd`.
-pub(super) fn is_sensitive_name(name: &str) -> bool {
+pub(crate) fn is_sensitive_name(name: &str) -> bool {
     const ENDS: [&str; 5] = ["key", "pass", "pwd", "secret", "token"];
     const HAS: [&str; 10] = [
         "jwt",

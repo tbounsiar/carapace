@@ -28,6 +28,7 @@
   "environmentInHome": "主页中的请求没有环境",
   "headerName": "第 {row} 个请求头的名称无效",
   "headerReserved": "{name} 由系统自动设置",
+  "apiKeyName": "API 密钥没有有效的名称",
   "headerValue": "{name} 的值不是有效的请求头值",
   "sendRunning": "此请求正在发送中",
   "unresolved": "无法准备该请求",

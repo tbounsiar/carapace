@@ -3,8 +3,8 @@ use thiserror::Error;
 use super::resolve::{Layers, SecretRef};
 use super::template::{Segment, parse_capped, single_reference};
 use crate::config::model::{
-    HttpMethod, Part, RequestAuth, RequestBody, RequestDefinition, RequestSettings, Row, Template,
-    VariableKind,
+    ApiKeyPlace, HttpMethod, Part, RequestAuth, RequestBody, RequestDefinition, RequestSettings,
+    Row, Template, VariableKind,
 };
 use crate::config::validate::{self, MAX_BODY_BYTES, MAX_ROW_CHARS, MAX_URL_CHARS};
 use crate::text::{Localized, Text};
@@ -65,6 +65,47 @@ pub enum ResolvedRequestAuth {
     Bearer {
         token: Option<SecretRef>,
     },
+    ApiKey {
+        place: ApiKeyPlace,
+        name: String,
+        value: SecretRef,
+    },
+}
+
+/// Headers Carapace always sets itself.
+const RESERVED_HEADERS: [&str; 3] = ["host", "content-length", "transfer-encoding"];
+
+/// Whether a resolved name can carry an API key.
+pub fn api_key_name(place: ApiKeyPlace, name: &str) -> Result<(), Text> {
+    let header = place == ApiKeyPlace::Header;
+    if header
+        && RESERVED_HEADERS
+            .iter()
+            .any(|r| r.eq_ignore_ascii_case(name))
+    {
+        return Err(crate::text!(
+            "errors.http.headerReserved",
+            "the {name} header is set by Carapace",
+            name = name
+        ));
+    }
+    if name.is_empty()
+        || (header && hyper::header::HeaderName::from_bytes(name.as_bytes()).is_err())
+    {
+        return Err(crate::text!(
+            "errors.http.apiKeyName",
+            "the API key does not have a valid name"
+        ));
+    }
+    Ok(())
+}
+
+/// Whether an enabled row of this name takes the place of an API key called `key`.
+pub fn replaces_api_key(place: ApiKeyPlace, row: &str, key: &str) -> bool {
+    match place {
+        ApiKeyPlace::Header => row.trim().eq_ignore_ascii_case(key),
+        ApiKeyPlace::Query => row == key,
+    }
 }
 
 /// What a request sends, plain parts resolved, secrets as references. The URL is the stored
@@ -105,6 +146,7 @@ impl ResolvedRequest {
         let auth = match &self.auth {
             ResolvedRequestAuth::Basic { password, .. } => password.as_ref(),
             ResolvedRequestAuth::Bearer { token } => token.as_ref(),
+            ResolvedRequestAuth::ApiKey { value, .. } => Some(value),
             ResolvedRequestAuth::None => None,
         };
         if let Some(s) = auth
@@ -326,6 +368,10 @@ pub fn request_references(d: &RequestDefinition, all_rows: bool) -> Vec<&str> {
             templates.extend(password.as_deref());
         }
         RequestAuth::Bearer { token } => templates.extend(token.as_deref()),
+        RequestAuth::ApiKey { name, value, .. } => {
+            templates.push(name);
+            templates.extend(value.as_deref());
+        }
     }
     let mut out: Vec<&str> = Vec::new();
     for t in templates {
@@ -396,6 +442,32 @@ pub fn resolve_request(
                 .secret("token", token)
                 .map(|t| ResolvedRequestAuth::Bearer { token: Some(t) }),
         },
+        RequestAuth::ApiKey { value: None, .. } => Some(ResolvedRequestAuth::None),
+        RequestAuth::ApiKey { place, name, value } => r
+            .plain(name, crate::vars::MAX_TEMPLATE_CHARS, Place::Plain)
+            .and_then(|name| {
+                let name = name.trim().to_owned();
+                let rows = match place {
+                    ApiKeyPlace::Header => &headers,
+                    ApiKeyPlace::Query => &query,
+                };
+                if let Err(e) = api_key_name(*place, &name) {
+                    r.error(e);
+                    return None;
+                }
+                if rows
+                    .iter()
+                    .any(|h| replaces_api_key(*place, &h.name, &name))
+                {
+                    return Some(ResolvedRequestAuth::None);
+                }
+                r.secret("value", value)
+                    .map(|value| ResolvedRequestAuth::ApiKey {
+                        place: *place,
+                        name,
+                        value,
+                    })
+            }),
     };
     if !r.missing.is_empty() {
         return Err(RequestResolveError::Missing(r.missing));

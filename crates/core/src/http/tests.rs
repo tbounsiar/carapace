@@ -12,7 +12,7 @@ use super::redact::MASK;
 use super::transport::Tcp;
 use super::*;
 use crate::config::model::{
-    HttpMethod, RequestAuth, RequestBody, RequestDefinition, RequestSettings, Row,
+    ApiKeyPlace, HttpMethod, RequestAuth, RequestBody, RequestDefinition, RequestSettings, Row,
 };
 use crate::config::{Variable, VariableKind};
 use crate::vars::{Layers, Level, SecretRef, resolve_request};
@@ -264,8 +264,8 @@ async fn sends_secrets_where_placed_and_masks_them_everywhere() {
 
     assert_eq!(seen.method, "POST");
     assert_eq!(
-        seen.target, "/echo?key=k3y-v4lue%2Fx%2By+z&plain=a+b",
-        "query rows are form-encoded"
+        seen.target, "/echo?key=k3y-v4lue%2Fx%2By%20z&plain=a%20b",
+        "a space is %20 in a query"
     );
     assert_eq!(seen.header("x-token"), Some("pre-t0ken-value-123"));
     let b64 = data_encoding::BASE64.encode(b"me:hunter2hunter2");
@@ -304,7 +304,7 @@ async fn sends_secrets_where_placed_and_masks_them_everywhere() {
     let sent = &result.sent;
     assert_eq!(
         sent.url,
-        format!("{}?key={MASK}&plain=a+b", server.url("/echo"))
+        format!("{}?key={MASK}&plain=a%20b", server.url("/echo"))
     );
     assert_eq!(
         sent.body_preview.as_deref(),
@@ -1007,4 +1007,159 @@ fn the_result_serializes_as_the_frontend_reads_it() {
     let v = serde_json::to_value(text).unwrap();
     assert_eq!(v["shownBytes"], 1);
     assert_eq!(v["stoppedAtCap"], false);
+}
+
+fn api_key(place: ApiKeyPlace, name: &str) -> RequestAuth {
+    RequestAuth::ApiKey {
+        place,
+        name: name.into(),
+        value: Some("${api_key}".into()),
+    }
+}
+
+#[tokio::test]
+async fn an_api_key_in_a_header_is_sent_masked_and_dropped_on_another_origin() {
+    let target = serve(echo()).await;
+    let start = serve(redirect("302 Found", target.url("/next"))).await;
+    let mut d = get(&start.url("/start"));
+    d.auth = api_key(ApiKeyPlace::Header, "X-API-Key");
+    let result = send(&d).await.unwrap();
+    assert_eq!(start.seen()[0].header("x-api-key"), Some("k3y-v4lue/x+y z"));
+    assert_eq!(target.seen()[0].header("x-api-key"), None);
+    assert_eq!(result.dropped_auth_hosts, vec!["127.0.0.1".to_owned()]);
+
+    let server = serve(echo()).await;
+    d.url = server.url("/echo");
+    let result = send(&d).await.unwrap();
+    assert_no_secret(&result);
+    let echoed = text(&result);
+    assert!(echoed.contains(&format!("X-Api-Key: {MASK}")), "{echoed}");
+    let sent = result
+        .sent
+        .headers
+        .iter()
+        .find(|h| h.name == "x-api-key")
+        .unwrap();
+    assert_eq!((sent.value.as_str(), sent.automatic), (MASK, true));
+}
+
+#[tokio::test]
+async fn an_api_key_in_the_query_comes_after_the_rows_and_stays_masked() {
+    let server = serve(echo()).await;
+    let mut d = get(&server.url("/echo?a=1"));
+    d.query = vec![row("q", "x y")];
+    d.auth = api_key(ApiKeyPlace::Query, "api_key");
+    let result = send(&d).await.unwrap();
+    assert_eq!(
+        server.seen()[0].target,
+        "/echo?a=1&q=x%20y&api_key=k3y-v4lue%2Fx%2By%20z"
+    );
+    assert_no_secret(&result);
+    assert_eq!(
+        result.sent.url,
+        server.url(&format!("/echo?a=1&q=x%20y&api_key={MASK}"))
+    );
+    assert!(
+        !text(&result).contains("k3y-v4lue"),
+        "the encoded value is masked too: {}",
+        text(&result)
+    );
+
+    let target = serve(echo()).await;
+    let start = serve(redirect("302 Found", target.url("/next"))).await;
+    d.url = start.url("/start");
+    send(&d).await.unwrap();
+    assert_eq!(target.seen()[0].target, "/next");
+}
+
+#[tokio::test]
+async fn an_enabled_row_takes_the_place_of_the_api_key() {
+    let server = serve(echo()).await;
+    let mut d = get(&server.url("/"));
+    d.headers = vec![row("x-api-key", "typed")];
+    d.auth = api_key(ApiKeyPlace::Header, "X-API-Key");
+    send(&d).await.unwrap();
+    d.headers[0].enabled = false;
+    send(&d).await.unwrap();
+    d.query = vec![row("api_key", "typed")];
+    d.auth = api_key(ApiKeyPlace::Query, "api_key");
+    send(&d).await.unwrap();
+    let seen = server.seen();
+    let keys = |s: &Seen| {
+        s.headers
+            .iter()
+            .filter(|(n, _)| n.eq_ignore_ascii_case("x-api-key"))
+            .map(|(_, v)| v.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(keys(&seen[0]), ["typed"]);
+    assert_eq!(keys(&seen[1]), ["k3y-v4lue/x+y z"]);
+    assert_eq!(seen[2].target, "/?api_key=typed");
+}
+
+#[tokio::test]
+async fn an_api_key_replaces_an_automatic_header_of_its_name() {
+    let server = serve(echo()).await;
+    let mut d = get(&server.url("/"));
+    d.auth = api_key(ApiKeyPlace::Header, "User-Agent");
+    send(&d).await.unwrap();
+    let agents: Vec<_> = server.seen()[0]
+        .headers
+        .iter()
+        .filter(|(n, _)| n.eq_ignore_ascii_case("user-agent"))
+        .map(|(_, v)| v.clone())
+        .collect();
+    assert_eq!(agents, ["k3y-v4lue/x+y z"]);
+}
+
+#[test]
+fn an_api_key_needs_a_usable_name_and_a_value() {
+    let globals = vars();
+    let layers = Layers {
+        global: &globals,
+        project: None,
+        environment: None,
+    };
+    let refused = |place, name: &str| {
+        let mut d = get("http://a.example/");
+        d.auth = api_key(place, name);
+        resolve_request(&d, layers).is_err()
+    };
+    for name in [
+        "Host",
+        "content-length",
+        "Transfer-Encoding",
+        "",
+        " ",
+        "a b",
+        "é",
+    ] {
+        assert!(refused(ApiKeyPlace::Header, name), "{name:?}");
+    }
+    assert!(refused(ApiKeyPlace::Query, " "));
+    assert!(!refused(ApiKeyPlace::Query, "host"));
+    assert!(refused(ApiKeyPlace::Header, "X-${token}"), "a secret name");
+
+    let mut d = get("http://a.example/");
+    d.auth = RequestAuth::ApiKey {
+        place: ApiKeyPlace::Header,
+        name: "X-API-Key".into(),
+        value: None,
+    };
+    assert_eq!(resolve(&d).auth, crate::vars::ResolvedRequestAuth::None);
+}
+
+#[tokio::test]
+async fn a_form_body_keeps_plus_for_a_space() {
+    let server = serve(echo()).await;
+    let mut d = get(&server.url("/"));
+    d.method = HttpMethod::Post;
+    d.query = vec![row("a b", "c+d")];
+    d.body = RequestBody::Form {
+        fields: vec![row("a b", "c d")],
+    };
+    send(&d).await.unwrap();
+    let seen = &server.seen()[0];
+    assert_eq!(seen.target, "/?a%20b=c%2Bd");
+    assert_eq!(seen.body, b"a+b=c+d");
 }

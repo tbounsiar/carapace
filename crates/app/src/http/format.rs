@@ -31,7 +31,7 @@ pub fn size(bytes: u64) -> String {
 /// A header the send adds unless the request sets its own.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AutoHeader {
-    pub name: &'static str,
+    pub name: String,
     /// `None` when only known at send time; `hint` says where it comes from.
     pub value: Option<String>,
     pub hint: Option<AutoHint>,
@@ -46,12 +46,14 @@ pub enum AutoHint {
 }
 
 /// The headers the core adds at send time, in its order (`http::build`). `url` is the
-/// resolved URL when the preview has one. Authorization only ever shows the mask.
+/// resolved URL when the preview has one, `key_name` the resolved name of an API key.
+/// Authorization and the key only ever show the mask.
 pub fn automatic_headers(
     draft: &carapace_core::config::model::RequestDefinition,
     url: Option<&str>,
+    key_name: Option<&str>,
 ) -> Vec<AutoHeader> {
-    use carapace_core::config::model::{RequestAuth, RequestBody};
+    use carapace_core::config::model::{ApiKeyPlace, RequestAuth, RequestBody};
     let host = url.and_then(url_host).filter(|h| !h.is_empty());
     let mut list = vec![
         (
@@ -67,12 +69,24 @@ pub fn automatic_headers(
         ("Accept", Some("*/*".to_owned()), None),
         ("Accept-Encoding", Some("gzip, deflate".to_owned()), None),
     ];
-    if !matches!(draft.auth, RequestAuth::None) {
-        list.push((
-            "Authorization",
-            Some(carapace_core::http::MASK.to_owned()),
-            None,
-        ));
+    let mask = Some(carapace_core::http::MASK.to_owned());
+    let mut key = None;
+    match &draft.auth {
+        RequestAuth::None => {}
+        RequestAuth::Basic { .. } | RequestAuth::Bearer { .. } => {
+            list.push(("Authorization", mask, None));
+        }
+        RequestAuth::ApiKey { place, value, .. } => {
+            let name = key_name.filter(|n| {
+                *place == ApiKeyPlace::Header
+                    && value.is_some()
+                    && carapace_core::vars::api_key_name(*place, n).is_ok()
+            });
+            if let Some(name) = name {
+                key = Some(name.to_ascii_lowercase());
+                list.push((name, mask, None));
+            }
+        }
     }
     let content_type = match &draft.body {
         RequestBody::None => None,
@@ -95,12 +109,20 @@ pub fn automatic_headers(
         .filter(|r| r.enabled)
         .map(|r| r.name.trim().to_ascii_lowercase())
         .collect();
+    // The key also takes the place of an automatic header of its name, listed twice then.
+    let key_row = key.as_ref().map(|_| 4);
     list.into_iter()
-        .map(|(name, value, hint)| AutoHeader {
-            name,
-            value,
-            hint,
-            overridden: name != "Content-Length" && own.contains(&name.to_ascii_lowercase()),
+        .enumerate()
+        .map(|(i, (name, value, hint))| {
+            let lower = name.to_ascii_lowercase();
+            AutoHeader {
+                name: name.to_owned(),
+                value,
+                hint,
+                overridden: name != "Content-Length"
+                    && (own.contains(&lower)
+                        || (key.as_ref() == Some(&lower) && key_row != Some(i))),
+            }
         })
         .collect()
 }
@@ -141,7 +163,7 @@ mod tests {
         use carapace_core::config::model::{RequestAuth, RequestBody, RequestDefinition, Row};
         let mut d = RequestDefinition::default();
         let names = |d: &RequestDefinition, url| {
-            automatic_headers(d, url)
+            automatic_headers(d, url, None)
                 .into_iter()
                 .map(|h| h.name)
                 .collect::<Vec<_>>()
@@ -151,12 +173,15 @@ mod tests {
             ["Host", "User-Agent", "Accept", "Accept-Encoding"]
         );
         assert_eq!(
-            automatic_headers(&d, Some("https://u@api.example:443/x"))[0]
+            automatic_headers(&d, Some("https://u@api.example:443/x"), None)[0]
                 .value
                 .as_deref(),
             Some("api.example")
         );
-        assert_eq!(automatic_headers(&d, None)[0].hint, Some(AutoHint::Host));
+        assert_eq!(
+            automatic_headers(&d, None, None)[0].hint,
+            Some(AutoHint::Host)
+        );
         d.body = RequestBody::Json { text: "{}".into() };
         d.auth = RequestAuth::Bearer { token: None };
         d.headers = vec![Row {
@@ -164,11 +189,44 @@ mod tests {
             value: "x".into(),
             enabled: true,
         }];
-        let all = automatic_headers(&d, Some("http://h:8080/"));
+        let all = automatic_headers(&d, Some("http://h:8080/"), None);
         assert_eq!(all[0].value.as_deref(), Some("h:8080"));
         assert!(all[2].overridden);
         assert_eq!(all[4].value.as_deref(), Some(carapace_core::http::MASK));
         assert_eq!(all[5].value.as_deref(), Some("application/json"));
         assert_eq!(all[6].hint, Some(AutoHint::Length));
+    }
+
+    #[test]
+    fn an_api_key_header_is_listed_masked() {
+        use carapace_core::config::model::{ApiKeyPlace, RequestAuth, RequestDefinition, Row};
+        let mut d = RequestDefinition {
+            auth: RequestAuth::ApiKey {
+                place: ApiKeyPlace::Header,
+                name: "X-API-Key".into(),
+                value: Some("${key}".into()),
+            },
+            ..RequestDefinition::default()
+        };
+        let list = |d: &RequestDefinition, name| {
+            automatic_headers(d, None, name)
+                .into_iter()
+                .map(|h| (h.name, h.overridden))
+                .collect::<Vec<_>>()
+        };
+        let all = automatic_headers(&d, None, Some("X-API-Key"));
+        assert_eq!(all[4].name, "X-API-Key");
+        assert_eq!(all[4].value.as_deref(), Some(carapace_core::http::MASK));
+        assert_eq!(list(&d, None).len(), 4, "its name does not resolve");
+        assert_eq!(list(&d, Some("Host")).len(), 4, "refused when sending");
+        let agent = list(&d, Some("user-agent"));
+        assert_eq!(agent[1], ("User-Agent".into(), true));
+        assert_eq!(agent[4], ("user-agent".into(), false));
+        d.headers = vec![Row {
+            name: "x-api-key".into(),
+            value: "typed".into(),
+            enabled: true,
+        }];
+        assert_eq!(list(&d, Some("X-API-Key"))[4], ("X-API-Key".into(), true));
     }
 }

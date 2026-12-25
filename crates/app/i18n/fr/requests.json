@@ -140,7 +140,8 @@
     "kind": {
       "none": "Aucune",
       "basic": "Basic",
-      "bearer": "Bearer"
+      "bearer": "Bearer",
+      "apiKey": "Clé d’API"
     },
     "none": "Aucune authentification n’est envoyée.",
     "username": "Nom d’utilisateur",
@@ -150,7 +151,18 @@
     "required": "Choisissez une variable secrète.",
     "hint": "Les variables secrètes se définissent dans les variables du projet ou les variables globales. Leurs valeurs restent dans le trousseau du système.",
     "noSecrets": "Aucune variable secrète pour l’instant.",
-    "global": "Variables globales"
+    "global": "Variables globales",
+    "apiKey": {
+      "place": "Envoyer dans",
+      "header": "En-tête",
+      "query": "Paramètre de requête",
+      "name": "Nom",
+      "value": "Valeur",
+      "nameRequired": "Saisissez un nom.",
+      "sentAs": "Envoyé sous la forme {preview}",
+      "replacedHeader": "Non utilisée : En-têtes contient déjà {name}.",
+      "replacedParam": "Non utilisée : Paramètres contient déjà {name}."
+    }
   },
   "settings": {
     "redirects": "Suivre les redirections",

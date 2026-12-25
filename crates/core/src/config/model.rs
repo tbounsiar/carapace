@@ -178,6 +178,20 @@ pub enum RequestAuth {
         #[serde(default)]
         token: Option<Template>,
     },
+    /// Builds before this kind existed refuse the file that holds one (see `store::serialize`).
+    ApiKey {
+        place: ApiKeyPlace,
+        name: Template,
+        #[serde(default)]
+        value: Option<Template>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ApiKeyPlace {
+    Header,
+    Query,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

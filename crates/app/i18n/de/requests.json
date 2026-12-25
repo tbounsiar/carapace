@@ -140,7 +140,8 @@
     "kind": {
       "none": "Keine",
       "basic": "Basic",
-      "bearer": "Bearer"
+      "bearer": "Bearer",
+      "apiKey": "API-Schlüssel"
     },
     "none": "Es wird keine Authentifizierung gesendet.",
     "username": "Benutzername",
@@ -150,7 +151,18 @@
     "required": "Wählen Sie eine geheime Variable aus.",
     "hint": "Geheime Variablen werden in den Projekt- oder globalen Variablen festgelegt. Ihre Werte bleiben im Systemschlüsselbund.",
     "noSecrets": "Noch keine geheimen Variablen.",
-    "global": "Global"
+    "global": "Global",
+    "apiKey": {
+      "place": "Senden in",
+      "header": "Header",
+      "query": "Query-Parameter",
+      "name": "Name",
+      "value": "Wert",
+      "nameRequired": "Geben Sie einen Namen ein.",
+      "sentAs": "Gesendet als {preview}",
+      "replacedHeader": "Nicht verwendet: Header enthält bereits {name}.",
+      "replacedParam": "Nicht verwendet: Parameter enthält bereits {name}."
+    }
   },
   "settings": {
     "redirects": "Weiterleitungen folgen",

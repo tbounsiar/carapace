@@ -4,13 +4,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use carapace_core::config::model::{
-    HttpMethod, Part, PartKind, Request, RequestAuth, RequestBody, RequestDefinition,
+    ApiKeyPlace, HttpMethod, Part, PartKind, Request, RequestAuth, RequestBody, RequestDefinition,
     RequestSettings, Row,
 };
 use carapace_core::error::CommandError;
 use carapace_core::http::format::{self as pretty, Refusal, TextFormat};
 use carapace_core::http::requests::{self, Preview};
 use carapace_core::http::{self, HttpResult};
+use carapace_core::vars;
 use gpui_kit::component::input::{EditorState, InputEvent, InputState};
 use gpui_kit::{
     App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Focusable, SharedString,
@@ -64,9 +65,33 @@ pub enum AuthKind {
     None,
     Basic,
     Bearer,
+    ApiKey,
 }
 
-pub const AUTH_KINDS: [AuthKind; 3] = [AuthKind::None, AuthKind::Basic, AuthKind::Bearer];
+pub const AUTH_KINDS: [AuthKind; 4] = [
+    AuthKind::None,
+    AuthKind::Basic,
+    AuthKind::Bearer,
+    AuthKind::ApiKey,
+];
+
+pub const API_KEY_PLACES: [ApiKeyPlace; 2] = [ApiKeyPlace::Header, ApiKeyPlace::Query];
+
+/// The name an API key has until the user types another.
+fn default_key_name(place: ApiKeyPlace) -> &'static str {
+    match place {
+        ApiKeyPlace::Header => "X-API-Key",
+        ApiKeyPlace::Query => "api_key",
+    }
+}
+
+/// What the line under the API key fields says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ApiKeyNote {
+    SentAs(String),
+    /// An enabled row of the same name is sent instead.
+    Replaced(String),
+}
 
 pub const METHODS: [HttpMethod; 7] = [
     HttpMethod::Get,
@@ -122,6 +147,9 @@ pub struct RequestView {
     pub(super) username: Entity<InputState>,
     pub(super) password: Entity<InputState>,
     pub(super) token: Entity<InputState>,
+    pub(super) api_key_place: ApiKeyPlace,
+    pub(super) api_key_name: Entity<InputState>,
+    pub(super) api_key_value: Entity<InputState>,
     pub(super) follow_redirects: bool,
     pub(super) timeout: Entity<InputState>,
     pub(super) via_host_id: Option<String>,
@@ -234,10 +262,23 @@ impl RequestView {
             RequestAuth::Bearer { token } => {
                 (AuthKind::Bearer, "", "", token.as_deref().unwrap_or(""))
             }
+            RequestAuth::ApiKey { .. } => (AuthKind::ApiKey, "", "", ""),
+        };
+        let (api_key_place, api_key_name, api_key_value) = match &d.auth {
+            RequestAuth::ApiKey { place, name, value } => {
+                (*place, name.as_str(), value.as_deref().unwrap_or(""))
+            }
+            _ => (
+                ApiKeyPlace::Header,
+                default_key_name(ApiKeyPlace::Header),
+                "",
+            ),
         };
         let username = text_input(username, "", window, cx);
         let password = text_input(password, "${password}", window, cx);
         let token = text_input(token, "${token}", window, cx);
+        let api_key_name = text_input(api_key_name, "", window, cx);
+        let api_key_value = text_input(api_key_value, "${api_key}", window, cx);
         let timeout = text_input(&d.settings.timeout_secs.to_string(), "30", window, cx);
         let response_body = cx.new(|cx| {
             EditorState::new(window, cx)
@@ -245,19 +286,27 @@ impl RequestView {
                 .line_number(true)
         });
 
-        let mut watch: Vec<Subscription> =
-            [&url, &content_type, &username, &password, &token, &timeout]
-                .into_iter()
-                .map(|input| {
-                    cx.subscribe(input, |this: &mut Self, _, event: &InputEvent, cx| {
-                        if let InputEvent::Change = event {
-                            this.save_error = None;
-                            this.format_failed = None;
-                            cx.notify();
-                        }
-                    })
-                })
-                .collect();
+        let mut watch: Vec<Subscription> = [
+            &url,
+            &content_type,
+            &username,
+            &password,
+            &token,
+            &api_key_name,
+            &api_key_value,
+            &timeout,
+        ]
+        .into_iter()
+        .map(|input| {
+            cx.subscribe(input, |this: &mut Self, _, event: &InputEvent, cx| {
+                if let InputEvent::Change = event {
+                    this.save_error = None;
+                    this.format_failed = None;
+                    cx.notify();
+                }
+            })
+        })
+        .collect();
         watch.push(cx.subscribe(&body_text, |this, _, event: &InputEvent, cx| {
             if let InputEvent::Change = event {
                 this.format_failed = None;
@@ -313,6 +362,9 @@ impl RequestView {
             username,
             password,
             token,
+            api_key_place,
+            api_key_name,
+            api_key_value,
             follow_redirects: d.settings.follow_redirects,
             timeout,
             via_host_id: d.via_host_id.clone(),
@@ -383,6 +435,11 @@ impl RequestView {
             },
             AuthKind::Bearer => RequestAuth::Bearer {
                 token: secret(&self.token),
+            },
+            AuthKind::ApiKey => RequestAuth::ApiKey {
+                place: self.api_key_place,
+                name: v(&self.api_key_name),
+                value: secret(&self.api_key_value),
             },
         };
         RequestDefinition {
@@ -494,6 +551,60 @@ impl RequestView {
     pub fn set_auth_kind(&mut self, kind: AuthKind, cx: &mut Context<Self>) {
         self.auth_kind = kind;
         cx.notify();
+    }
+
+    pub fn set_api_key_place(
+        &mut self,
+        place: ApiKeyPlace,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.api_key_name.read(cx).value() == default_key_name(self.api_key_place) {
+            self.api_key_name.update(cx, |input, cx| {
+                input.set_value(default_key_name(place), window, cx)
+            });
+        }
+        self.api_key_place = place;
+        cx.notify();
+    }
+
+    /// `template` with its plain variables resolved under the active environment.
+    fn plain_text(&self, template: &str, cx: &App) -> Option<String> {
+        let config = AppModel::global(cx).read(cx).config.as_ref()?;
+        let env = self.environment(cx).map(|(id, _)| id);
+        requests::plain_text(config, self.project_id.as_deref(), env.as_deref(), template)
+    }
+
+    /// The API key's name once resolved; `None` while a variable of it is missing or secret.
+    pub(super) fn resolved_key_name(&self, cx: &App) -> Option<String> {
+        self.plain_text(&self.api_key_name.read(cx).value(), cx)
+            .map(|name| name.trim().to_owned())
+    }
+
+    /// `None` while the key has no usable name or value.
+    pub(super) fn api_key_note(&self, cx: &App) -> Option<ApiKeyNote> {
+        let place = self.api_key_place;
+        let name = self.resolved_key_name(cx)?;
+        vars::api_key_name(place, &name).ok()?;
+        vars::single_reference(self.api_key_value.read(cx).value().trim())?;
+        let rows = match place {
+            ApiKeyPlace::Header => &self.headers,
+            ApiKeyPlace::Query => &self.query,
+        };
+        let replaced = rows.read(cx).values(cx).iter().any(|row| {
+            row.enabled
+                && self
+                    .plain_text(&row.name, cx)
+                    .is_some_and(|n| vars::replaces_api_key(place, &n, &name))
+        });
+        Some(if replaced {
+            ApiKeyNote::Replaced(name)
+        } else {
+            ApiKeyNote::SentAs(match place {
+                ApiKeyPlace::Header => format!("{name}: {}", http::MASK),
+                ApiKeyPlace::Query => format!("{name}={}", http::MASK),
+            })
+        })
     }
 
     pub fn set_follow_redirects(&mut self, on: bool, cx: &mut Context<Self>) {

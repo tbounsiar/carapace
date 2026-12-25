@@ -9,6 +9,7 @@ use zeroize::Zeroizing;
 use super::error::HttpError;
 use super::redact::{MASK, Redactor};
 use super::target;
+use crate::config::model::ApiKeyPlace;
 use crate::vars::{
     Piece, ResolvedBody, ResolvedRequest, ResolvedRequestAuth, ResolvedRow, SecretRef, Value,
 };
@@ -149,9 +150,14 @@ impl Builder<'_> {
         rows: &[ResolvedRow],
         place: Where,
     ) -> Result<(Zeroizing<String>, String), HttpError> {
+        // `+` is a space in form bodies only; some servers read it as a plus sign in a URL.
+        let space = if place == Where::Body { "+" } else { "%20" };
         let encode = |s: &str| {
             let mut out = String::with_capacity(s.len() * 3);
-            out.extend(form_urlencoded::byte_serialize(s.as_bytes()));
+            out.extend(
+                form_urlencoded::byte_serialize(s.as_bytes())
+                    .map(|part| if part == "+" { space } else { part }),
+            );
             out
         };
         let mut pairs = Vec::with_capacity(rows.len());
@@ -288,7 +294,26 @@ pub fn prepare(
         uses: Vec::new(),
     };
     let base = target::parse(&r.url)?;
-    let (query, query_shown) = b.form(&r.query, Where::Query)?;
+    let (mut query, mut query_shown) = b.form(&r.query, Where::Query)?;
+    if let ResolvedRequestAuth::ApiKey {
+        place: ApiKeyPlace::Query,
+        name,
+        value,
+    } = &r.auth
+    {
+        let row = ResolvedRow {
+            name: name.clone(),
+            value: Value(vec![Piece::Secret(value.clone())]),
+        };
+        let (key, key_shown) = b.form(&[row], Where::Auth)?;
+        let sep = if query.is_empty() { "" } else { "&" };
+        let mut both = Zeroizing::new(String::with_capacity(query.len() + sep.len() + key.len()));
+        both.push_str(&query);
+        both.push_str(sep);
+        both.push_str(&key);
+        query = both;
+        query_shown = format!("{query_shown}{sep}{key_shown}");
+    }
     let url = Url::parse(&Zeroizing::new(target::with_query(&base, &query)))
         .map_err(|_| HttpError::InvalidUrl(super::error::UrlProblem::Syntax))?;
     let shown_url = target::with_query(&base, &query_shown);
@@ -364,8 +389,24 @@ pub fn prepare(
     };
     let body_uses_secret = b.uses.iter().any(|u| u.place == Where::Body);
 
+    use hyper::header;
     let auth = match &r.auth {
-        ResolvedRequestAuth::None | ResolvedRequestAuth::Bearer { token: None } => None,
+        ResolvedRequestAuth::None
+        | ResolvedRequestAuth::Bearer { token: None }
+        | ResolvedRequestAuth::ApiKey {
+            place: ApiKeyPlace::Query,
+            ..
+        } => None,
+        ResolvedRequestAuth::ApiKey {
+            place: ApiKeyPlace::Header,
+            name,
+            value,
+        } => {
+            crate::vars::api_key_name(ApiKeyPlace::Header, name).map_err(invalid)?;
+            let header = HeaderName::from_bytes(name.as_bytes()).map_err(|_| not_resolved())?;
+            let v = b.value_of(value, Where::Auth)?;
+            Some((header, prefixed("", v.expose_secret()), MASK.to_owned()))
+        }
         ResolvedRequestAuth::Basic { username, password } => {
             let secret = match password {
                 Some(p) => Some(b.value_of(p, Where::Auth)?.expose_secret()),
@@ -381,19 +422,31 @@ pub fn prepare(
             if let Some(p) = password {
                 b.redactor.basic(&p.name, encoded.clone());
             }
-            Some((prefixed("Basic ", &encoded), "Basic"))
+            Some((
+                header::AUTHORIZATION,
+                prefixed("Basic ", &encoded),
+                format!("Basic {MASK}"),
+            ))
         }
         ResolvedRequestAuth::Bearer { token: Some(t) } => {
             let v = b.value_of(t, Where::Auth)?;
-            Some((prefixed("Bearer ", v.expose_secret()), "Bearer"))
+            Some((
+                header::AUTHORIZATION,
+                prefixed("Bearer ", v.expose_secret()),
+                format!("Bearer {MASK}"),
+            ))
         }
     };
 
-    let has = |name: &HeaderName| user.iter().any(|(h, _)| h.name == *name);
+    // A header of the request, or the API key, takes the place of an automatic one.
+    let key_name = auth.as_ref().map(|(name, ..)| name.clone());
+    let has = |name: &HeaderName, secret: bool| {
+        user.iter().any(|(h, _)| h.name == *name) || (!secret && key_name.as_ref() == Some(name))
+    };
     let mut headers: Vec<OutHeader> = Vec::new();
     let mut shown_headers: Vec<SentHeader> = Vec::new();
     let mut automatic = |name: HeaderName, value: HeaderValue, shown: String, secret: bool| {
-        if !has(&name) {
+        if !has(&name, secret) {
             shown_headers.push(SentHeader {
                 name: name.as_str().to_owned(),
                 value: shown,
@@ -406,7 +459,6 @@ pub fn prepare(
             });
         }
     };
-    use hyper::header;
     let host = target::host_header(&url);
     automatic(
         header::HOST,
@@ -432,10 +484,10 @@ pub fn prepare(
         "gzip, deflate".into(),
         false,
     );
-    if let Some((value, scheme)) = auth {
-        let mut v = header_value(&value, &header::AUTHORIZATION)?;
+    if let Some((name, value, shown)) = auth {
+        let mut v = header_value(&value, &name)?;
         v.set_sensitive(true);
-        automatic(header::AUTHORIZATION, v, format!("{scheme} {MASK}"), true);
+        automatic(name, v, shown, true);
     }
     if let Some(ct) = &content_type {
         automatic(

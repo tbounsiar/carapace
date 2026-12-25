@@ -140,7 +140,8 @@
     "kind": {
       "none": "Nenhuma",
       "basic": "Basic",
-      "bearer": "Bearer"
+      "bearer": "Bearer",
+      "apiKey": "Chave de API"
     },
     "none": "Nenhuma autenticação é enviada.",
     "username": "Nome de usuário",
@@ -150,7 +151,18 @@
     "required": "Escolha uma variável secreta.",
     "hint": "As variáveis secretas são definidas nas variáveis do projeto ou nas globais. Seus valores ficam no chaveiro do sistema.",
     "noSecrets": "Nenhuma variável secreta ainda.",
-    "global": "Global"
+    "global": "Global",
+    "apiKey": {
+      "place": "Enviar em",
+      "header": "Cabeçalho",
+      "query": "Parâmetro de consulta",
+      "name": "Nome",
+      "value": "Valor",
+      "nameRequired": "Digite um nome.",
+      "sentAs": "Enviado como {preview}",
+      "replacedHeader": "Não usada: Cabeçalhos já tem {name}.",
+      "replacedParam": "Não usada: Parâmetros já tem {name}."
+    }
   },
   "settings": {
     "redirects": "Seguir redirecionamentos",

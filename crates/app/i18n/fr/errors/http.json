@@ -28,6 +28,7 @@
   "environmentInHome": "les requêtes de l’Accueil n’ont pas d’environnement",
   "headerName": "l’en-tête {row} a un nom non valide",
   "headerReserved": "{name} est défini automatiquement",
+  "apiKeyName": "la clé d’API n’a pas de nom valide",
   "headerValue": "la valeur de {name} n’est pas une valeur d’en-tête valide",
   "sendRunning": "cette requête est déjà en cours d’envoi",
   "unresolved": "la requête n’a pas pu être préparée",

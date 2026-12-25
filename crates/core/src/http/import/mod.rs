@@ -19,6 +19,7 @@ use crate::config::{TreeNode, VariableKind};
 
 pub use apply::{Applied, ApplyOptions, apply, scope_variables};
 pub use curl::parse_curl;
+pub(crate) use names::is_sensitive_name;
 pub use postman::parse_postman;
 
 /// A pasted curl command above this size is refused.

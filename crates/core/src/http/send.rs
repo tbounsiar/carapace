@@ -15,7 +15,9 @@ use crate::resolve::{required, var_key};
 use crate::secrets::SecretStore;
 use crate::ssh::{SshManager, connection_id};
 use crate::text::Localized;
-use crate::vars::{Layers, RequestResolveError, ResolvedRequest, resolve_request};
+use crate::vars::{
+    Layers, Level, RequestResolveError, ResolvedRequest, SecretRef, resolve_request,
+};
 
 type Res<T> = Result<T, CommandError>;
 
@@ -63,8 +65,15 @@ fn resolve_error(e: RequestResolveError, environment: Option<&Environment>) -> C
     }
 }
 
-fn secret_not_set(name: &str, environment: Option<&Environment>) -> CommandError {
-    let text = match environment {
+/// `level` tells the interface which variables page defines the secret.
+fn secret_not_set(secret: &SecretRef, environment: Option<&Environment>) -> CommandError {
+    let name = secret.name.as_str();
+    let level = match secret.level {
+        Level::Global => "global",
+        Level::Project(_) => "project",
+        Level::Environment(_) => "environment",
+    };
+    let mut text = match environment {
         Some(env) => crate::text!(
             "errors.http.secretNotSet",
             "the secret variable {name} has no value in {env}",
@@ -77,6 +86,7 @@ fn secret_not_set(name: &str, environment: Option<&Environment>) -> CommandError
             name = name
         ),
     };
+    text.params.insert("level".to_owned(), level.into());
     CommandError::new("secret_not_set", text)
 }
 
@@ -137,7 +147,7 @@ pub fn prepare(
         let key = var_key(&r.level, &r.name)?;
         let value = secrets
             .get_var(&key)?
-            .ok_or_else(|| secret_not_set(&r.name, environment))?;
+            .ok_or_else(|| secret_not_set(r, environment))?;
         values.0.insert(r.clone(), value);
     }
     Ok(Ready {

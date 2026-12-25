@@ -140,7 +140,8 @@
     "kind": {
       "none": "Ninguna",
       "basic": "Basic",
-      "bearer": "Bearer"
+      "bearer": "Bearer",
+      "apiKey": "Clave de API"
     },
     "none": "No se envía ninguna autenticación.",
     "username": "Nombre de usuario",
@@ -150,7 +151,18 @@
     "required": "Elige una variable secreta.",
     "hint": "Las variables secretas se definen en las variables del proyecto o en las globales. Sus valores se quedan en el llavero del sistema.",
     "noSecrets": "Aún no hay variables secretas.",
-    "global": "Global"
+    "global": "Global",
+    "apiKey": {
+      "place": "Enviar en",
+      "header": "Encabezado",
+      "query": "Parámetro de consulta",
+      "name": "Nombre",
+      "value": "Valor",
+      "nameRequired": "Escribe un nombre.",
+      "sentAs": "Se envía como {preview}",
+      "replacedHeader": "No se usa: Encabezados ya tiene {name}.",
+      "replacedParam": "No se usa: Parámetros ya tiene {name}."
+    }
   },
   "settings": {
     "redirects": "Seguir redirecciones",

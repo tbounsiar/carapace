@@ -140,7 +140,8 @@
     "kind": {
       "none": "无",
       "basic": "Basic",
-      "bearer": "Bearer"
+      "bearer": "Bearer",
+      "apiKey": "API 密钥"
     },
     "none": "不发送任何认证信息。",
     "username": "用户名",
@@ -150,7 +151,18 @@
     "required": "请选择机密变量。",
     "hint": "机密变量在项目变量或全局变量中定义。其值保存在系统钥匙串中。",
     "noSecrets": "还没有机密变量。",
-    "global": "全局"
+    "global": "全局",
+    "apiKey": {
+      "place": "发送位置",
+      "header": "请求头",
+      "query": "查询参数",
+      "name": "名称",
+      "value": "值",
+      "nameRequired": "请输入名称。",
+      "sentAs": "发送为 {preview}",
+      "replacedHeader": "未使用：请求头中已有 {name}。",
+      "replacedParam": "未使用：参数中已有 {name}。"
+    }
   },
   "settings": {
     "redirects": "跟随重定向",

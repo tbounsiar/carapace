@@ -140,7 +140,8 @@
     "kind": {
       "none": "None",
       "basic": "Basic",
-      "bearer": "Bearer"
+      "bearer": "Bearer",
+      "apiKey": "API key"
     },
     "none": "No authentication is sent.",
     "username": "Username",
@@ -150,7 +151,18 @@
     "required": "Pick a secret variable.",
     "hint": "Secret variables are defined in the project's or global Variables. Their values stay in the system keychain.",
     "noSecrets": "No secret variables yet.",
-    "global": "Global"
+    "global": "Global",
+    "apiKey": {
+      "place": "Send in",
+      "header": "Header",
+      "query": "Query parameter",
+      "name": "Name",
+      "value": "Value",
+      "nameRequired": "Enter a name.",
+      "sentAs": "Sent as {preview}",
+      "replacedHeader": "Not used: Headers already has {name}.",
+      "replacedParam": "Not used: Params already has {name}."
+    }
   },
   "settings": {
     "redirects": "Follow redirects",

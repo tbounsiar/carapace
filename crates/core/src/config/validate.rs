@@ -354,7 +354,7 @@ pub const MIN_TIMEOUT_SECS: u32 = 1;
 pub const MAX_TIMEOUT_SECS: u32 = 300;
 
 /// `field` is a code the translations select on: url, query, headers, body, contentType, form,
-/// multipart, username.
+/// multipart, username, apiKeyName.
 fn request_template(template: &str, field: &'static str, max: usize) -> Result<(), ConfigError> {
     vars::parse_capped(template, max).map(|_| ()).map_err(|e| {
         invalid(match e {
@@ -459,6 +459,10 @@ pub fn request_definition(d: &crate::config::model::RequestDefinition) -> Result
             secret_field(password, "password")?;
         }
         RequestAuth::Bearer { token } => secret_field(token, "token")?,
+        RequestAuth::ApiKey { name, value, .. } => {
+            request_template(name, "apiKeyName", vars::MAX_TEMPLATE_CHARS)?;
+            secret_field(value, "value")?;
+        }
     }
     if d.via_host_id
         .as_deref()

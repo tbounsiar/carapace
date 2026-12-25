@@ -2,13 +2,13 @@ use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
 use std::time::Duration;
 
-use carapace_core::config::model::{Request, RequestAuth, RequestDefinition};
+use carapace_core::config::model::{ApiKeyPlace, Request, RequestAuth, RequestDefinition};
 use carapace_core::config::{Variable, VariableKind, VariableScope};
 use carapace_core::secrets::VarKey;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use secrecy::SecretString;
 
-use super::view::{Phase, RequestView};
+use super::view::{ApiKeyNote, AuthKind, Phase, RequestView};
 use crate::backend::Backend;
 use crate::shell::workspace::TabItem as _;
 
@@ -357,4 +357,80 @@ fn a_text_body_formats_by_its_content_type(cx: &mut TestAppContext) {
     // The default `text/plain` reads the body like a blank content type.
     set(cx, "text/plain", "<r><a/></r>");
     assert_eq!(format(cx), ("<r>\n  <a/>\n</r>".into(), None));
+}
+
+fn api_key(place: ApiKeyPlace, name: &str, value: Option<&str>) -> RequestAuth {
+    RequestAuth::ApiKey {
+        place,
+        name: name.into(),
+        value: value.map(str::to_owned),
+    }
+}
+
+#[gpui_kit::test]
+fn an_api_key_keeps_a_typed_name_when_its_place_changes(cx: &mut TestAppContext) {
+    let (f, cx) = open("https://a.example/".into(), cx);
+    let auth = |cx: &mut VisualTestContext| f.view.read_with(cx, |v, cx| v.draft(cx).auth);
+    let place = |cx: &mut VisualTestContext, place| {
+        cx.update(|window, cx| {
+            f.view
+                .update(cx, |v, cx| v.set_api_key_place(place, window, cx))
+        })
+    };
+    f.view
+        .update(cx, |v, cx| v.set_auth_kind(AuthKind::ApiKey, cx));
+    assert_eq!(auth(cx), api_key(ApiKeyPlace::Header, "X-API-Key", None));
+    place(cx, ApiKeyPlace::Query);
+    assert_eq!(auth(cx), api_key(ApiKeyPlace::Query, "api_key", None));
+    place(cx, ApiKeyPlace::Header);
+    assert_eq!(auth(cx), api_key(ApiKeyPlace::Header, "X-API-Key", None));
+    cx.update(|window, cx| {
+        f.view.update(cx, |v, cx| {
+            v.api_key_name
+                .update(cx, |i, cx| i.set_value("X-Mine", window, cx));
+            v.api_key_value
+                .update(cx, |i, cx| i.set_value(" ${tok} ", window, cx));
+        })
+    });
+    place(cx, ApiKeyPlace::Query);
+    assert_eq!(
+        auth(cx),
+        api_key(ApiKeyPlace::Query, "X-Mine", Some("${tok}"))
+    );
+}
+
+#[gpui_kit::test]
+fn an_api_key_says_how_it_is_sent_or_what_replaces_it(cx: &mut TestAppContext) {
+    let port = server(true);
+    let (f, cx) = open(format!("http://127.0.0.1:{port}/"), cx);
+    let note = |cx: &mut VisualTestContext| f.view.read_with(cx, |v, cx| v.api_key_note(cx));
+    cx.update(|window, cx| {
+        f.view.update(cx, |v, cx| {
+            v.set_auth_kind(AuthKind::ApiKey, cx);
+            assert_eq!(v.api_key_note(cx), None, "no value yet");
+            v.api_key_value
+                .update(cx, |i, cx| i.set_value("${tok}", window, cx));
+        })
+    });
+    assert_eq!(
+        note(cx),
+        Some(ApiKeyNote::SentAs("X-API-Key: ••••••".into()))
+    );
+    cx.update(|window, cx| f.view.update(cx, |v, cx| v.send(window, cx)));
+    wait(cx, |cx| finished(&f.view, cx));
+    f.view.read_with(cx, |v, _| {
+        let body = v.shown_body().unwrap();
+        assert!(body.contains("••••••") && !body.contains(TOKEN), "{body}");
+        assert!(!body.to_lowercase().contains("authorization"), "{body}");
+    });
+    cx.update(|window, cx| {
+        f.view.update(cx, |v, cx| {
+            v.headers.update(cx, |rows, cx| {
+                rows.add(window, cx);
+                let key = rows.rows[0].key.clone();
+                key.update(cx, |i, cx| i.set_value("x-api-key", window, cx));
+            })
+        })
+    });
+    assert_eq!(note(cx), Some(ApiKeyNote::Replaced("X-API-Key".into())));
 }
