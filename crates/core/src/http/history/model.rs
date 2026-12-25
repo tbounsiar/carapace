@@ -318,7 +318,7 @@ fn decoded(text: &str) -> String {
 }
 
 /// A value (`next=https%3A%2F%2F…`) may hold an address or parameters of its own, encoded more
-/// than once. Past the last level looked at, what is still encoded counts as sensitive.
+/// than once. A value still encoded at the last level looked at counts as sensitive.
 fn holds_sensitive(value: &str) -> bool {
     const LEVELS: usize = 5;
     let mut value = value.to_owned();
@@ -332,7 +332,7 @@ fn holds_sensitive(value: &str) -> bool {
         }
         value = next;
     }
-    value.contains('%')
+    true
 }
 
 /// Whether `text` has a `name=value` with a sensitive name, wherever it stands.
@@ -341,7 +341,9 @@ fn names_sensitive(text: &str) -> bool {
     let mut pieces = text.split_inclusive(BOUNDS).peekable();
     while let Some(piece) = pieces.next() {
         if let Some(name) = piece.strip_suffix('=')
-            && pieces.peek().is_some_and(|v| !v.starts_with(BOUNDS))
+            && pieces
+                .peek()
+                .is_some_and(|v| !v.starts_with(['=', '&', '#', ';']))
             && is_sensitive(name)
         {
             return true;
@@ -480,6 +482,8 @@ mod tests {
             ("/cb?state=token%3Dabc%26x%3D1", "/cb?state=••••••"),
             ("/cb?state=x%3D1%26code%3Dabc", "/cb?state=••••••"),
             ("/cb?token%253Dabc", "/cb?••••••"),
+            ("/login?next=%2Fcb%3Ftoken%3D%2Fabc", "/login?next=••••••"),
+            ("/cb?state=token%252525253Dabc", "/cb?state=••••••"),
             ("/cb?token_string=abc", "/cb?token_string=••••••"),
             ("/a?q=100%&sum=a%3Db", "/a?q=100%&sum=a%3Db"),
             ("/a?data=dG9rZW4%3D%3D", "/a?data=dG9rZW4%3D%3D"),
