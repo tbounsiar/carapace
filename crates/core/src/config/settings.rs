@@ -181,6 +181,7 @@ pub struct Settings {
     pub default_key_type: Option<KeyType>,
     pub terminal_font_size: Option<u8>,
     pub key_folder: Option<String>,
+    pub request_history: Option<HistoryMode>,
     pub legacy_imported: bool,
     pub external_editor: Option<ExternalEditor>,
     pub analytics: Option<AnalyticsSettings>,
@@ -217,6 +218,34 @@ impl SidebarFilter {
     }
 }
 
+/// `request_history`: what the history of requests keeps. Any other value reads as unset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HistoryMode {
+    Off,
+    #[default]
+    WithoutBodies,
+    WithBodies,
+}
+
+impl HistoryMode {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::WithoutBodies => "without-bodies",
+            Self::WithBodies => "with-bodies",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "off" => Some(Self::Off),
+            "without-bodies" => Some(Self::WithoutBodies),
+            "with-bodies" => Some(Self::WithBodies),
+            _ => None,
+        }
+    }
+}
+
 /// `[updates]`; each key is read on its own. `auto_check` absent means on.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct UpdateSettings {
@@ -234,6 +263,7 @@ pub struct SettingsPatch {
     pub default_key_type: Option<KeyType>,
     pub terminal_font_size: Option<u8>,
     pub key_folder: Option<Option<String>>,
+    pub request_history: Option<HistoryMode>,
 }
 
 pub fn is_font_size(size: i64) -> bool {
@@ -291,6 +321,9 @@ impl Settings {
         if let Some(folder) = &patch.key_folder {
             self.key_folder = folder.clone();
         }
+        if let Some(mode) = patch.request_history {
+            self.request_history = Some(mode);
+        }
     }
 
     /// Only the values the file does not hold yet; a cleared accent or folder imports nothing.
@@ -306,6 +339,7 @@ impl Settings {
         if self.key_folder.is_none() {
             self.key_folder = patch.key_folder.clone().flatten();
         }
+        self.request_history = self.request_history.or(patch.request_history);
     }
 }
 
@@ -409,6 +443,7 @@ pub(super) fn read(doc: &DocumentMut) -> Settings {
         key_folder: text_of("key_folder")
             .filter(|f| check_key_folder(f).is_ok())
             .map(str::to_owned),
+        request_history: text_of("request_history").and_then(HistoryMode::from_name),
         legacy_imported: root.get("legacy_imported").and_then(Item::as_bool) == Some(true),
         external_editor: root
             .get("external_editor")
@@ -559,6 +594,10 @@ pub(super) fn write(doc: &mut DocumentMut, before: &Settings, after: &Settings) 
             "key_folder",
             after.key_folder.as_deref().map(Value::from),
         );
+    }
+    if before.request_history != after.request_history {
+        let v = after.request_history.map(|m| Value::from(m.name()));
+        put(root, "request_history", v);
     }
     if before.sidebar_filter != after.sidebar_filter {
         put(

@@ -1,8 +1,10 @@
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::text::{Localized, Text};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum UrlProblem {
     Syntax,
     Scheme,
@@ -10,7 +12,8 @@ pub enum UrlProblem {
     Userinfo,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum NetworkKind {
     Dns,
     Refused,
@@ -31,7 +34,8 @@ impl NetworkKind {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum TlsKind {
     Untrusted,
     Expired,
@@ -53,7 +57,8 @@ impl TlsKind {
 }
 
 /// Why a channel through the host a request is sent through failed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum ViaKind {
     /// The server does not forward TCP (`AllowTcpForwarding no`, unknown channel type).
     Prohibited,

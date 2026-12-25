@@ -1,0 +1,395 @@
+//! What an entry holds, and what is left out or masked before it is stored.
+
+use serde::{Deserialize, Serialize};
+
+use crate::config::model::RequestDefinition;
+use crate::http::error::{NetworkKind, TlsKind, UrlProblem, ViaKind};
+use crate::http::import::is_sensitive_name;
+use crate::http::{
+    BodyView, EnvironmentRef, HttpError, HttpResult, MASK, Redirect, Sent, Sizes, ViaRef,
+};
+
+/// Bytes of a text body kept in an entry.
+pub const MAX_STORED_BODY: usize = 1024 * 1024;
+
+/// How a send ended.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Outcome {
+    Response { status: u16, reason: String },
+    Failed(Failure),
+    Cancelled,
+}
+
+/// A failed send, by kind: its text is built when shown, in the current language.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Failure {
+    InvalidUrl(UrlProblem),
+    Network {
+        kind: NetworkKind,
+        host: String,
+    },
+    Tls {
+        kind: TlsKind,
+        host: String,
+    },
+    Via {
+        kind: ViaKind,
+        host: String,
+        via: String,
+    },
+    Timeout(u32),
+    TooManyRedirects,
+    Protocol,
+    Decoding,
+}
+
+impl Failure {
+    pub fn error(&self) -> HttpError {
+        match self.clone() {
+            Self::InvalidUrl(p) => HttpError::InvalidUrl(p),
+            Self::Network { kind, host } => HttpError::Network { kind, host },
+            Self::Tls { kind, host } => HttpError::Tls { kind, host },
+            Self::Via { kind, host, via } => HttpError::Via { kind, host, via },
+            Self::Timeout(secs) => HttpError::Timeout(secs),
+            Self::TooManyRedirects => HttpError::TooManyRedirects,
+            Self::Protocol => HttpError::Protocol,
+            Self::Decoding => HttpError::Decoding,
+        }
+    }
+}
+
+impl Outcome {
+    fn of(result: &Result<HttpResult, HttpError>) -> Self {
+        let failure = match result {
+            Ok(r) => {
+                return Self::Response {
+                    status: r.status,
+                    reason: r.reason.clone(),
+                };
+            }
+            Err(HttpError::Cancelled) => return Self::Cancelled,
+            Err(HttpError::InvalidUrl(p)) => Failure::InvalidUrl(*p),
+            Err(HttpError::Network { kind, host }) => Failure::Network {
+                kind: *kind,
+                host: host.clone(),
+            },
+            Err(HttpError::Tls { kind, host }) => Failure::Tls {
+                kind: *kind,
+                host: host.clone(),
+            },
+            Err(HttpError::Via { kind, host, via }) => Failure::Via {
+                kind: *kind,
+                host: host.clone(),
+                via: via.clone(),
+            },
+            Err(HttpError::Timeout(secs)) => Failure::Timeout(*secs),
+            Err(HttpError::TooManyRedirects) => Failure::TooManyRedirects,
+            Err(HttpError::Decoding) => Failure::Decoding,
+            Err(HttpError::Protocol | HttpError::InvalidInput(_)) => Failure::Protocol,
+        };
+        Self::Failed(failure)
+    }
+}
+
+/// What the list shows of an entry.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Summary {
+    pub method: String,
+    pub url: String,
+    pub outcome: Outcome,
+    pub duration_ms: u64,
+    /// Decoded size of the body, for a response.
+    pub body_bytes: Option<u64>,
+    pub environment: Option<EnvironmentRef>,
+    pub via: Option<ViaRef>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StoredBody {
+    /// The setting leaves bodies out.
+    Off,
+    Empty,
+    #[serde(rename_all = "camelCase")]
+    Binary {
+        content_type: Option<String>,
+        total_bytes: u64,
+    },
+    #[serde(rename_all = "camelCase")]
+    Text {
+        text: String,
+        content_type: Option<String>,
+        stored_bytes: u64,
+        total_bytes: u64,
+        cut: bool,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredResponse {
+    pub http_version: String,
+    pub sizes: Sizes,
+    pub headers: Vec<(String, String)>,
+    /// A header or redirect value was replaced by [`MASK`] because of its name.
+    pub headers_masked: bool,
+    pub body: StoredBody,
+    pub redacted_names: Vec<String>,
+    pub redirects: Vec<Redirect>,
+    pub dropped_auth_hosts: Vec<String>,
+    pub redirect_held: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Detail {
+    pub sent: Sent,
+    pub definition: RequestDefinition,
+    pub response: Option<StoredResponse>,
+}
+
+/// An entry ready to be sealed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewEntry {
+    pub request_id: String,
+    /// When the send started, in milliseconds since the Unix epoch.
+    pub at: i64,
+    pub summary: Summary,
+    pub detail: Detail,
+}
+
+/// A send that reached the network stage. Everything in it is already masked.
+#[derive(Debug)]
+pub struct Attempt {
+    pub at: i64,
+    pub duration_ms: u64,
+    pub sent: Sent,
+    pub result: Result<HttpResult, HttpError>,
+}
+
+impl NewEntry {
+    pub fn new(
+        request_id: &str,
+        definition: &RequestDefinition,
+        attempt: &Attempt,
+        environment: Option<&EnvironmentRef>,
+        via: Option<&ViaRef>,
+        with_body: bool,
+    ) -> Self {
+        let response = attempt.result.as_ref().ok();
+        Self {
+            request_id: request_id.to_owned(),
+            at: attempt.at,
+            summary: Summary {
+                method: attempt.sent.method.clone(),
+                url: attempt.sent.url.clone(),
+                outcome: Outcome::of(&attempt.result),
+                duration_ms: attempt.duration_ms,
+                body_bytes: response.map(|r| r.sizes.body),
+                environment: environment.cloned(),
+                via: via.cloned(),
+            },
+            detail: Detail {
+                sent: attempt.sent.clone(),
+                definition: definition.clone(),
+                response: response.map(|r| stored_response(r, with_body)),
+            },
+        }
+    }
+}
+
+fn stored_response(r: &HttpResult, with_body: bool) -> StoredResponse {
+    let mut headers_masked = false;
+    let headers = r
+        .headers
+        .iter()
+        .map(|(name, value)| {
+            let shown = if is_sensitive_name(name) && !value.is_empty() {
+                MASK.to_owned()
+            } else {
+                mask_parameters(value)
+            };
+            headers_masked |= shown != *value;
+            (name.clone(), shown)
+        })
+        .collect();
+    let redirects = r
+        .redirects
+        .iter()
+        .map(|hop| {
+            let url = mask_parameters(&hop.url);
+            headers_masked |= url != hop.url;
+            Redirect {
+                status: hop.status,
+                url,
+            }
+        })
+        .collect();
+    StoredResponse {
+        http_version: r.http_version.clone(),
+        sizes: r.sizes.clone(),
+        headers,
+        headers_masked,
+        body: stored_body(&r.body, with_body),
+        redacted_names: r.redacted_names.clone(),
+        redirects,
+        dropped_auth_hosts: r.dropped_auth_hosts.clone(),
+        redirect_held: r.redirect_held.clone(),
+    }
+}
+
+fn stored_body(body: &BodyView, with_body: bool) -> StoredBody {
+    match body {
+        BodyView::Empty => StoredBody::Empty,
+        BodyView::Binary {
+            content_type,
+            total_bytes,
+            ..
+        } => StoredBody::Binary {
+            content_type: content_type.clone(),
+            total_bytes: *total_bytes,
+        },
+        BodyView::Text { .. } if !with_body => StoredBody::Off,
+        BodyView::Text {
+            text,
+            content_type,
+            total_bytes,
+            truncated,
+            stopped_at_cap,
+            ..
+        } => {
+            let mut end = text.len().min(MAX_STORED_BODY);
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            StoredBody::Text {
+                text: text[..end].to_owned(),
+                content_type: content_type.clone(),
+                stored_bytes: end as u64,
+                total_bytes: *total_bytes,
+                cut: end < text.len() || *truncated || *stopped_at_cap,
+            }
+        }
+    }
+}
+
+fn is_sensitive_parameter(name: &str) -> bool {
+    let name: String = url::form_urlencoded::parse(name.as_bytes())
+        .map(|(n, _)| n.into_owned())
+        .collect();
+    // `code`: the one-time code an OAuth server puts in its redirect.
+    name.eq_ignore_ascii_case("code") || is_sensitive_name(&name)
+}
+
+/// `text`, a URL or a header value that may hold some, with the values of sensitive query and
+/// fragment parameters masked, and the user name and password of an address.
+pub(super) fn mask_parameters(text: &str) -> String {
+    const ENDS: [char; 9] = ['?', '#', '&', ';', ',', ' ', '"', '<', '>'];
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    let mut in_parameters = false;
+    while !rest.is_empty() {
+        let end = rest.find(ENDS).unwrap_or(rest.len());
+        let (piece, after) = rest.split_at(end);
+        match piece.split_once('=') {
+            Some((name, value))
+                if in_parameters && !value.is_empty() && is_sensitive_parameter(name) =>
+            {
+                out.push_str(name);
+                out.push('=');
+                out.push_str(MASK);
+            }
+            _ => out.push_str(&mask_userinfo(piece)),
+        }
+        let Some(separator) = after.chars().next() else {
+            break;
+        };
+        in_parameters = match separator {
+            '?' | '#' => true,
+            '&' | ';' => in_parameters,
+            _ => false,
+        };
+        out.push(separator);
+        rest = &after[separator.len_utf8()..];
+    }
+    out
+}
+
+fn mask_userinfo(piece: &str) -> String {
+    if let Some(start) = piece.find("//").map(|i| i + 2) {
+        let authority = piece[start..].find('/').map_or(piece.len(), |i| start + i);
+        if let Some(at) = piece[start..authority].rfind('@') {
+            return format!("{}{MASK}{}", &piece[..start], &piece[start + at..]);
+        }
+    }
+    piece.to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sensitive_parameters_of_a_url_are_masked() {
+        for (url, shown) in [
+            (
+                "https://h/cb?code=abc&state=x&access_token=t",
+                "https://h/cb?code=••••••&state=x&access_token=••••••",
+            ),
+            ("/cb#id_token=t&expires=3", "/cb#id_token=••••••&expires=3"),
+            (
+                "https://h/?access%5Ftoken=t",
+                "https://h/?access%5Ftoken=••••••",
+            ),
+            ("https://u:p@h/a?b=1", "https://••••••@h/a?b=1"),
+            (
+                "0; url=https://h/?token=t",
+                "0; url=https://h/?token=••••••",
+            ),
+            (
+                "<https://h/?page=2&token=t>; rel=\"next\"",
+                "<https://h/?page=2&token=••••••>; rel=\"next\"",
+            ),
+            ("https://h/a?token=", "https://h/a?token="),
+            ("text/html; charset=utf-8", "text/html; charset=utf-8"),
+            ("https://h/é?é=1", "https://h/é?é=1"),
+        ] {
+            assert_eq!(mask_parameters(url), shown);
+        }
+    }
+
+    #[test]
+    fn a_failure_keeps_its_kind_and_host() {
+        let host = "h:1".to_owned();
+        for e in [
+            HttpError::InvalidUrl(UrlProblem::Scheme),
+            HttpError::Network {
+                kind: NetworkKind::Dns,
+                host: host.clone(),
+            },
+            HttpError::Tls {
+                kind: TlsKind::Expired,
+                host: host.clone(),
+            },
+            HttpError::Via {
+                kind: ViaKind::Ended,
+                host,
+                via: "web-1".into(),
+            },
+            HttpError::Timeout(3),
+            HttpError::TooManyRedirects,
+            HttpError::Protocol,
+            HttpError::Decoding,
+        ] {
+            let Outcome::Failed(f) = Outcome::of(&Err(e.clone())) else {
+                panic!("{e}");
+            };
+            let text = serde_json::to_string(&f).unwrap();
+            assert_eq!(serde_json::from_str::<Failure>(&text).unwrap().error(), e);
+        }
+        assert_eq!(Outcome::of(&Err(HttpError::Cancelled)), Outcome::Cancelled);
+    }
+}

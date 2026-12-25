@@ -878,11 +878,12 @@ impl RequestView {
         cx: &mut Context<Self>,
     ) {
         let backend = cx.backend();
-        let (store, secrets, client, ssh) = (
+        let (store, secrets, client, ssh, history) = (
             backend.store.clone(),
             backend.secrets.clone(),
             backend.http.clone(),
             backend.ssh.clone(),
+            backend.history.clone(),
         );
         if let Phase::Done(previous) = &self.phase {
             http::send::drop_response(&client, &previous.response_id);
@@ -900,6 +901,7 @@ impl RequestView {
                 &secrets,
                 &client,
                 &ssh,
+                &history,
                 &request_id,
                 &draft,
                 environment.as_deref(),
@@ -912,12 +914,13 @@ impl RequestView {
             started: Instant::now(),
         };
         self.send_task = cx.spawn_in(window, async move |this, cx| {
-            let result = running.await.unwrap_or_else(|| {
-                Err(CommandError::new(
+            let result = match running.await {
+                Some(sending) => sending.result,
+                None => Err(CommandError::new(
                     "unknown",
                     "the send stopped before it finished",
-                ))
-            });
+                )),
+            };
             let _ = this.update_in(cx, |this, window, cx| {
                 this.phase = match result {
                     Ok(r) => Phase::Done(Box::new(r)),

@@ -10,6 +10,7 @@ use carapace_core::config::{self, ConfigStore};
 use carapace_core::data_transfer::pending::PendingImports;
 use carapace_core::external::{self, ExternalEdits, Launcher, OsLauncher};
 use carapace_core::http::HttpState;
+use carapace_core::http::history::History;
 use carapace_core::secrets::SecretStore;
 use carapace_core::sftp::SftpManager;
 use carapace_core::ssh::{SshManager, Target};
@@ -31,12 +32,16 @@ pub struct Backend {
     pub sftp: Arc<SftpManager>,
     pub transfers: Arc<TransferManager>,
     pub http: Arc<HttpState>,
+    pub history: Arc<History>,
     pub tunnels: Tunnels,
     pub edits: ExternalEdits,
     pub analytics: Analytics,
     pub updates: Arc<AppUpdates>,
     pub pending_imports: Arc<PendingImports>,
 }
+
+/// How long quitting waits for a request being added to the history.
+const HISTORY_EXIT_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// The version the analytics, the exports and the update check report.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -132,6 +137,7 @@ impl Backend {
         let edits = external_edits(&home, &store, &ssh, &sftp, Arc::new(OsLauncher));
         drop(_guard);
 
+        let history = Arc::new(History::new(&home, secrets.clone()));
         Ok(Self {
             runtime,
             store,
@@ -141,6 +147,7 @@ impl Backend {
             sftp,
             transfers,
             http: Arc::new(HttpState::default()),
+            history,
             tunnels: Tunnels::default(),
             edits,
             analytics,
@@ -185,6 +192,7 @@ impl Backend {
         let _guard = runtime.enter();
         let edits = external_edits(&home, &store, &ssh, &sftp, launcher);
         drop(_guard);
+        let history = Arc::new(History::new(&home, secrets.clone()));
         Self {
             runtime,
             store,
@@ -194,6 +202,7 @@ impl Backend {
             sftp,
             transfers,
             http: Arc::new(HttpState::default()),
+            history,
             tunnels: Tunnels::default(),
             edits,
             analytics: Analytics::granted_for_tests(),
@@ -220,8 +229,20 @@ impl Backend {
         self.runtime.block_on(work)
     }
 
-    /// The periodic analytics work and the daily update check, on the core runtime.
+    /// Work done once at start, the periodic analytics work and the daily update check, on the
+    /// core runtime.
     pub fn start_background(&self) {
+        let (history, store) = (self.history.clone(), self.store.clone());
+        self.runtime.spawn_blocking(move || {
+            let requests = || {
+                let config = store.snapshot().ok()?;
+                let requests = config.nodes.iter().filter_map(|n| n.as_request());
+                Some(requests.map(|r| r.id.clone()).collect())
+            };
+            if let Err(e) = history.forget_orphans(requests) {
+                log::warn!("the history of deleted requests was not removed: {e}");
+            }
+        });
         let (analytics, store) = (self.analytics.clone(), self.store.clone());
         self.runtime.spawn(async move {
             loop {
@@ -253,8 +274,10 @@ impl Backend {
         });
     }
 
-    /// Work done once when the app leaves: saves refusals not saved yet, sends what is queued.
+    /// Work done once when the app leaves: ends the history writes under way, saves refusals not
+    /// saved yet, sends what is queued.
     pub fn exit_tasks(&self) {
+        self.history.stop(HISTORY_EXIT_WAIT);
         self.analytics
             .retry_save(|w| self.store.update_analytics(w));
         self.analytics.shutdown();

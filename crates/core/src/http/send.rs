@@ -2,13 +2,15 @@
 //! keychain, the send itself and what the interface does with a kept response.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use super::history::{Attempt, History, NewEntry, Recording};
 use super::{
     Busy, EnvironmentRef, HttpResult, HttpState, MAX_SENDS, SecretValues, SshChannel, Transport,
     ViaRef,
 };
 use crate::config::model::RequestDefinition;
-use crate::config::{ConfigError, ConfigFile, ConfigStore, Environment, Project};
+use crate::config::{ConfigError, ConfigFile, ConfigStore, Environment, HistoryMode, Project};
 use crate::error::CommandError;
 use crate::fsutil;
 use crate::resolve::{required, var_key};
@@ -166,8 +168,88 @@ pub fn prepare(
 /// `environment_id`. `send_id` is chosen by the caller, for [`cancel`]. A draft with a host to
 /// send through needs that host's connection under `environment_id` open already: connecting
 /// may prompt the user, which is the interface's job.
+///
+/// The result never waits for the history: [`Sending::recording`] tells later how that went.
 #[allow(clippy::too_many_arguments)]
 pub async fn send(
+    store: &Arc<ConfigStore>,
+    secrets: &SecretStore,
+    http: &HttpState,
+    ssh: &SshManager,
+    history: &Arc<History>,
+    request_id: &str,
+    draft: &RequestDefinition,
+    environment_id: Option<&str>,
+    send_id: &str,
+) -> Sending {
+    // Read when the send starts. Settings that cannot be read may say off.
+    let mode = store
+        .settings()
+        .map_or(HistoryMode::Off, |s| s.request_history.unwrap_or_default());
+    let sent = match attempt(
+        store,
+        secrets,
+        http,
+        ssh,
+        request_id,
+        draft,
+        environment_id,
+        send_id,
+    )
+    .await
+    {
+        Ok(sent) => sent,
+        Err(e) => {
+            return Sending {
+                result: Err(e),
+                recording: None,
+            };
+        }
+    };
+    let recording = (mode != HistoryMode::Off).then(|| {
+        let entry = NewEntry::new(
+            request_id,
+            draft,
+            &sent.attempt,
+            sent.environment.as_ref(),
+            sent.via.as_ref(),
+            mode == HistoryMode::WithBodies,
+        );
+        let store = store.clone();
+        history.submit(entry, move |id| {
+            store.snapshot().is_ok_and(|c| c.request(id).is_some())
+        })
+    });
+    Sending {
+        result: sent.result(),
+        recording,
+    }
+}
+
+pub struct Sending {
+    pub result: Res<HttpResult>,
+    /// `None` when there is nothing to record.
+    pub recording: Option<Recording>,
+}
+
+struct AttemptIn {
+    attempt: Attempt,
+    environment: Option<EnvironmentRef>,
+    via: Option<ViaRef>,
+}
+
+impl AttemptIn {
+    fn result(self) -> Res<HttpResult> {
+        let mut result = self.attempt.result?;
+        result.environment = self.environment;
+        result.via = self.via;
+        Ok(result)
+    }
+}
+
+/// An error is a send refused before the network.
+#[allow(clippy::too_many_arguments)]
+async fn attempt(
     store: &ConfigStore,
     secrets: &SecretStore,
     http: &HttpState,
@@ -176,7 +258,7 @@ pub async fn send(
     draft: &RequestDefinition,
     environment_id: Option<&str>,
     send_id: &str,
-) -> Res<HttpResult> {
+) -> Res<AttemptIn> {
     required("requestId", request_id)?;
     required("sendId", send_id)?;
     let mut guard = http.sends.begin(send_id).map_err(|busy| {
@@ -214,7 +296,7 @@ pub async fn send(
         }
         None => None,
     };
-    let mut result = super::run_over(
+    let attempt = super::run_over(
         &http.client,
         channel.as_ref().map(|c| c as &dyn Transport),
         &ready.request,
@@ -223,9 +305,11 @@ pub async fn send(
         &mut guard.cancelled,
     )
     .await?;
-    result.environment = ready.environment;
-    result.via = ready.via;
-    Ok(result)
+    Ok(AttemptIn {
+        attempt,
+        environment: ready.environment,
+        via: ready.via,
+    })
 }
 
 /// Unknown or finished ids are ignored.
