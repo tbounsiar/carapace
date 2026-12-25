@@ -18,7 +18,7 @@ The request bar holds the method, the URL, **Send** and **Save**. Below it, the 
 
 - **Ctrl+Enter** sends from anywhere in the tab. While a request is running, **Send** becomes **Cancel**.
 - **Ctrl+S** saves. Send uses the request as it is in the tab, saved or not. Closing a tab or quitting with unsaved changes asks first.
-- Query parameters typed in the URL appear in **Params**, and the other way round. Unchecked rows stay in the table but are not sent.
+- A query typed in the URL moves to **Params** when you leave the field, press Enter, send or save. It moves whole: when a part has no `=`, is not valid text, or would make more than 100 rows, the query stays in the URL and a line says why. It is sent either way. A request saved with a query in its URL keeps it until you edit the URL. Unchecked rows stay in the table but are not sent.
 - **Body** is None, Text (with its content type, `text/plain` by default), JSON, Form (`application/x-www-form-urlencoded`) or Multipart. Multipart carries text parts only; file parts are not supported yet. JSON is sent as typed, even when it does not parse. **Format** re-indents a JSON body, and a Text body in JSON, XML, HTML or CSS (by its content type, or by its first characters when the content type is blank or `text/plain`). `${name}` references stay as typed. Only whitespace changes, plus the optional `;` before a `}` in CSS. In HTML only the whitespace between and inside tags moves: an HTML body is left unchanged when formatting would touch the whitespace inside its text, a multi-line script or style, or a `pre` or `textarea`. A body that does not parse is left unchanged, and a warning line below says why: not valid, not formattable without changing its content, or formatting stopped (too slow, nested too deeply, or other bodies still formatting).
 - **Headers** lists the headers Carapace adds when you don't set them under **Automatic headers**: `Host`, `User-Agent: Carapace/<version>`, `Accept: */*`, `Content-Type` from the body, `Content-Length` and `Accept-Encoding: gzip, deflate`. A header you add with the same name replaces the automatic one.
 - **Settings** has **Follow redirects** (on by default, at most 10) and **Timeout** (30 seconds by default, 1 to 300). The timeout covers connecting, TLS and the whole response.
@@ -29,7 +29,7 @@ Limits: the URL is at most 8 KB, the body text at most 1 MB, and each table at m
 
 Every text field accepts `${name}`, with the rules described in [Variables](variables.md). A project request looks a name up in the active environment, then the project, then the global variables. A request at Home uses global variables only.
 
-The line under the request bar shows the resolved URL and the environment the request will be sent in. Switching the active environment updates it at once. A missing variable is named there, with a link to add it. Sending with a missing variable sends nothing and shows **Missing variables in Prod** with a link to that environment's variables.
+The line under the request bar shows the resolved URL and the environment the request will be sent in. Switching the active environment updates it at once. A missing variable is named there, with a link to add it. Sending with a missing variable, or with a secret that has no value on this computer, sends nothing. The error has a button that opens the variables to fill in; the request tab stays open with your edits.
 
 There is no confirmation before sending in a production environment. The production marker (red, with a shield) is shown next to the URL and on the response.
 
@@ -38,6 +38,7 @@ There is no confirmation before sending in a production environment. The product
 A request never stores a secret value. It references secret variables:
 
 - **Auth** > **Basic** takes a username and a password picked from the secret variables. **Bearer** takes a token picked the same way and sends `Authorization: Bearer …`.
+- **API key** sends a secret variable in a header (`X-API-Key` by default) or in a query parameter (`api_key` by default). An enabled row with the same name in **Headers** or **Params** is sent instead of the key, and a line says so. `Host`, `Content-Length` and `Transfer-Encoding` are refused as header names.
 - Query values, header values, the body and form or multipart values can also reference a secret variable with `${name}`.
 - A secret variable cannot appear in the URL's scheme, host, port, path or fragment, nor in a parameter or header name. Put it in a header or a query parameter instead.
 
@@ -81,7 +82,7 @@ HTTPS certificates are verified against the operating system's trust store. Ther
 
 A request can be sent from one of your saved SSH hosts instead of from this computer, for an API that is only reachable from that server's network (an internal service, `http://localhost:8080` on the server itself). Pick the host with the button between the URL and **Send**: **Direct** sends from this computer, the menu lists the hosts of the request's project (the Home hosts for a Home request). The choice is saved with the request.
 
-- The request goes over the host's SSH connection for the active environment, the one terminals and files of that host use. When it is not open, **Send** opens it first with the usual prompts (host key, password or passphrase); closing a prompt cancels the send. Nothing connects without them.
+- The request goes over the host's SSH connection for the active environment, the one terminals and files of that host use. When it is not open, **Send** opens it first with the usual prompts (host key, password or passphrase); closing a prompt cancels the send, and **Cancel** closes the prompt unless a terminal or another tab waits for the same connection. Nothing connects without them.
 - Carapace opens an SSH forwarding channel (`direct-tcpip`) to the URL's host and port for each request and each redirect. The server resolves the name and opens the TCP connection; nothing listens on a port of this computer. A redirect is followed only when it stays on the request's host and port. A redirect to any other host or port is not followed: the response is the 3xx itself, with a note naming where it pointed. Following it would let the server you called send your next request to an address inside the SSH host's network (`127.0.0.1`, a cloud metadata address, a private range).
 - HTTPS is still verified on this computer against the URL's host name, as for a direct request. The SSH server only sees encrypted bytes. With `http://`, the part between the server and the target is not encrypted.
 - The response shows `via <host> · <environment>`.
@@ -114,4 +115,4 @@ Only fields and variables with a sensitive name are recognised. A credential ins
 
 ## Import and export
 
-Exported files include requests, in data format version 2. They contain the `${name}` references, never secret values. When an import would send a secret variable to a new address, the import summary lists the request and the origin, as it does for hosts. A request keeps the host it is sent through when that host is imported with it into the same project; otherwise it shows **Host missing** and is not sent until you pick a host or **Direct**. Older versions of Carapace cannot read a file that contains requests.
+Exported files include requests, in data format version 2, or 4 when a request uses an API key. They contain the `${name}` references, never secret values. When an import would send a secret variable to a new address, the import summary lists the request and the origin, as it does for hosts. A request keeps the host it is sent through when that host is imported with it into the same project; otherwise it shows **Host missing** and is not sent until you pick a host or **Direct**. Older versions of Carapace cannot import a file that contains requests. A version that does not know API keys refuses an export or a `data.json` that holds one, instead of dropping the authentication.

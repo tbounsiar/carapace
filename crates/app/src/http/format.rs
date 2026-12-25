@@ -28,6 +28,15 @@ pub fn size(bytes: u64) -> String {
     }
 }
 
+/// The start of a long piece of text, for a one-line message.
+pub fn shortened(text: &str) -> String {
+    const MAX: usize = 60;
+    match text.char_indices().nth(MAX) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text.to_owned(),
+    }
+}
+
 /// A header the send adds unless the request sets its own.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AutoHeader {

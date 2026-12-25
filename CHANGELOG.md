@@ -13,13 +13,20 @@
 - HTTP responses are formatted by type, not only JSON: XML (SOAP, Atom, RSS, SVG), HTML, CSS and form bodies, picked from `Content-Type` or the first characters of the body. **Format** works on Text bodies in JSON, XML, HTML or CSS and keeps `${name}` references. Formatting only changes whitespace (CSS may also get the optional `;` before a `}`); a body that does not parse is shown as received. See [HTTP requests](docs/http-requests.md#responses).
 - Import requests from a curl command or a Postman collection (v2.0 and v2.1). **Import curl…** creates one request from a pasted command in bash, cmd or PowerShell quoting. **Import Postman collection…** creates a collection tree with its requests and can add the collection's variables to the project. Credentials are moved into secret variables and are stored in the keychain only after you confirm; scripts, file bodies and other unsupported parts are listed in the preview before anything is written. See [HTTP requests](docs/http-requests.md).
 
+- HTTP requests: **API key** authentication, sent in a header or a query parameter from a secret variable. Files that hold an API key (`data.json` and exports, now format version 4) are refused by older versions of Carapace. See [HTTP requests](docs/http-requests.md#secrets-in-requests).
+- HTTP requests: a query typed in the URL moves to **Params** when you leave the field, send or save. When it cannot, a line says why.
+- HTTP requests: **Secret not set** and **Missing variables** have a button that opens the variables to fill in, with the focus on the secret's value.
+
 ### Changes
 
+- Request tabs show a spinner while sending and a warning icon after a failed send, instead of a status dot.
+- HTTP requests: a space in a query parameter is sent as `%20` instead of `+`. Form bodies keep `+`.
 - Ctrl+Shift+R opens Find instead of sending Ctrl+R to the shell. Ctrl+R still goes to the shell.
 - Ctrl+- zooms out instead of sending Ctrl+_; Ctrl+/ still sends readline's undo.
 
 ### Fixes
 
+- HTTP requests: **Cancel** while the host is being connected stops the connect and closes its prompt, unless another tab waits for it. Before, the prompt stayed open.
 - Import: a request whose **Send through** host changes shows it in the preview, its secrets are listed when they take another route, and a request that would be sent directly from now on has to be accepted first. Before, nothing said so.
 - Tab and Shift+Tab reach the shell in a terminal (completion) instead of moving the focus.
 - The new-terminal button and Ctrl+Shift+T (Cmd+T) do nothing when the active tab's host was deleted.

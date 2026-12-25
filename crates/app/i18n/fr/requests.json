@@ -230,7 +230,8 @@
     "connecting": "Connexion à {host}…",
     "via": "via {host}",
     "viaIn": "via {host} · {env}",
-    "redirectHeld": "Redirection vers {host} non suivie : une requête envoyée via un hôte ne suit que les redirections vers son propre hôte et port."
+    "redirectHeld": "Redirection vers {host} non suivie : une requête envoyée via un hôte ne suit que les redirections vers son propre hôte et port.",
+    "nothingSent": "Rien n’a été envoyé."
   },
   "error": {
     "missingTitle": "Variables manquantes dans {env}",
@@ -264,9 +265,10 @@
     "notConnected": "Non envoyée"
   },
   "tab": {
-    "sending": "Envoi…",
-    "failed": "Échec : {reason}",
-    "noTerminal": "Sélectionnez un onglet de terminal ou de fichiers pour ouvrir un nouveau terminal"
+    "sending": "envoi en cours",
+    "failed": "échec : {reason}",
+    "noTerminal": "Sélectionnez un onglet de terminal ou de fichiers pour ouvrir un nouveau terminal",
+    "unsaved": "modifications non enregistrées"
   },
   "dashboard": {
     "tab": "Requêtes",
@@ -290,5 +292,11 @@
     "missingHint": "L’hôte par lequel cette requête passait n’existe plus",
     "noHosts": "Aucun hôte dans ce projet",
     "noHostsHome": "Aucun hôte dans Accueil"
+  },
+  "query": {
+    "moved": "{count, plural, one {# paramètre déplacé} other {# paramètres déplacés}} dans Paramètres.",
+    "keptNoValue": "La requête reste dans l’URL : « {part} » n’a pas de « = ».",
+    "keptInvalid": "La requête reste dans l’URL : « {part} » n’est pas valide.",
+    "keptFull": "La requête reste dans l’URL : Paramètres contient 100 lignes au plus."
   }
 }

@@ -230,7 +230,8 @@
     "connecting": "Verbindung mit {host}…",
     "via": "über {host}",
     "viaIn": "über {host} · {env}",
-    "redirectHeld": "Weiterleitung zu {host} nicht gefolgt: Eine über einen Host gesendete Anfrage folgt nur Weiterleitungen zu ihrem eigenen Host und Port."
+    "redirectHeld": "Weiterleitung zu {host} nicht gefolgt: Eine über einen Host gesendete Anfrage folgt nur Weiterleitungen zu ihrem eigenen Host und Port.",
+    "nothingSent": "Es wurde nichts gesendet."
   },
   "error": {
     "missingTitle": "Fehlende Variablen in {env}",
@@ -264,9 +265,10 @@
     "notConnected": "Nicht gesendet"
   },
   "tab": {
-    "sending": "Wird gesendet…",
-    "failed": "Fehlgeschlagen: {reason}",
-    "noTerminal": "Wählen Sie einen Terminal- oder Dateien-Tab aus, um ein neues Terminal zu öffnen"
+    "sending": "wird gesendet",
+    "failed": "fehlgeschlagen: {reason}",
+    "noTerminal": "Wählen Sie einen Terminal- oder Dateien-Tab aus, um ein neues Terminal zu öffnen",
+    "unsaved": "nicht gespeicherte Änderungen"
   },
   "dashboard": {
     "tab": "Anfragen",
@@ -290,5 +292,11 @@
     "missingHint": "Der Host, über den diese Anfrage gesendet wurde, existiert nicht mehr",
     "noHosts": "Keine Hosts in diesem Projekt",
     "noHostsHome": "Keine Hosts in Start"
+  },
+  "query": {
+    "moved": "{count, plural, one {# Parameter} other {# Parameter}} in Parameter verschoben.",
+    "keptNoValue": "Die Query bleibt in der URL: „{part}“ hat kein „=“.",
+    "keptInvalid": "Die Query bleibt in der URL: „{part}“ ist nicht gültig.",
+    "keptFull": "Die Query bleibt in der URL: Parameter fasst höchstens 100 Zeilen."
   }
 }

@@ -9,6 +9,7 @@ mod tab_strip;
 mod title_bar;
 pub mod workspace;
 
+use carapace_core::config::VariableScope;
 use gpui_kit::base::{h_resizable, resizable_panel};
 use gpui_kit::component::{ActiveTheme as _, TitleBar};
 use gpui_kit::{
@@ -228,10 +229,29 @@ impl Shell {
                         .and_then(|p| p.active_environment_id.clone());
                     page.update(cx, |p, cx| p.show_layer(layer, cx));
                 }
+                if let Some((scope, name)) = self.workspace.update(cx, |w, _| w.take_variables()) {
+                    let layer = match scope {
+                        VariableScope::Environment { environment_id, .. } => Some(environment_id),
+                        _ => None,
+                    };
+                    page.update(cx, |p, cx| {
+                        p.show_layer(layer, cx);
+                        if let Some(name) = name {
+                            p.focus_variable(name, window, cx);
+                        }
+                    });
+                }
                 page.into_any_element()
             }
             Route::Settings => crate::settings::page(window, cx).into_any_element(),
-            Route::GlobalVariables => self.global_variables.clone().into_any_element(),
+            Route::GlobalVariables => {
+                let wanted = self.workspace.update(cx, |w, _| w.take_variables());
+                if let Some((_, Some(name))) = wanted {
+                    self.global_variables
+                        .update(cx, |p, cx| p.focus_variable(name, window, cx));
+                }
+                self.global_variables.clone().into_any_element()
+            }
             Route::Keys => self.keys.clone().into_any_element(),
             Route::EditedFiles => self.edited_files.clone().into_any_element(),
         }
@@ -344,11 +364,13 @@ impl Render for Shell {
 mod tests {
     use std::time::Duration;
 
-    use gpui_kit::{TestAppContext, VisualTestContext};
+    use gpui_kit::{AppContext as _, TestAppContext, VisualTestContext};
 
     use super::Shell;
     use crate::backend::Backend;
+    use crate::manage::variables::VariablesEditor;
     use crate::model::AppModel;
+    use crate::shell::workspace::Workspace;
 
     fn wait(cx: &mut VisualTestContext, done: impl Fn(&mut VisualTestContext) -> bool) {
         for _ in 0..500 {
@@ -359,6 +381,99 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         panic!("timed out");
+    }
+
+    #[gpui_kit::test]
+    fn the_variables_a_request_lacks_open_on_their_value(cx: &mut TestAppContext) {
+        use carapace_core::config::{EnvironmentKind, Variable, VariableKind, VariableScope};
+        use gpui_kit::test::TestWindowExt as _;
+        cx.executor().allow_parking();
+        let dir = tempfile::tempdir().unwrap();
+        let (backend, _memory) = Backend::for_tests(dir.path().to_path_buf());
+        let store = backend.store.clone();
+        let shop = store.create_project("Shop").unwrap();
+        let dev = store
+            .create_environment(&shop.id, "Dev", EnvironmentKind::Development)
+            .unwrap();
+        let scope = VariableScope::Environment {
+            project_id: shop.id.clone(),
+            environment_id: dev.id.clone(),
+        };
+        let secret = |name: &str| Variable {
+            name: name.into(),
+            kind: VariableKind::Secret,
+            value: None,
+        };
+        store
+            .set_variables(&scope, &[secret("other"), secret("api_token")])
+            .unwrap();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_reduce_motion(true);
+            cx.set_global(backend);
+            crate::settings::init(cx);
+            crate::theme::init(cx);
+            crate::model::init(cx);
+            crate::connect::init(cx);
+            crate::shell::init(cx);
+            crate::terminal::init(cx);
+            crate::files::init(cx);
+            crate::http::init(cx);
+            crate::editor::init(cx);
+        });
+        let mut shell = None;
+        let window: gpui_kit::AnyWindowHandle = cx
+            .add_window(|window, cx| {
+                let view = cx.new(|cx| Shell::new(window, cx));
+                shell = Some(view.clone());
+                gpui_kit::base::Root::new(view, window, cx)
+            })
+            .into();
+        let shell = shell.unwrap();
+        let cx = &mut VisualTestContext::from_window(window, cx);
+        wait(cx, |cx| {
+            cx.read(|cx| AppModel::global(cx).read(cx).project(&shop.id).is_some())
+        });
+        let show = |scope: VariableScope, name: &str, cx: &mut VisualTestContext| {
+            let name = Some(name.to_owned());
+            cx.update(|_, cx| {
+                Workspace::global(cx).update(cx, |w, cx| w.open_variables(scope, name, cx))
+            });
+        };
+        let focused = |editor: &gpui_kit::Entity<VariablesEditor>, cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                editor.read(cx).focused_for_tests(window, cx)
+            })
+        };
+
+        show(scope.clone(), "api_token", cx);
+        cx.update(|window, cx| window.render_frame(cx));
+        let page = shell.read_with(cx, |s, _| s.project.clone().unwrap());
+        let editor =
+            cx.update(|window, cx| page.update(cx, |p, cx| p.editor_for_tests(window, cx)));
+        editor.read_with(cx, |e, _| assert_eq!(*e.scope(), scope));
+        wait(cx, |cx| {
+            focused(&editor, cx).as_deref() == Some("api_token")
+        });
+
+        // Unsaved edits stay; only the focus moves.
+        cx.update(|window, cx| {
+            editor.update(cx, |e, cx| e.add_named_for_tests("region", window, cx))
+        });
+        show(scope, "other", cx);
+        wait(cx, |cx| focused(&editor, cx).as_deref() == Some("other"));
+        editor.read_with(cx, |e, cx| assert!(e.is_dirty(cx)));
+
+        // A variable added since the page was loaded is read again.
+        store
+            .set_variables(&VariableScope::Global, &[secret("global_token")])
+            .unwrap();
+        let editor = cx.read(|cx| shell.read(cx).global_variables.read(cx).editor_for_tests());
+        show(VariableScope::Global, "global_token", cx);
+        wait(cx, |cx| {
+            focused(&editor, cx).as_deref() == Some("global_token")
+        });
     }
 
     #[gpui_kit::test]

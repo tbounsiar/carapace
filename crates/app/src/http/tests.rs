@@ -10,7 +10,7 @@ use secrecy::SecretString;
 
 use super::view::{ApiKeyNote, AuthKind, Phase, RequestView};
 use crate::backend::Backend;
-use crate::shell::workspace::TabItem as _;
+use crate::shell::workspace::{TabItem as _, TabStatus, Work};
 
 const TOKEN: &str = "tok-value-7f3a";
 
@@ -68,6 +68,14 @@ fn wait(cx: &mut VisualTestContext, done: impl Fn(&mut VisualTestContext) -> boo
         std::thread::sleep(Duration::from_millis(10));
     }
     panic!("timed out");
+}
+
+/// What the strip shows for the tab of `v`, and what it says.
+fn tab(v: &RequestView, cx: &gpui_kit::App) -> (Work, String) {
+    match v.tab_info(cx).status {
+        TabStatus::Work { state, description } => (state, description.to_string()),
+        TabStatus::Connection(_) => panic!("a request has no connection of its own"),
+    }
 }
 
 struct Fixture {
@@ -169,7 +177,8 @@ fn edits_are_saved_without_any_secret_value(cx: &mut TestAppContext) {
             });
             v.set_method(carapace_core::config::model::HttpMethod::Post, cx);
             assert!(v.dirty(cx));
-            assert!(v.tab_info(cx).title.ends_with('\u{2022}'));
+            assert_eq!(v.tab_info(cx).title.as_ref(), "Echo \u{2022}");
+            assert_eq!(tab(v, cx), (Work::Idle, "Echo, unsaved changes".into()));
             v.save(window, cx);
         })
     });
@@ -194,11 +203,15 @@ fn a_send_can_be_cancelled(cx: &mut TestAppContext) {
     cx.update(|window, cx| f.view.update(cx, |v, cx| v.send(window, cx)));
     std::thread::sleep(Duration::from_millis(200));
     cx.run_until_parked();
-    f.view.read_with(cx, |v, _| assert!(v.sending()));
+    f.view.read_with(cx, |v, cx| {
+        assert!(v.sending());
+        assert_eq!(tab(v, cx), (Work::Running, "Echo, sending".into()));
+    });
     f.view.update(cx, |v, cx| v.cancel(cx));
     wait(cx, |cx| finished(&f.view, cx));
-    f.view
-        .read_with(cx, |v, _| assert!(matches!(v.phase, Phase::Cancelled)));
+    f.view.read_with(cx, |v, _| {
+        assert!(matches!(v.phase, Phase::Cancelled { sent: true }))
+    });
 }
 
 #[gpui_kit::test]
@@ -215,6 +228,16 @@ fn a_missing_variable_fails_before_any_network_call(cx: &mut TestAppContext) {
     f.view.read_with(cx, |v, _| match &v.phase {
         Phase::Failed(e) => assert_eq!(e.code, "missing_variables"),
         _ => panic!("expected a failure"),
+    });
+    f.view.read_with(cx, |v, cx| {
+        let failed = "Echo, failed: Missing variables".to_owned();
+        assert_eq!(tab(v, cx), (Work::Failed, failed));
+        let Phase::Failed(e) = &v.phase else {
+            unreachable!()
+        };
+        let (scope, name, label) = v.variables_to_open(e, cx).unwrap();
+        assert_eq!((scope, name), (VariableScope::Global, None));
+        assert_eq!(label.as_ref(), "Open global variables");
     });
 }
 
@@ -433,4 +456,129 @@ fn an_api_key_says_how_it_is_sent_or_what_replaces_it(cx: &mut TestAppContext) {
         })
     });
     assert_eq!(note(cx), Some(ApiKeyNote::Replaced("X-API-Key".into())));
+}
+
+/// Types `url` in the URL field, without leaving it.
+fn type_url(f: &Fixture, url: &str, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        f.view.update(cx, |v, cx| {
+            v.url
+                .update(cx, |i, cx| i.set_value(url.to_owned(), window, cx))
+        })
+    });
+}
+
+fn params(f: &Fixture, cx: &mut VisualTestContext) -> (String, Vec<(String, String)>) {
+    f.view.read_with(cx, |v, cx| {
+        let d = v.draft(cx);
+        let rows = d.query.into_iter().map(|r| (r.name, r.value)).collect();
+        (d.url, rows)
+    })
+}
+
+fn note(f: &Fixture, cx: &mut VisualTestContext) -> Option<String> {
+    f.view
+        .read_with(cx, |v, cx| v.query_note(cx).map(|n| n.to_string()))
+}
+
+#[gpui_kit::test]
+fn a_query_typed_in_the_url_moves_when_the_field_is_left(cx: &mut TestAppContext) {
+    let (f, cx) = open("https://a.example/".into(), cx);
+    let limit = ("limit".to_owned(), "10".to_owned());
+    let key = ("key".to_owned(), "${tok}".to_owned());
+    type_url(&f, "https://a.example/?limit=10&key=${tok}", cx);
+    f.view.read_with(cx, |v, cx| {
+        assert!(v.draft(cx).query.is_empty(), "not while typing");
+        let p = v.preview(cx);
+        assert_eq!(p.url, "https://a.example/?limit=10&key=••••••");
+    });
+
+    cx.update(|window, cx| {
+        window.activate_window();
+        f.view.update(cx, |v, cx| v.focus_url(window, cx))
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        params(&f, cx),
+        (
+            "https://a.example/".into(),
+            vec![limit.clone(), key.clone()]
+        )
+    );
+    assert_eq!(note(&f, cx).unwrap(), "2 parameters moved to Params.");
+
+    // Leaving the field does the same; the rows already there stay first.
+    type_url(&f, "https://a.example/?q=a%20b", cx);
+    assert_eq!(note(&f, cx), None, "until the next edit");
+    cx.update(|window, cx| {
+        let focus = f.view.read(cx).focus.clone();
+        window.focus(&focus, cx)
+    });
+    cx.run_until_parked();
+    let q = ("q".to_owned(), "a b".to_owned());
+    assert_eq!(params(&f, cx).1, vec![limit, key, q]);
+    assert_eq!(note(&f, cx).unwrap(), "1 parameter moved to Params.");
+}
+
+#[gpui_kit::test]
+fn a_query_that_cannot_move_stays_and_says_why(cx: &mut TestAppContext) {
+    let (f, cx) = open("https://a.example/".into(), cx);
+    let settle = |url: &str, cx: &mut VisualTestContext| {
+        type_url(&f, url, cx);
+        cx.update(|window, cx| f.view.update(cx, |v, cx| v.settle_query(window, cx)));
+        assert_eq!(params(&f, cx), (url.to_owned(), vec![]));
+        note(&f, cx).unwrap()
+    };
+    assert_eq!(
+        settle("https://a.example/?a=1&debug", cx),
+        "The query stays in the URL: “debug” has no “=”."
+    );
+    let masked = settle("https://a.example/?token=abc%FF", cx);
+    assert!(
+        masked.contains("token=••••••") && !masked.contains("abc"),
+        "{masked}"
+    );
+}
+
+#[gpui_kit::test]
+fn save_moves_an_edited_query_and_leaves_an_old_one(cx: &mut TestAppContext) {
+    let old = "https://a.example/?limit=10";
+    let (f, cx) = open(old.into(), cx);
+    let save = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| f.view.update(cx, |v, cx| v.save(window, cx)));
+        wait(cx, |cx| f.view.read_with(cx, |v, _| !v.saving));
+    };
+    cx.update(|window, cx| {
+        f.view.update(cx, |v, cx| {
+            v.settle_query(window, cx);
+            assert!(!v.dirty(cx), "opening it changes nothing");
+        })
+    });
+    save(cx);
+    assert_eq!(params(&f, cx), (old.into(), vec![]));
+    type_url(&f, "https://b.example/?limit=10", cx);
+    save(cx);
+    f.view.read_with(cx, |v, cx| {
+        assert!(!v.dirty(cx));
+        assert_eq!(v.saved.url, "https://b.example/");
+        assert_eq!(v.saved.query.len(), 1);
+    });
+}
+
+#[gpui_kit::test]
+fn a_moved_query_is_sent_as_it_was_typed(cx: &mut TestAppContext) {
+    let port = server(true);
+    let (f, cx) = open("https://a.example/".into(), cx);
+    type_url(
+        &f,
+        &format!("http://127.0.0.1:{port}/x?q=a%20b&l=%C3%A9"),
+        cx,
+    );
+    cx.update(|window, cx| f.view.update(cx, |v, cx| v.send(window, cx)));
+    wait(cx, |cx| finished(&f.view, cx));
+    f.view.read_with(cx, |v, _| {
+        let body = v.shown_body().unwrap();
+        assert!(body.starts_with("GET /x?q=a%20b&l=%C3%A9 "), "{body}");
+    });
 }

@@ -16,7 +16,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 
 use super::kv::{KvRows, MAX_ROWS};
@@ -403,6 +404,15 @@ impl RequestView {
                     .into_any_element(),
             ),
             _ => {}
+        }
+        if let Some(text) = self.query_note(cx) {
+            lines.push(
+                note(text.clone(), cx)
+                    .id("req-query-note")
+                    .role(gpui_kit::Role::Status)
+                    .aria_label(text)
+                    .into_any_element(),
+            );
         }
         if let Some(host) = &preview.plain_http_host {
             lines.push(
@@ -1002,12 +1012,13 @@ impl RequestView {
             && matches!(self.body_kind, BodyKind::Raw | BodyKind::Json);
         v_flex()
             .size_full()
-            .child(tabs)
+            .child(div().px_4().child(tabs))
             .child(if fill {
                 div()
                     .flex_1()
                     .min_h_0()
-                    .p_3()
+                    .px_4()
+                    .py_3()
                     .child(content)
                     .into_any_element()
             } else {
@@ -1016,7 +1027,7 @@ impl RequestView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scrollbar()
-                    .child(div().p_3().child(content))
+                    .child(div().px_4().py_3().child(content))
                     .into_any_element()
             })
             .into_any_element()

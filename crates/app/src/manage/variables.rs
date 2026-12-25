@@ -95,6 +95,8 @@ pub struct VariablesEditor {
     /// How many rows were loaded, to tell a removed row.
     loaded_rows: usize,
     task: Task<()>,
+    /// The variable whose value takes the focus once the rows are loaded.
+    wanted: Option<String>,
     /// The eye's read, apart from `task` so it never cancels a load or a save.
     read_task: Task<()>,
 }
@@ -111,6 +113,7 @@ impl VariablesEditor {
             saved: false,
             loaded_rows: 0,
             task: Task::ready(()),
+            wanted: None,
             read_task: Task::ready(()),
         };
         editor.load(window, cx);
@@ -137,13 +140,48 @@ impl VariablesEditor {
             let _ = this.update_in(cx, |this, window, cx| {
                 this.loading = false;
                 match result {
-                    Some(Ok(views)) => this.set_rows(&views, window, cx),
+                    Some(Ok(views)) => {
+                        this.set_rows(&views, window, cx);
+                        this.focus_wanted(window, cx);
+                        this.wanted = None;
+                    }
                     Some(Err(e)) => this.error = Some(error_text(&e)),
                     None => {}
                 }
                 cx.notify();
             });
         });
+    }
+
+    /// Puts the focus on the value of variable `name`, reading the scope again when it has no
+    /// such row yet. Unsaved edits stay as they are.
+    pub fn focus_value(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.wanted = Some(name);
+        if self.loading || self.focus_wanted(window, cx) || self.saving || self.is_dirty(cx) {
+            return;
+        }
+        self.load(window, cx);
+    }
+
+    /// Whether the wanted variable has a row, which then takes the focus.
+    fn focus_wanted(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(row) = self
+            .wanted
+            .as_deref()
+            .and_then(|name| self.rows.iter().find(|r| r.name.read(cx).value() == name))
+        else {
+            return false;
+        };
+        let input = match row.kind {
+            VariableKind::Plain => row.value.clone(),
+            VariableKind::Secret => row.secret.clone(),
+        };
+        self.wanted = None;
+        // After the frame, which may still give the focus to the page.
+        window.defer(cx, move |window, cx| {
+            input.update(cx, |input, cx| input.focus(window, cx))
+        });
+        true
     }
 
     fn set_rows(&mut self, views: &[VariableView], window: &mut Window, cx: &mut Context<Self>) {
@@ -752,6 +790,11 @@ impl GlobalVariablesPage {
             editor: cx.new(|cx| VariablesEditor::new(VariableScope::Global, window, cx)),
         }
     }
+
+    pub fn focus_variable(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor
+            .update(cx, |editor, cx| editor.focus_value(name, window, cx));
+    }
 }
 
 impl Render for GlobalVariablesPage {
@@ -779,9 +822,29 @@ impl Render for GlobalVariablesPage {
 }
 
 #[cfg(test)]
+impl GlobalVariablesPage {
+    pub fn editor_for_tests(&self) -> Entity<VariablesEditor> {
+        self.editor.clone()
+    }
+}
+
+#[cfg(test)]
 impl VariablesEditor {
     pub fn is_loading(&self) -> bool {
         self.loading
+    }
+
+    /// The variable whose value has the focus.
+    pub fn focused_for_tests(&self, window: &Window, cx: &App) -> Option<String> {
+        use gpui_kit::Focusable as _;
+        self.rows
+            .iter()
+            .find(|r| {
+                [&r.value, &r.secret]
+                    .iter()
+                    .any(|i| i.read(cx).focus_handle(cx).is_focused(window))
+            })
+            .map(|r| r.name.read(cx).value().to_string())
     }
 
     pub fn add_named_for_tests(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {

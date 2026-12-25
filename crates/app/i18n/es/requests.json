@@ -230,7 +230,8 @@
     "connecting": "Conectando con {host}…",
     "via": "a través de {host}",
     "viaIn": "a través de {host} · {env}",
-    "redirectHeld": "No se siguió la redirección a {host}: una solicitud enviada a través de un host solo sigue redirecciones a su propio host y puerto."
+    "redirectHeld": "No se siguió la redirección a {host}: una solicitud enviada a través de un host solo sigue redirecciones a su propio host y puerto.",
+    "nothingSent": "No se envió nada."
   },
   "error": {
     "missingTitle": "Faltan variables en {env}",
@@ -264,9 +265,10 @@
     "notConnected": "No se envió"
   },
   "tab": {
-    "sending": "Enviando…",
-    "failed": "Error: {reason}",
-    "noTerminal": "Selecciona una pestaña de terminal o de archivos para abrir un nuevo terminal"
+    "sending": "enviando",
+    "failed": "falló: {reason}",
+    "noTerminal": "Selecciona una pestaña de terminal o de archivos para abrir un nuevo terminal",
+    "unsaved": "cambios sin guardar"
   },
   "dashboard": {
     "tab": "Solicitudes",
@@ -290,5 +292,11 @@
     "missingHint": "El host a través del que se enviaba esta solicitud ya no existe",
     "noHosts": "No hay hosts en este proyecto",
     "noHostsHome": "No hay hosts en Inicio"
+  },
+  "query": {
+    "moved": "{count, plural, one {# parámetro movido} other {# parámetros movidos}} a Parámetros.",
+    "keptNoValue": "La consulta se queda en la URL: “{part}” no tiene “=”.",
+    "keptInvalid": "La consulta se queda en la URL: “{part}” no es válido.",
+    "keptFull": "La consulta se queda en la URL: Parámetros admite 100 filas como máximo."
   }
 }

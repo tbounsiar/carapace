@@ -900,7 +900,7 @@ impl TabItem for EditorTab {
         };
         TabInfo {
             title: title.into(),
-            status,
+            status: status.into(),
             host_id: self.file.host_id().map(str::to_owned),
         }
     }

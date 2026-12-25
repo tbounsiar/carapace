@@ -3,12 +3,14 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use carapace_core::config::VariableScope;
 use carapace_core::config::model::{
     ApiKeyPlace, HttpMethod, Part, PartKind, Request, RequestAuth, RequestBody, RequestDefinition,
     RequestSettings, Row,
 };
 use carapace_core::error::CommandError;
 use carapace_core::http::format::{self as pretty, Refusal, TextFormat};
+use carapace_core::http::query::{self, Kept, QuerySplit};
 use carapace_core::http::requests::{self, Preview};
 use carapace_core::http::{self, HttpResult};
 use carapace_core::vars;
@@ -23,8 +25,7 @@ use super::kv::KvRows;
 use crate::backend::BackendExt as _;
 use crate::i18n::{error_text, t, tf};
 use crate::model::AppModel;
-use crate::shell::workspace::{TabInfo, TabItem};
-use crate::ui::DotStatus;
+use crate::shell::workspace::{TabInfo, TabItem, TabStatus, Work};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
@@ -112,11 +113,11 @@ pub enum ResponseTab {
 
 pub enum Phase {
     Idle,
-    /// Opening the connection of the host the request is sent through; `attempt` tells a
-    /// connect that finishes after a cancel from the current one.
+    /// Opening the connection of the host the request is sent through.
     Connecting {
         host: SharedString,
-        attempt: usize,
+        host_id: String,
+        environment: Option<String>,
     },
     Sending {
         send_id: String,
@@ -124,7 +125,10 @@ pub enum Phase {
     },
     Done(Box<HttpResult>),
     Failed(CommandError),
-    Cancelled,
+    /// `sent` is false when it was cancelled before the request left.
+    Cancelled {
+        sent: bool,
+    },
 }
 
 static SENDS: AtomicUsize = AtomicUsize::new(0);
@@ -136,6 +140,11 @@ pub struct RequestView {
     pub(super) saved: RequestDefinition,
     pub(super) method: HttpMethod,
     pub(super) url: Entity<InputState>,
+    /// The URL as loaded or as the last move of its query left it: only one edited since has
+    /// its query moved to Params.
+    settled_url: String,
+    /// What the last move said, and the draft it left: it shows until the next edit.
+    query_note: Option<(SharedString, RequestDefinition)>,
     pub(super) query: Entity<KvRows>,
     pub(super) headers: Entity<KvRows>,
     pub(super) body_kind: BodyKind,
@@ -172,13 +181,11 @@ pub struct RequestView {
     /// The model has listed this request at least once.
     listed: bool,
     send_task: Task<()>,
+    /// Waits for the connection of the host the request is sent through. Dropping it stops the
+    /// connect unless another screen waits for the same one.
     connect_task: Task<()>,
-    /// Host and environment of a connect still running: a new send waits for it instead of
-    /// dropping it, which would leave its prompt open with nothing behind it.
-    connecting: Option<(String, Option<String>)>,
-    /// The send that runs once that connect finishes.
-    queued: Option<(RequestDefinition, Option<String>)>,
-    attempts: usize,
+    /// The project and environment of the last send.
+    sent_in: (Option<String>, Option<String>),
     save_task: Task<()>,
     tick: Task<()>,
     _watch: Vec<Subscription>,
@@ -307,6 +314,23 @@ impl RequestView {
             })
         })
         .collect();
+        watch.push(cx.subscribe_in(
+            &url,
+            window,
+            |this: &mut Self, _, event: &InputEvent, window, cx| match event {
+                // Leaving the window is not leaving the field.
+                InputEvent::Blur if window.is_window_active() => this.settle_query(window, cx),
+                InputEvent::PressEnter { .. } => this.settle_query(window, cx),
+                _ => {}
+            },
+        ));
+        if let Some(connections) = crate::connect::Connections::global(cx) {
+            watch.push(cx.observe(&connections, |this: &mut Self, _, cx| {
+                if matches!(this.phase, Phase::Connecting { .. }) {
+                    cx.notify();
+                }
+            }));
+        }
         watch.push(cx.subscribe(&body_text, |this, _, event: &InputEvent, cx| {
             if let InputEvent::Change = event {
                 this.format_failed = None;
@@ -350,6 +374,8 @@ impl RequestView {
             fallback_name: request.name.clone().into(),
             saved: d.clone(),
             method: d.method,
+            settled_url: d.url.clone(),
+            query_note: None,
             url,
             query,
             headers,
@@ -384,9 +410,7 @@ impl RequestView {
             listed,
             send_task: Task::ready(()),
             connect_task: Task::ready(()),
-            connecting: None,
-            queued: None,
-            attempts: 0,
+            sent_in: (None, None),
             save_task: Task::ready(()),
             tick: Task::ready(()),
             _watch: watch,
@@ -512,8 +536,60 @@ impl RequestView {
         Some((env.id.clone(), env.name.clone()))
     }
 
+    /// Moves the query typed in the URL to Params, or says why it stays. Does nothing to a URL
+    /// that was not edited.
+    pub(super) fn settle_query(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let url = self.url.read(cx).value().trim().to_owned();
+        if url == self.settled_url.trim() {
+            return;
+        }
+        let existing = self.query.read(cx).rows.len();
+        let mut settled = url.clone();
+        let text = match query::split(&url, existing) {
+            QuerySplit::None => None,
+            QuerySplit::Moved { url, rows } => {
+                let count = rows.len().to_string();
+                self.query
+                    .update(cx, |query, cx| query.append(&rows, window, cx));
+                self.url
+                    .update(cx, |input, cx| input.set_value(url.clone(), window, cx));
+                settled = url;
+                Some(tf(
+                    "requests.query.moved",
+                    "{count, plural, one {# parameter} other {# parameters}} moved to Params.",
+                    &[("count", &count)],
+                ))
+            }
+            QuerySplit::Kept(Kept::NoValue { part }) => Some(tf(
+                "requests.query.keptNoValue",
+                "The query stays in the URL: “{part}” has no “=”.",
+                &[("part", &format::shortened(&part))],
+            )),
+            QuerySplit::Kept(Kept::Invalid { part }) => Some(tf(
+                "requests.query.keptInvalid",
+                "The query stays in the URL: “{part}” is not valid.",
+                &[("part", &format::shortened(&part))],
+            )),
+            QuerySplit::Kept(Kept::Full) => Some(t(
+                "requests.query.keptFull",
+                "The query stays in the URL: Params holds 100 rows at most.",
+            )),
+        };
+        self.settled_url = settled;
+        self.query_note = text.map(|text| (text, self.draft(cx)));
+        cx.notify();
+    }
+
+    pub(super) fn query_note(&self, cx: &App) -> Option<SharedString> {
+        let (text, draft) = self.query_note.as_ref()?;
+        (*draft == self.draft(cx)).then(|| text.clone())
+    }
+
     pub fn preview(&self, cx: &App) -> Preview {
-        let draft = self.draft(cx);
+        let mut draft = self.draft(cx);
+        if draft.url != self.settled_url.trim() {
+            draft = query::moved(draft);
+        }
         let env = self.environment(cx).map(|(id, _)| id);
         match AppModel::global(cx).read(cx).config.as_ref() {
             Some(config) => {
@@ -732,8 +808,10 @@ impl RequestView {
         if self.sending() {
             return;
         }
+        self.settle_query(window, cx);
         let draft = self.draft(cx);
         let environment = self.environment(cx).map(|(id, _)| id);
+        self.sent_in = (self.project_id.clone(), environment.clone());
         // A host that is gone goes straight to the send, which refuses it with its reason.
         let Some(Some((host_id, host))) = self.via(cx) else {
             self.start_send(draft, environment, window, cx);
@@ -742,59 +820,34 @@ impl RequestView {
         if let Phase::Done(previous) = &self.phase {
             http::send::drop_response(&cx.backend().http, &previous.response_id);
         }
-        self.attempts += 1;
         self.phase = Phase::Connecting {
             host: host.clone(),
-            attempt: self.attempts,
+            host_id: host_id.clone(),
+            environment: environment.clone(),
         };
-        self.queued = Some((draft, environment.clone()));
         cx.notify();
-        if self.connecting.is_some() {
-            return;
-        }
-        let target = (host_id.clone(), environment.clone());
-        self.connecting = Some(target.clone());
         // Already connected: returns at once. Otherwise the usual prompts (host key,
         // credentials), never a silent connect.
-        let connecting = crate::connect::connect(host_id, environment, window, cx);
+        let connecting = crate::connect::connect(host_id, environment.clone(), window, cx);
         self.connect_task = cx.spawn_in(window, async move |this, cx| {
             let result = connecting.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.connecting = None;
-                let current = matches!(
-                    this.phase,
-                    Phase::Connecting { attempt, .. } if attempt == this.attempts
-                );
-                let Some((draft, environment)) = this.queued.take() else {
-                    return;
-                };
-                if !current {
-                    return;
+            let _ = this.update_in(cx, |this, window, cx| match result {
+                Ok(_) => this.start_send(draft, environment, window, cx),
+                Err(e) if e.code == "cancelled" => {
+                    this.phase = Phase::Cancelled { sent: false };
+                    cx.notify();
                 }
-                if (draft.via_host_id.as_ref(), &environment) != (Some(&target.0), &target.1) {
-                    // Queued for another host or environment meanwhile: connect that one.
-                    this.phase = Phase::Idle;
-                    this.send(window, cx);
-                    return;
-                }
-                match result {
-                    Ok(_) => this.start_send(draft, environment, window, cx),
-                    Err(e) if e.code == "cancelled" => {
-                        this.phase = Phase::Cancelled;
-                        cx.notify();
-                    }
-                    // The connect flow has already told the user why.
-                    Err(_) => {
-                        this.phase = Phase::Failed(CommandError::new(
-                            "not_connected",
-                            carapace_core::text!(
-                                "errors.http.viaNotConnected",
-                                "{host} is not connected",
-                                host = host.as_ref()
-                            ),
-                        ));
-                        cx.notify();
-                    }
+                // The connect flow has already told the user why.
+                Err(_) => {
+                    this.phase = Phase::Failed(CommandError::new(
+                        "not_connected",
+                        carapace_core::text!(
+                            "errors.http.viaNotConnected",
+                            "{host} is not connected",
+                            host = host.as_ref()
+                        ),
+                    ));
+                    cx.notify();
                 }
             });
         });
@@ -851,7 +904,7 @@ impl RequestView {
             let _ = this.update_in(cx, |this, window, cx| {
                 this.phase = match result {
                     Ok(r) => Phase::Done(Box::new(r)),
-                    Err(e) if e.code == "cancelled" => Phase::Cancelled,
+                    Err(e) if e.code == "cancelled" => Phase::Cancelled { sent: true },
                     Err(e) => Phase::Failed(e),
                 };
                 this.tick = Task::ready(());
@@ -875,13 +928,66 @@ impl RequestView {
     pub fn cancel(&mut self, cx: &mut Context<Self>) {
         match &self.phase {
             Phase::Sending { send_id, .. } => http::send::cancel(&cx.backend().http, send_id),
-            // The connect flow goes on (its prompt may be open); its result is ignored.
             Phase::Connecting { .. } => {
-                self.phase = Phase::Cancelled;
-                self.queued = None;
+                self.connect_task = Task::ready(());
+                self.phase = Phase::Cancelled { sent: false };
                 cx.notify();
             }
             _ => {}
+        }
+    }
+
+    /// The variables page that gives a refused send what it lacks: its scope, the variable to
+    /// focus and the button that opens it.
+    pub(super) fn variables_to_open(
+        &self,
+        e: &CommandError,
+        cx: &App,
+    ) -> Option<(VariableScope, Option<String>, SharedString)> {
+        let text = |name: &str| e.params.get(name).and_then(|v| v.as_str());
+        let (project, environment) = &self.sent_in;
+        let environment = project.as_deref().zip(environment.as_deref());
+        let (level, name) = match e.code {
+            "secret_not_set" => (text("level")?, text("name").map(str::to_owned)),
+            "missing_variables" if environment.is_some() => ("environment", None),
+            "missing_variables" if project.is_some() => ("project", None),
+            "missing_variables" => ("global", None),
+            _ => return None,
+        };
+        // An environment deleted since then has no page.
+        let named = environment
+            .filter(|_| level == "environment")
+            .and_then(|(p, env)| {
+                let found = AppModel::global(cx).read(cx).project(p)?.environment(env)?;
+                Some((p.to_owned(), env.to_owned(), found.name.clone()))
+            });
+        if let Some((project_id, environment_id, env)) = named {
+            return Some((
+                VariableScope::Environment {
+                    project_id,
+                    environment_id,
+                },
+                name,
+                tf(
+                    "requests.error.openEnv",
+                    "Open {env} variables",
+                    &[("env", &env)],
+                ),
+            ));
+        }
+        match project {
+            Some(project_id) if level != "global" => Some((
+                VariableScope::Project {
+                    project_id: project_id.clone(),
+                },
+                name,
+                t("requests.error.openProject", "Open project variables"),
+            )),
+            _ => Some((
+                VariableScope::Global,
+                name,
+                t("requests.error.openGlobal", "Open global variables"),
+            )),
         }
     }
 
@@ -909,6 +1015,7 @@ impl RequestView {
         if self.saving {
             return Task::ready(false);
         }
+        self.settle_query(window, cx);
         let draft = self.draft(cx);
         let store = cx.backend().store.clone();
         let id = self.request_id.clone();
@@ -948,6 +1055,14 @@ impl RequestView {
             })
             .unwrap_or(false)
         })
+    }
+
+    #[cfg(test)]
+    pub fn cancelled_for_tests(&self) -> Option<bool> {
+        match self.phase {
+            Phase::Cancelled { sent } => Some(sent),
+            _ => None,
+        }
     }
 
     pub fn copy_body(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1058,16 +1173,36 @@ impl Focusable for RequestView {
 impl TabItem for RequestView {
     fn tab_info(&self, cx: &App) -> TabInfo {
         let name = self.name(cx);
+        let dirty = self.dirty(cx);
+        let mut description = vec![name.clone()];
+        let state = match &self.phase {
+            Phase::Sending { .. } | Phase::Connecting { .. } => {
+                description.push(t("requests.tab.sending", "sending"));
+                Work::Running
+            }
+            Phase::Failed(e) => {
+                let reason = super::response::failure(e).0;
+                description.push(tf(
+                    "requests.tab.failed",
+                    "failed: {reason}",
+                    &[("reason", &reason)],
+                ));
+                Work::Failed
+            }
+            Phase::Idle | Phase::Done(_) | Phase::Cancelled { .. } => Work::Idle,
+        };
+        if dirty {
+            description.push(t("requests.tab.unsaved", "unsaved changes"));
+        }
         TabInfo {
-            title: if self.dirty(cx) {
+            title: if dirty {
                 format!("{name} \u{2022}").into()
             } else {
                 name
             },
-            status: if self.sending() {
-                DotStatus::Connecting
-            } else {
-                DotStatus::Idle
+            status: TabStatus::Work {
+                state,
+                description: description.join(", ").into(),
             },
             host_id: None,
         }

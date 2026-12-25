@@ -86,7 +86,7 @@ fn renders_the_shell_output_and_fits_the_grid_to_the_window(cx: &mut TestAppCont
         .read_with(cx, |v, cx| (v.emulator.size(), v.tab_info(cx)));
     assert!(grid.cols > 80 && grid.rows > 24, "{grid:?}");
     assert_eq!(info.title.as_ref(), "Terminal 1");
-    assert_eq!(info.status, DotStatus::Connected);
+    assert_eq!(info.status, DotStatus::Connected.into());
     assert_eq!(info.host_id.as_deref(), Some("h1"));
 }
 
@@ -134,7 +134,7 @@ fn a_closed_shell_ends_the_tab_and_offers_reopen(cx: &mut TestAppContext) {
         .view
         .read_with(cx, |v, cx| (v.phase().clone(), v.tab_info(cx).status));
     assert_eq!(phase, Phase::Ended(CloseReason::ConnectionLost));
-    assert_eq!(status, DotStatus::Lost);
+    assert_eq!(status, DotStatus::Lost.into());
     cx.update_window(f.window.into(), |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("terminal-reopen").is_some());

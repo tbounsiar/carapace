@@ -230,7 +230,8 @@
     "connecting": "Conectando a {host}…",
     "via": "via {host}",
     "viaIn": "via {host} · {env}",
-    "redirectHeld": "Redirecionamento para {host} não seguido: uma requisição enviada por meio de um host só segue redirecionamentos para o próprio host e porta."
+    "redirectHeld": "Redirecionamento para {host} não seguido: uma requisição enviada por meio de um host só segue redirecionamentos para o próprio host e porta.",
+    "nothingSent": "Nada foi enviado."
   },
   "error": {
     "missingTitle": "Variáveis ausentes em {env}",
@@ -264,9 +265,10 @@
     "notConnected": "Não enviada"
   },
   "tab": {
-    "sending": "Enviando…",
-    "failed": "Falha: {reason}",
-    "noTerminal": "Selecione uma aba de terminal ou de arquivos para abrir um novo terminal"
+    "sending": "enviando",
+    "failed": "falhou: {reason}",
+    "noTerminal": "Selecione uma aba de terminal ou de arquivos para abrir um novo terminal",
+    "unsaved": "alterações não salvas"
   },
   "dashboard": {
     "tab": "Requisições",
@@ -290,5 +292,11 @@
     "missingHint": "O host pelo qual esta requisição era enviada não existe mais",
     "noHosts": "Nenhum host neste projeto",
     "noHostsHome": "Nenhum host em Início"
+  },
+  "query": {
+    "moved": "{count, plural, one {# parâmetro movido} other {# parâmetros movidos}} para Parâmetros.",
+    "keptNoValue": "A consulta fica na URL: “{part}” não tem “=”.",
+    "keptInvalid": "A consulta fica na URL: “{part}” não é válido.",
+    "keptFull": "A consulta fica na URL: Parâmetros comporta no máximo 100 linhas."
   }
 }
