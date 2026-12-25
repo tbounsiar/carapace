@@ -279,7 +279,7 @@ impl TabItem for FilesTab {
         };
         TabInfo {
             title: t("workspace.tab.files", "Files"),
-            status,
+            status: status.into(),
             host_id: Some(self.host_id.clone()),
         }
     }

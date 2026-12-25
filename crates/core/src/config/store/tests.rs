@@ -113,7 +113,7 @@ fn corrupt_file_is_reported_and_preserved() {
 #[test]
 fn unsupported_version_is_corrupt() {
     let (d, s) = store();
-    for raw in [r#"{"version":7,"projects":[]}"#, r#"{"projects":[]}"#] {
+    for raw in [r#"{"version":8,"projects":[]}"#, r#"{"projects":[]}"#] {
         fs::write(d.path().join(FILE_NAME), raw).unwrap();
         assert!(matches!(s.snapshot(), Err(ConfigError::Corrupt)));
         assert_eq!(fs::read_to_string(d.path().join(FILE_NAME)).unwrap(), raw);

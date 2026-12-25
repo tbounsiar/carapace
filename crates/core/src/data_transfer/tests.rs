@@ -525,3 +525,30 @@ fn apply_refuses_a_loop_like_the_preview() {
     }
     assert_eq!(std::fs::read(dir.path().join("data.json")).unwrap(), before);
 }
+
+#[test]
+fn an_export_is_version_4_only_with_an_api_key_in_it() {
+    use crate::config::model::{ApiKeyPlace, RequestAuth, RequestDefinition};
+    let dir = tempfile::tempdir().unwrap();
+    let store = seeded(dir.path());
+    let r = store.create_request(None, None, "keyed", None).unwrap();
+    assert_eq!(export_all(&store).version, 2);
+    let keyed = RequestDefinition {
+        auth: RequestAuth::ApiKey {
+            place: ApiKeyPlace::Query,
+            name: "api_key".into(),
+            value: Some("${token}".into()),
+        },
+        ..RequestDefinition::default()
+    };
+    store.update_request(&r.id, &keyed).unwrap();
+    let file = export_all(&store);
+    assert_eq!(file.version, 4);
+    let back = format::parse(&format::to_bytes(&file)).unwrap();
+    assert_eq!(back.nodes, file.nodes);
+
+    let other = tempfile::tempdir().unwrap();
+    let target = ConfigStore::new(other.path().to_path_buf());
+    apply_all(&target, &file, Strategy::Merge).unwrap();
+    assert_eq!(target.snapshot().unwrap(), store.snapshot().unwrap());
+}

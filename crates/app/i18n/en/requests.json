@@ -140,7 +140,8 @@
     "kind": {
       "none": "None",
       "basic": "Basic",
-      "bearer": "Bearer"
+      "bearer": "Bearer",
+      "apiKey": "API key"
     },
     "none": "No authentication is sent.",
     "username": "Username",
@@ -150,7 +151,18 @@
     "required": "Pick a secret variable.",
     "hint": "Secret variables are defined in the project's or global Variables. Their values stay in the system keychain.",
     "noSecrets": "No secret variables yet.",
-    "global": "Global"
+    "global": "Global",
+    "apiKey": {
+      "place": "Send in",
+      "header": "Header",
+      "query": "Query parameter",
+      "name": "Name",
+      "value": "Value",
+      "nameRequired": "Enter a name.",
+      "sentAs": "Sent as {preview}",
+      "replacedHeader": "Not used: Headers already has {name}.",
+      "replacedParam": "Not used: Params already has {name}."
+    }
   },
   "settings": {
     "redirects": "Follow redirects",
@@ -218,7 +230,8 @@
     "connecting": "Connecting to {host}…",
     "via": "via {host}",
     "viaIn": "via {host} · {env}",
-    "redirectHeld": "Redirect to {host} not followed: a request sent through a host only follows redirects to its own host and port."
+    "redirectHeld": "Redirect to {host} not followed: a request sent through a host only follows redirects to its own host and port.",
+    "nothingSent": "Nothing was sent."
   },
   "error": {
     "missingTitle": "Missing variables in {env}",
@@ -252,9 +265,10 @@
     "notConnected": "Not sent"
   },
   "tab": {
-    "sending": "Sending…",
-    "failed": "Failed: {reason}",
-    "noTerminal": "Select a terminal or files tab to open a new terminal"
+    "sending": "sending",
+    "failed": "failed: {reason}",
+    "noTerminal": "Select a terminal or files tab to open a new terminal",
+    "unsaved": "unsaved changes"
   },
   "dashboard": {
     "tab": "Requests",
@@ -278,5 +292,12 @@
     "missingHint": "The host this request was sent through is gone",
     "noHosts": "No hosts in this project",
     "noHostsHome": "No hosts in Home"
+  },
+  "query": {
+    "moved": "{count, plural, one {# parameter} other {# parameters}} moved to Params.",
+    "keptNoValue": "The query stays in the URL: “{part}” has no “=”.",
+    "keptInvalid": "The query stays in the URL: “{part}” is not valid.",
+    "keptFull": "The query stays in the URL: Params holds 100 rows at most.",
+    "keptEncoded": "The query stays in the URL: Params would encode the “%”, “&”, “+” or “#” in the value of {name}."
   }
 }

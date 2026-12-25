@@ -118,13 +118,13 @@ fn encoding_syntax_format_and_version_errors() {
     }
     assert_eq!(ParseError::Format.code(), "import_format");
     assert!(parse_value(&edit(|v| v["version"] = json!(2))).is_ok());
-    let newer = err(&edit(|v| v["version"] = json!(4)));
-    assert_eq!(newer, ParseError::Version(4));
+    let newer = err(&edit(|v| v["version"] = json!(5)));
+    assert_eq!(newer, ParseError::Version(5));
     assert_eq!(newer.code(), "import_version");
-    assert!(newer.text().message.contains("format version 4"));
+    assert!(newer.text().message.contains("format version 5"));
     let t = newer.text();
     assert_eq!(t.key, Some("errors.dataTransfer.newerVersion"));
-    assert_eq!(t.params["version"], 4);
+    assert_eq!(t.params["version"], 5);
     assert_eq!(t.params["supported"], VERSION);
     let t = syntax.text();
     assert_eq!(
@@ -553,5 +553,31 @@ fn jump_hosts_need_version_3_and_a_valid_id() {
     for version in 1..=VERSION {
         assert!(parse_value(&edit(|v| v["version"] = json!(version))).is_ok());
     }
-    assert_eq!(err(&with(4, json!(id(9)))), ParseError::Version(4));
+    assert_eq!(err(&with(5, json!(id(9)))), ParseError::Version(5));
+}
+
+#[test]
+fn api_keys_need_version_4_and_a_secret_reference() {
+    let with = |version: u64, value: &str| {
+        let request = json!({"kind": "request", "id": id(9), "name": "r", "projectId": null,
+            "parentId": null, "method": "GET", "url": "https://a.example/", "query": [],
+            "headers": [], "body": {"kind": "none"},
+            "auth": {"kind": "apiKey", "place": "header", "name": "X-API-Key", "value": value},
+            "settings": {"followRedirects": true, "timeoutSecs": 30}});
+        edit(|v| {
+            v["version"] = json!(version);
+            v["nodes"].as_array_mut().unwrap().push(request);
+        })
+    };
+    for version in [2, 3] {
+        let ParseError::Invalid(m) = err(&with(version, "${token}")) else {
+            panic!("accepted in version {version}");
+        };
+        assert_eq!(m[0].key, Some("errors.dataTransfer.apiKeysNeedVersion"));
+        assert_eq!(m[0].params["needed"], 4);
+    }
+    assert!(parse_value(&with(4, "${token}")).is_ok());
+    let refused = err(&with(4, "typed-key"));
+    assert!(matches!(refused, ParseError::SecretValue(_)));
+    assert!(!format!("{:?}", refused.text()).contains("typed-key"));
 }

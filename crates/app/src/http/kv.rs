@@ -80,6 +80,14 @@ impl KvRows {
         cx.notify();
     }
 
+    /// Adds `rows` after the existing ones, without moving the focus.
+    pub fn append(&mut self, rows: &[Row], window: &mut Window, cx: &mut Context<Self>) {
+        for row in rows {
+            self.push(row, window, cx);
+        }
+        cx.notify();
+    }
+
     pub fn remove(&mut self, index: usize, cx: &mut Context<Self>) {
         if index < self.rows.len() {
             self.rows.remove(index);

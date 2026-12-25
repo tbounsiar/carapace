@@ -3,14 +3,16 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tab::{Tab, TabBar};
-use gpui_kit::component::{Disableable as _, Icon, Sizable as _, h_flex};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, h_flex};
 use gpui_kit::{
-    App, Entity, IntoElement, ParentElement as _, RenderOnce, SharedString, Styled as _, Window,
-    div,
+    App, Entity, IntoElement, ParentElement as _, RenderOnce, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 
-use super::workspace::Workspace;
+use super::workspace::{TabStatus, Work, Workspace};
 use crate::connect::Connections;
 use crate::i18n::{t, tf};
 use crate::model::AppModel;
@@ -53,17 +55,28 @@ impl RenderOnce for TabStrip {
                             crate::editor::close_tab(&workspace, i, window, cx);
                         })
                 };
-                Tab::new()
-                    .label(label.clone())
-                    .aria_label(label)
-                    .prefix(
-                        h_flex()
-                            .pl_2()
-                            .gap_1p5()
-                            .child(StatusDot::new(info.status))
-                            .child(Icon::new(kind_icon(&entry.key)).small()),
-                    )
-                    .suffix(close)
+                let icon = Icon::new(kind_icon(&entry.key)).small();
+                let prefix = h_flex().pl_2().gap_1p5();
+                let tab = Tab::new().label(label.clone()).suffix(close);
+                match info.status {
+                    TabStatus::Connection(status) => tab
+                        .aria_label(label)
+                        .prefix(prefix.child(StatusDot::new(status)).child(icon)),
+                    TabStatus::Work { state, description } => tab
+                        .aria_label(description.clone())
+                        .tooltip(move |window, cx| {
+                            Tooltip::new(description.clone()).build(window, cx)
+                        })
+                        .prefix(match state {
+                            Work::Idle => prefix.child(icon),
+                            Work::Running => prefix.child(Spinner::new().small()),
+                            Work::Failed => prefix.child(
+                                Icon::new(IconName::TriangleAlert)
+                                    .small()
+                                    .text_color(cx.theme().danger),
+                            ),
+                        }),
+                }
             })
             .collect();
         let selected = workspace.active;
@@ -192,7 +205,7 @@ mod tests {
         fn tab_info(&self, _: &App) -> TabInfo {
             TabInfo {
                 title: "Plain".into(),
-                status: DotStatus::Idle,
+                status: DotStatus::Idle.into(),
                 host_id: None,
             }
         }

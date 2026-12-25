@@ -140,7 +140,8 @@
     "kind": {
       "none": "无",
       "basic": "Basic",
-      "bearer": "Bearer"
+      "bearer": "Bearer",
+      "apiKey": "API 密钥"
     },
     "none": "不发送任何认证信息。",
     "username": "用户名",
@@ -150,7 +151,18 @@
     "required": "请选择机密变量。",
     "hint": "机密变量在项目变量或全局变量中定义。其值保存在系统钥匙串中。",
     "noSecrets": "还没有机密变量。",
-    "global": "全局"
+    "global": "全局",
+    "apiKey": {
+      "place": "发送位置",
+      "header": "请求头",
+      "query": "查询参数",
+      "name": "名称",
+      "value": "值",
+      "nameRequired": "请输入名称。",
+      "sentAs": "发送为 {preview}",
+      "replacedHeader": "未使用：请求头中已有 {name}。",
+      "replacedParam": "未使用：参数中已有 {name}。"
+    }
   },
   "settings": {
     "redirects": "跟随重定向",
@@ -218,7 +230,8 @@
     "connecting": "正在连接 {host}…",
     "via": "经由 {host}",
     "viaIn": "经由 {host} · {env}",
-    "redirectHeld": "未跟随到 {host} 的重定向：通过主机发送的请求只跟随指向其自身主机和端口的重定向。"
+    "redirectHeld": "未跟随到 {host} 的重定向：通过主机发送的请求只跟随指向其自身主机和端口的重定向。",
+    "nothingSent": "未发送任何内容。"
   },
   "error": {
     "missingTitle": "{env} 中缺少变量",
@@ -252,9 +265,10 @@
     "notConnected": "未发送"
   },
   "tab": {
-    "sending": "正在发送…",
+    "sending": "正在发送",
     "failed": "失败：{reason}",
-    "noTerminal": "选择终端或文件标签页以打开新终端"
+    "noTerminal": "选择终端或文件标签页以打开新终端",
+    "unsaved": "未保存的更改"
   },
   "dashboard": {
     "tab": "请求",
@@ -278,5 +292,12 @@
     "missingHint": "此请求所经由的主机已不存在",
     "noHosts": "此项目中没有主机",
     "noHostsHome": "主页中没有主机"
+  },
+  "query": {
+    "moved": "{count, plural, other {已将 # 个参数}}移到“参数”。",
+    "keptNoValue": "查询保留在 URL 中：“{part}”没有“=”。",
+    "keptInvalid": "查询保留在 URL 中：“{part}”无效。",
+    "keptFull": "查询保留在 URL 中：参数最多 100 行。",
+    "keptEncoded": "查询保留在 URL 中：参数会对 {name} 的值中的“%”、“&”、“+”或“#”进行编码。"
   }
 }

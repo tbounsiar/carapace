@@ -190,3 +190,38 @@ fn hints_name_the_layer_and_never_a_secret_value() {
     assert_eq!(hints[1].level, Some(crate::vars::Level::Global));
     assert_eq!(hints[2].level, None);
 }
+
+#[test]
+fn the_preview_shows_a_query_api_key_masked() {
+    use crate::config::model::ApiKeyPlace;
+    let w = world();
+    let cfg = w.store.snapshot().unwrap();
+    let mut d = draft("https://a.example/x");
+    d.auth = RequestAuth::ApiKey {
+        place: ApiKeyPlace::Query,
+        name: "key".into(),
+        value: Some("${tok}".into()),
+    };
+    let p = preview(&cfg, None, None, &d);
+    assert_eq!(p.state, PreviewState::Ok);
+    assert_eq!(p.url, format!("https://a.example/x?key={MASK}"));
+    assert_eq!(p.secrets, ["tok"]);
+}
+
+#[test]
+fn plain_text_uses_the_layers_and_never_a_secret() {
+    let w = world();
+    let cfg = w.store.snapshot().unwrap();
+    let text = |env, t: &str| plain_text(&cfg, Some(&w.project), env, t);
+    assert_eq!(
+        text(Some(&w.env), "${base}/$$1").as_deref(),
+        Some("http://staging.example/$1")
+    );
+    assert_eq!(
+        text(None, "${base}").as_deref(),
+        Some("https://global.example")
+    );
+    for t in ["${tok}", "${nope}", "${"] {
+        assert_eq!(text(None, t), None, "{t}");
+    }
+}

@@ -1,12 +1,14 @@
 //! Saved requests: create, edit, rename, duplicate, delete, and the preview line of a draft.
 
-use crate::config::model::{Request, RequestDefinition};
+use crate::config::model::{ApiKeyPlace, Request, RequestDefinition};
 use crate::config::{ConfigFile, ConfigStore};
 use crate::edit::optional;
 use crate::error::CommandError;
 use crate::resolve::required;
 use crate::text::Text;
-use crate::vars::{Layers, Piece, RequestResolveError, Value, resolve_request};
+use crate::vars::{
+    Layers, Piece, RequestResolveError, ResolvedRequestAuth, Value, resolve_request,
+};
 
 use super::redact::MASK;
 
@@ -173,7 +175,7 @@ pub fn preview(
             return out;
         }
     };
-    let pairs: Vec<String> = resolved
+    let mut pairs: Vec<String> = resolved
         .query
         .iter()
         .filter(|r| !r.name.is_empty() || !r.value.is_empty())
@@ -185,6 +187,14 @@ pub fn preview(
             }
         })
         .collect();
+    if let ResolvedRequestAuth::ApiKey {
+        place: ApiKeyPlace::Query,
+        name,
+        ..
+    } = &resolved.auth
+    {
+        pairs.push(format!("{name}={MASK}"));
+    }
     out.url = with_query(&resolved.url, &pairs);
     let mut secrets: Vec<String> = resolved
         .secret_refs()
@@ -211,6 +221,30 @@ pub fn preview(
     }
     out.state = PreviewState::Ok;
     out
+}
+
+/// `template` with its plain variables resolved; `None` when a name is missing, secret or
+/// malformed.
+pub fn plain_text(
+    config: &ConfigFile,
+    project_id: Option<&str>,
+    environment_id: Option<&str>,
+    template: &str,
+) -> Option<String> {
+    let project = project_id.and_then(|id| config.project(id));
+    let environment = project.and_then(|p| environment_id.and_then(|id| p.environment(id)));
+    let layers = Layers::of(config, project, environment);
+    crate::vars::parse_capped(template, usize::MAX)
+        .ok()?
+        .into_iter()
+        .map(|segment| match segment {
+            crate::vars::Segment::Literal(text) => Some(text),
+            crate::vars::Segment::Reference(name) => layers
+                .lookup(name)
+                .filter(|(_, v)| v.kind == crate::config::VariableKind::Plain)
+                .map(|(_, v)| v.value.clone().unwrap_or_default()),
+        })
+        .collect()
 }
 
 /// What a reference of a value resolves to, for the value cell's hint.

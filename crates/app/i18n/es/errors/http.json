@@ -28,6 +28,7 @@
   "environmentInHome": "las solicitudes de Inicio no tienen entorno",
   "headerName": "el encabezado {row} tiene un nombre no válido",
   "headerReserved": "{name} se establece automáticamente",
+  "apiKeyName": "la clave de API no tiene un nombre válido",
   "headerValue": "el valor de {name} no es un valor de encabezado válido",
   "sendRunning": "esta solicitud ya se está enviando",
   "unresolved": "no se pudo preparar la solicitud",

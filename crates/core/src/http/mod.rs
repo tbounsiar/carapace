@@ -7,6 +7,7 @@ mod client;
 mod error;
 pub mod format;
 pub mod import;
+pub mod query;
 mod redact;
 pub mod requests;
 pub mod send;

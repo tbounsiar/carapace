@@ -763,7 +763,7 @@ impl TabItem for HostEditor {
         };
         TabInfo {
             title,
-            status: DotStatus::Idle,
+            status: DotStatus::Idle.into(),
             host_id: self.host_id.clone(),
         }
     }

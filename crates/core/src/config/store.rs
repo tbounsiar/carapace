@@ -9,7 +9,9 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use super::migrate::{self, Dropped, LegacyProject, MigrationPlan};
-use super::model::{ConfigFile, Host, KeyEntry, KeyOrigin, Node, Project, Variable, VariableScope};
+use super::model::{
+    ConfigFile, Host, KeyEntry, KeyOrigin, Node, Project, RequestAuth, Variable, VariableScope,
+};
 use super::validate::{self, same_name};
 use crate::text::{Localized, Text};
 
@@ -32,6 +34,9 @@ pub(super) const VERSION: u32 = 5;
 /// The same shape with at least one jump host. Written only then: a build that does not know
 /// jump hosts would drop the field and connect directly, so it must refuse the file.
 const WITH_JUMPS: u32 = 6;
+/// The same shape with at least one request that authenticates with an API key (and maybe jump
+/// hosts). Written only then, for the same reason.
+const WITH_API_KEYS: u32 = 7;
 /// Read only: the same shape without request nodes, written back as `VERSION`.
 const V4: u32 = 4;
 /// Read only: loads as projects without environments and is written back as `VERSION`.
@@ -166,7 +171,10 @@ fn backup_names(stem: &str) -> impl Iterator<Item = String> + '_ {
 /// user out of their data.
 fn serialize(cfg: &ConfigFile) -> Result<Vec<u8>, ConfigError> {
     let mut hosts = cfg.nodes.iter().filter_map(Node::as_host);
-    let version = if hosts.any(|h| h.jump_host_id.is_some()) {
+    let mut requests = cfg.nodes.iter().filter_map(Node::as_request);
+    let version = if requests.any(|r| matches!(r.definition.auth, RequestAuth::ApiKey { .. })) {
+        WITH_API_KEYS
+    } else if hosts.any(|h| h.jump_host_id.is_some()) {
         WITH_JUMPS
     } else {
         VERSION
@@ -264,7 +272,7 @@ fn parse_v3(raw: &[u8]) -> Result<ConfigFile, ConfigError> {
 /// A data file of the current version, a version 4 one, or a version 3 one (see `parse_v3`).
 fn parse_data(raw: &[u8], version: u32) -> Result<ConfigFile, ConfigError> {
     match version {
-        WITH_JUMPS | VERSION | V4 => {
+        WITH_API_KEYS | WITH_JUMPS | VERSION | V4 => {
             let mut cfg: ConfigFile =
                 serde_json::from_slice(raw).map_err(|_| ConfigError::Corrupt)?;
             cfg.version = VERSION;

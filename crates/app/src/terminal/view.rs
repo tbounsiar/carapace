@@ -976,7 +976,8 @@ impl TabItem for TerminalView {
                 Phase::Open(_) => DotStatus::Connected,
                 Phase::Ended(CloseReason::ConnectionLost) => DotStatus::Lost,
                 Phase::Failed(_) | Phase::Cancelled | Phase::Ended(_) => DotStatus::Idle,
-            },
+            }
+            .into(),
             host_id: Some(self.host_id.clone()),
         }
     }

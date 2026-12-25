@@ -140,7 +140,8 @@
     "kind": {
       "none": "Nenhuma",
       "basic": "Basic",
-      "bearer": "Bearer"
+      "bearer": "Bearer",
+      "apiKey": "Chave de API"
     },
     "none": "Nenhuma autenticação é enviada.",
     "username": "Nome de usuário",
@@ -150,7 +151,18 @@
     "required": "Escolha uma variável secreta.",
     "hint": "As variáveis secretas são definidas nas variáveis do projeto ou nas globais. Seus valores ficam no chaveiro do sistema.",
     "noSecrets": "Nenhuma variável secreta ainda.",
-    "global": "Global"
+    "global": "Global",
+    "apiKey": {
+      "place": "Enviar em",
+      "header": "Cabeçalho",
+      "query": "Parâmetro de consulta",
+      "name": "Nome",
+      "value": "Valor",
+      "nameRequired": "Digite um nome.",
+      "sentAs": "Enviado como {preview}",
+      "replacedHeader": "Não usada: Cabeçalhos já tem {name}.",
+      "replacedParam": "Não usada: Parâmetros já tem {name}."
+    }
   },
   "settings": {
     "redirects": "Seguir redirecionamentos",
@@ -218,7 +230,8 @@
     "connecting": "Conectando a {host}…",
     "via": "via {host}",
     "viaIn": "via {host} · {env}",
-    "redirectHeld": "Redirecionamento para {host} não seguido: uma requisição enviada por meio de um host só segue redirecionamentos para o próprio host e porta."
+    "redirectHeld": "Redirecionamento para {host} não seguido: uma requisição enviada por meio de um host só segue redirecionamentos para o próprio host e porta.",
+    "nothingSent": "Nada foi enviado."
   },
   "error": {
     "missingTitle": "Variáveis ausentes em {env}",
@@ -252,9 +265,10 @@
     "notConnected": "Não enviada"
   },
   "tab": {
-    "sending": "Enviando…",
-    "failed": "Falha: {reason}",
-    "noTerminal": "Selecione uma aba de terminal ou de arquivos para abrir um novo terminal"
+    "sending": "enviando",
+    "failed": "falhou: {reason}",
+    "noTerminal": "Selecione uma aba de terminal ou de arquivos para abrir um novo terminal",
+    "unsaved": "alterações não salvas"
   },
   "dashboard": {
     "tab": "Requisições",
@@ -278,5 +292,12 @@
     "missingHint": "O host pelo qual esta requisição era enviada não existe mais",
     "noHosts": "Nenhum host neste projeto",
     "noHostsHome": "Nenhum host em Início"
+  },
+  "query": {
+    "moved": "{count, plural, one {# parâmetro movido} other {# parâmetros movidos}} para Parâmetros.",
+    "keptNoValue": "A consulta fica na URL: “{part}” não tem “=”.",
+    "keptInvalid": "A consulta fica na URL: “{part}” não é válido.",
+    "keptFull": "A consulta fica na URL: Parâmetros comporta no máximo 100 linhas.",
+    "keptEncoded": "A consulta fica na URL: Parâmetros codificaria “%”, “&”, “+” ou “#” no valor de {name}."
   }
 }

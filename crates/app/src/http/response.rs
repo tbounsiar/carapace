@@ -20,6 +20,7 @@ use gpui_kit::{
 use super::format;
 use super::view::{Phase, RequestView, ResponseTab};
 use crate::i18n::{error_text, t, tf};
+use crate::shell::workspace::Workspace;
 use crate::ui::EmptyState;
 
 const TABS: [ResponseTab; 3] = [
@@ -46,7 +47,7 @@ fn param(e: &CommandError, name: &str) -> String {
 }
 
 /// The title of a failed send and the extra advice under its message.
-fn failure(e: &CommandError) -> (SharedString, Option<SharedString>) {
+pub(super) fn failure(e: &CommandError) -> (SharedString, Option<SharedString>) {
     match e.code {
         "missing_variables" => match e.params.get("env") {
             Some(_) => (
@@ -528,16 +529,31 @@ pub fn panel(view: &RequestView, window: &mut Window, cx: &mut Context<RequestVi
             .size_full()
             .into_any_element()
         }
-        Phase::Connecting { host, .. } => EmptyState::new(tf(
-            "requests.response.connecting",
-            "Connecting to {host}…",
-            &[("host", host)],
-        ))
+        Phase::Connecting {
+            host,
+            host_id,
+            environment,
+        } => EmptyState::new(
+            crate::connect::progress(host_id, environment.as_deref(), cx).unwrap_or_else(|| {
+                tf(
+                    "requests.response.connecting",
+                    "Connecting to {host}…",
+                    &[("host", host)],
+                )
+            }),
+        )
+        .announced()
         .size_full()
         .into_any_element(),
-        Phase::Cancelled => EmptyState::new(t("requests.response.cancelled", "Request cancelled."))
-            .size_full()
-            .into_any_element(),
+        Phase::Cancelled { sent } => {
+            let mut state =
+                EmptyState::new(t("requests.response.cancelled", "Request cancelled."));
+            if !sent {
+                state =
+                    state.description(t("requests.response.nothingSent", "Nothing was sent."));
+            }
+            state.size_full().into_any_element()
+        }
         Phase::Failed(e) => {
             let (title, extra) = failure(e);
             let mut state = EmptyState::new(title)
@@ -547,6 +563,18 @@ pub fn panel(view: &RequestView, window: &mut Window, cx: &mut Context<RequestVi
                     None => error_text(e).to_string(),
                 });
             state = state.size_full();
+            if let Some((scope, name, label)) = view.variables_to_open(e, cx) {
+                state = state.child(
+                    Button::new("resp-error-open-variables")
+                        .small()
+                        .label(label)
+                        .on_click(move |_, _, cx| {
+                            Workspace::global(cx).update(cx, |w, cx| {
+                                w.open_variables(scope.clone(), name.clone(), cx)
+                            })
+                        }),
+                );
+            }
             state.into_any_element()
         }
         Phase::Done(result) => done(view, result, window, cx),

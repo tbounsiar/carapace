@@ -535,3 +535,66 @@ fn a_missing_jump_host_never_connects_directly(cx: &mut TestAppContext) {
     assert_eq!(finish(connect, cx).unwrap_err().code, "jump_missing");
     assert_eq!(c.servers[1].accepted(), 0);
 }
+
+/// The tab of a request sent through host `i`.
+fn request_through(
+    c: &Chain,
+    i: usize,
+    cx: &mut TestAppContext,
+) -> Entity<crate::http::RequestView> {
+    let request = cx.read(|cx| {
+        let definition = carapace_core::config::model::RequestDefinition {
+            url: "http://127.0.0.1:1/".into(),
+            via_host_id: Some(c.hosts[i].clone()),
+            ..Default::default()
+        };
+        let store = &cx.backend().store;
+        store
+            .create_request(None, None, "Get user", Some(&definition))
+            .unwrap()
+    });
+    cx.update_window(c.window, |_, w, cx| {
+        cx.new(|cx| crate::http::RequestView::new(request, w, cx))
+    })
+    .unwrap()
+}
+
+fn send(c: &Chain, view: &Entity<crate::http::RequestView>, cx: &mut TestAppContext) {
+    cx.update_window(c.window, |_, w, cx| view.update(cx, |v, cx| v.send(w, cx)))
+        .unwrap();
+}
+
+#[gpui_kit::test]
+fn cancelling_a_request_closes_the_prompt_it_waits_for(cx: &mut TestAppContext) {
+    let c = Chain::new(cx, 150, &["bastion", "db"]);
+    c.save_password(0, cx);
+    let view = request_through(&c, 1, cx);
+    send(&c, &view, cx);
+    c.wait_for("credential-submit", cx);
+    view.update(cx, |v, cx| v.cancel(cx));
+    poll(cx, "the prompt closed", |cx| {
+        !c.shows("credential-submit", cx)
+    });
+    poll(cx, "no connection left", |_| c.sessions() == [0, 0]);
+    view.read_with(cx, |v, _| assert_eq!(v.cancelled_for_tests(), Some(false)));
+
+    // A new send asks again.
+    send(&c, &view, cx);
+    c.wait_for("credential-submit", cx);
+    view.read_with(cx, |v, _| assert!(v.sending()));
+}
+
+#[gpui_kit::test]
+fn cancelling_a_request_leaves_the_connect_others_wait_for(cx: &mut TestAppContext) {
+    let c = Chain::new(cx, 154, &["db"]);
+    let view = request_through(&c, 0, cx);
+    let connect = c.connect(0, cx);
+    c.wait_for("credential-submit", cx);
+    send(&c, &view, cx);
+    view.update(cx, |v, cx| v.cancel(cx));
+    view.read_with(cx, |v, _| assert_eq!(v.cancelled_for_tests(), Some(false)));
+    stays(cx, "the prompt", |cx| c.shows("credential-submit", cx));
+    c.type_password(cx);
+    finish(connect, cx).unwrap();
+    view.read_with(cx, |v, _| assert_eq!(v.cancelled_for_tests(), Some(false)));
+}

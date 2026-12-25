@@ -178,6 +178,7 @@ impl Redactor {
         let component = |b: u8| unreserved(b) || matches!(b, b'!' | b'\'' | b'(' | b')' | b'*');
         let encoded = [
             encode(raw, form, true),
+            encode(raw, form, false),
             encode(raw, unreserved, false),
             encode(raw, |b| unreserved(b) || b == b'/', false),
             encode(raw, component, false),

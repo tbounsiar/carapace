@@ -3,6 +3,7 @@
 
 use std::rc::Rc;
 
+use carapace_core::config::VariableScope;
 use gpui_kit::{
     AnyView, App, AppContext, Context, Entity, FocusHandle, Global, IntoElement, Render,
     SharedString, Subscription, Window,
@@ -34,10 +35,36 @@ impl Route {
     }
 }
 
+/// What a tab without a connection of its own is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Work {
+    Idle,
+    Running,
+    /// The last run failed.
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TabStatus {
+    /// The connection of the tab's host, shown as a dot before the icon.
+    Connection(DotStatus),
+    /// Shown in the place of the icon. `description` is what the tooltip and screen readers say.
+    Work {
+        state: Work,
+        description: SharedString,
+    },
+}
+
+impl From<DotStatus> for TabStatus {
+    fn from(status: DotStatus) -> Self {
+        Self::Connection(status)
+    }
+}
+
 /// What the tab strip shows for a tab.
 pub struct TabInfo {
     pub title: SharedString,
-    pub status: DotStatus,
+    pub status: TabStatus,
     /// The host the tab belongs to, if any: its scope becomes the current scope.
     pub host_id: Option<String>,
 }
@@ -82,6 +109,8 @@ pub struct Workspace {
     /// Set by "Manage environments…": the project page opens on the active environment's
     /// variables instead of its hosts.
     pub show_environments: bool,
+    /// The variables page to show next, and the variable whose value takes the focus.
+    variables: Option<(VariableScope, Option<String>)>,
     /// Set when another tab comes to the front by the user's hand (tab click, Ctrl+Tab, closing
     /// the active tab): the shell then moves the focus into it on its next render.
     focus_pending: bool,
@@ -98,6 +127,7 @@ pub fn init(cx: &mut App) {
         active: None,
         before_settings: None,
         show_environments: false,
+        variables: None,
         focus_pending: false,
     });
     cx.set_global(GlobalWorkspace(workspace));
@@ -114,6 +144,33 @@ impl Workspace {
         self.route = route;
         self.active = None;
         cx.notify();
+    }
+
+    /// Shows the variables of `scope`, with the focus on the value of `name`.
+    pub fn open_variables(
+        &mut self,
+        scope: VariableScope,
+        name: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let route = match &scope {
+            VariableScope::Global => Route::GlobalVariables,
+            VariableScope::Project { project_id }
+            | VariableScope::Environment { project_id, .. } => Route::Project(project_id.clone()),
+        };
+        self.navigate(route, cx);
+        self.focus_pending |= name.is_none();
+        self.variables = Some((scope, name));
+    }
+
+    /// Gives the focus to the page at the next frame, so the shell's shortcuts keep working.
+    pub fn focus_page(&mut self, cx: &mut Context<Self>) {
+        self.focus_pending = true;
+        cx.notify();
+    }
+
+    pub fn take_variables(&mut self) -> Option<(VariableScope, Option<String>)> {
+        self.variables.take()
     }
 
     /// Whether Settings covers the window.

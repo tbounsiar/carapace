@@ -101,6 +101,7 @@ fn reads_the_secrets_a_send_needs_and_names_the_ones_without_a_value() {
     assert_eq!(e.key, Some("errors.http.secretNotSet"));
     assert_eq!(e.params["name"], "etok");
     assert_eq!(e.params["env"], "Staging");
+    assert_eq!(e.params["level"], "environment");
 
     w.secrets
         .set_var(
@@ -118,10 +119,12 @@ fn reads_the_secrets_a_send_needs_and_names_the_ones_without_a_value() {
     );
 
     let d = draft("https://a.example/", "${tok}");
+    let e = prepare_in(&w, &w.home_request, &d, None).err().unwrap();
     assert_eq!(
-        code_and_key(prepare_in(&w, &w.home_request, &d, None)),
+        (e.code, e.key),
         ("secret_not_set", Some("errors.http.secretNotSetNone"))
     );
+    assert_eq!(e.params["level"], "global");
 }
 
 #[test]

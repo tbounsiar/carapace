@@ -8,6 +8,7 @@
   "cycleOrTooDeep": "{who}: anidamiento circular o demasiado profundo.",
   "exportTooLarge": "La exportación superaría los {max} MB, más de lo que Carapace puede importar. Exporta un proyecto cada vez.",
   "requestsNeedVersion": "El archivo contiene solicitudes pero declara la versión {version} del formato; las solicitudes necesitan la versión {needed}.",
+  "apiKeysNeedVersion": "El archivo contiene claves de API pero declara la versión {version} del formato; las claves de API necesitan la versión {needed}.",
   "jumpHostsNeedVersion": "El archivo contiene hosts de salto pero declara la versión {version} del formato; los hosts de salto necesitan la versión {needed}.",
   "invalidJumpHost": "{who}: el id de su host de salto no es válido.",
   "jumpLoop": "estos hosts se conectarían unos a través de otros: {names}",

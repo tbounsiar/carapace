@@ -28,6 +28,7 @@
   "environmentInHome": "requests in Home have no environment",
   "headerName": "header {row} has an invalid name",
   "headerReserved": "{name} is set automatically",
+  "apiKeyName": "the API key does not have a valid name",
   "headerValue": "the value of {name} is not a valid header value",
   "sendRunning": "this request is already being sent",
   "unresolved": "the request could not be prepared",

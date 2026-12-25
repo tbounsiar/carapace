@@ -140,7 +140,8 @@
     "kind": {
       "none": "Ninguna",
       "basic": "Basic",
-      "bearer": "Bearer"
+      "bearer": "Bearer",
+      "apiKey": "Clave de API"
     },
     "none": "No se envía ninguna autenticación.",
     "username": "Nombre de usuario",
@@ -150,7 +151,18 @@
     "required": "Elige una variable secreta.",
     "hint": "Las variables secretas se definen en las variables del proyecto o en las globales. Sus valores se quedan en el llavero del sistema.",
     "noSecrets": "Aún no hay variables secretas.",
-    "global": "Global"
+    "global": "Global",
+    "apiKey": {
+      "place": "Enviar en",
+      "header": "Encabezado",
+      "query": "Parámetro de consulta",
+      "name": "Nombre",
+      "value": "Valor",
+      "nameRequired": "Escribe un nombre.",
+      "sentAs": "Se envía como {preview}",
+      "replacedHeader": "No se usa: Encabezados ya tiene {name}.",
+      "replacedParam": "No se usa: Parámetros ya tiene {name}."
+    }
   },
   "settings": {
     "redirects": "Seguir redirecciones",
@@ -218,7 +230,8 @@
     "connecting": "Conectando con {host}…",
     "via": "a través de {host}",
     "viaIn": "a través de {host} · {env}",
-    "redirectHeld": "No se siguió la redirección a {host}: una solicitud enviada a través de un host solo sigue redirecciones a su propio host y puerto."
+    "redirectHeld": "No se siguió la redirección a {host}: una solicitud enviada a través de un host solo sigue redirecciones a su propio host y puerto.",
+    "nothingSent": "No se envió nada."
   },
   "error": {
     "missingTitle": "Faltan variables en {env}",
@@ -252,9 +265,10 @@
     "notConnected": "No se envió"
   },
   "tab": {
-    "sending": "Enviando…",
-    "failed": "Error: {reason}",
-    "noTerminal": "Selecciona una pestaña de terminal o de archivos para abrir un nuevo terminal"
+    "sending": "enviando",
+    "failed": "falló: {reason}",
+    "noTerminal": "Selecciona una pestaña de terminal o de archivos para abrir un nuevo terminal",
+    "unsaved": "cambios sin guardar"
   },
   "dashboard": {
     "tab": "Solicitudes",
@@ -278,5 +292,12 @@
     "missingHint": "El host a través del que se enviaba esta solicitud ya no existe",
     "noHosts": "No hay hosts en este proyecto",
     "noHostsHome": "No hay hosts en Inicio"
+  },
+  "query": {
+    "moved": "{count, plural, one {# parámetro movido} other {# parámetros movidos}} a Parámetros.",
+    "keptNoValue": "La consulta se queda en la URL: “{part}” no tiene “=”.",
+    "keptInvalid": "La consulta se queda en la URL: “{part}” no es válido.",
+    "keptFull": "La consulta se queda en la URL: Parámetros admite 100 filas como máximo.",
+    "keptEncoded": "La consulta se queda en la URL: Parámetros codificaría «%», «&», «+» o «#» en el valor de {name}."
   }
 }

@@ -28,6 +28,7 @@
   "environmentInHome": "requisições em Início não têm ambiente",
   "headerName": "o cabeçalho {row} tem um nome inválido",
   "headerReserved": "{name} é definido automaticamente",
+  "apiKeyName": "a chave de API não tem um nome válido",
   "headerValue": "o valor de {name} não é um valor de cabeçalho válido",
   "sendRunning": "esta requisição já está sendo enviada",
   "unresolved": "não foi possível preparar a requisição",

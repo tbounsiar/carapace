@@ -4,7 +4,7 @@ mod template;
 
 pub use request::{
     Piece, RequestResolveError, ResolvedBody, ResolvedRequest, ResolvedRequestAuth, ResolvedRow,
-    Value, request_references, resolve_request,
+    Value, api_key_name, replaces_api_key, request_references, resolve_request,
 };
 pub use resolve::{
     Layers, Level, Resolution, ResolveError, ResolvedAuth, ResolvedHost, SecretRef,

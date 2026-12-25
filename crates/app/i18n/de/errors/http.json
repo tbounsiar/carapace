@@ -28,6 +28,7 @@
   "environmentInHome": "Anfragen in Start haben keine Umgebung",
   "headerName": "Header {row} hat einen ungültigen Namen",
   "headerReserved": "{name} wird automatisch gesetzt",
+  "apiKeyName": "der API-Schlüssel hat keinen gültigen Namen",
   "headerValue": "der Wert von {name} ist kein gültiger Header-Wert",
   "sendRunning": "diese Anfrage wird bereits gesendet",
   "unresolved": "die Anfrage konnte nicht vorbereitet werden",

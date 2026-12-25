@@ -87,6 +87,12 @@ impl ProjectPage {
         cx.notify();
     }
 
+    /// Puts the focus on the value of variable `name` of the layer shown.
+    pub fn focus_variable(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor(window, cx)
+            .update(cx, |editor, cx| editor.focus_value(name, window, cx));
+    }
+
     /// Whether a variables layer of the page holds unsaved changes.
     pub fn is_dirty(&self, cx: &gpui_kit::App) -> bool {
         self.editors.iter().any(|e| e.read(cx).is_dirty(cx))

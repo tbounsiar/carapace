@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::config::model::{
-    ConfigFile, EnvironmentKind, HostInput, KeyAlgorithm, Node, Project, Variable, VariableKind,
+    ConfigFile, EnvironmentKind, HostInput, KeyAlgorithm, Node, Project, RequestAuth, Variable,
+    VariableKind,
 };
 use crate::config::validate::{
     self, MAX_DEPTH, MAX_ENVIRONMENTS, MAX_NODES, MAX_VARIABLES, same_name,
@@ -13,10 +14,12 @@ use crate::config::{ConfigError, KeyEntry};
 use crate::text::{Localized, Text};
 
 pub const FORMAT: &str = "carapace-data";
-/// The latest version read. Version 2 adds request nodes, version 3 jump hosts.
-pub const VERSION: u64 = 3;
+/// The latest version read. Version 2 adds request nodes, version 3 jump hosts, version 4 API
+/// keys in requests.
+pub const VERSION: u64 = 4;
 const REQUESTS_SINCE: u64 = 2;
 pub(super) const JUMP_HOSTS_SINCE: u64 = 3;
+const API_KEYS_SINCE: u64 = 4;
 /// Same cap as `data.json`.
 pub const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
 /// Messages of an invalid file shown at most.
@@ -232,8 +235,15 @@ pub fn to_bytes(file: &DataFile) -> Vec<u8> {
 
 /// The version an export declares. The one with jump hosts only when there is one: a build that
 /// does not know them would import the host as a direct connection, so it must refuse the file.
+/// Same for API keys.
 pub(super) fn version_for(nodes: &[Node]) -> u64 {
     if nodes
+        .iter()
+        .filter_map(Node::as_request)
+        .any(|r| matches!(r.definition.auth, RequestAuth::ApiKey { .. }))
+    {
+        API_KEYS_SINCE
+    } else if nodes
         .iter()
         .filter_map(Node::as_host)
         .any(|h| h.jump_host_id.is_some())
@@ -251,6 +261,17 @@ fn has_jump_hosts(doc: &Value) -> bool {
             nodes
                 .iter()
                 .any(|n| n.get("jumpHostId").is_some_and(|j| !j.is_null()))
+        })
+}
+
+fn has_api_keys(doc: &Value) -> bool {
+    doc.get("nodes")
+        .and_then(Value::as_array)
+        .is_some_and(|nodes| {
+            nodes.iter().any(|n| {
+                n.get("kind").and_then(Value::as_str) == Some("request")
+                    && n.pointer("/auth/kind").and_then(Value::as_str) == Some("apiKey")
+            })
         })
 }
 
@@ -304,6 +325,14 @@ pub fn parse(raw: &[u8]) -> Result<DataFile, ParseError> {
             "The file holds jump hosts but declares data format version {version}; jump hosts need version {needed}.",
             version = version,
             needed = JUMP_HOSTS_SINCE
+        )]));
+    }
+    if version < API_KEYS_SINCE && has_api_keys(&value) {
+        return Err(ParseError::Invalid(vec![crate::text!(
+            "errors.dataTransfer.apiKeysNeedVersion",
+            "The file holds API keys but declares data format version {version}; API keys need version {needed}.",
+            version = version,
+            needed = API_KEYS_SINCE
         )]));
     }
     secret_values(&value)?;
@@ -381,14 +410,14 @@ fn secret_values(doc: &Value) -> Result<(), ParseError> {
         .into_iter()
         .flatten()
     {
-        let (kind, fields) = match n.get("kind").and_then(Value::as_str) {
-            Some("host") => ("host", ["password", "passphrase"]),
-            Some("request") => ("request", ["password", "token"]),
+        let (kind, fields): (_, &[&str]) = match n.get("kind").and_then(Value::as_str) {
+            Some("host") => ("host", &["password", "passphrase"]),
+            Some("request") => ("request", &["password", "token", "value"]),
             _ => continue,
         };
         let Some(auth) = n.get("auth") else { continue };
         for field in fields {
-            let ok = match auth.get(field) {
+            let ok = match auth.get(*field) {
                 None | Some(Value::Null) => true,
                 Some(Value::String(s)) => crate::vars::single_reference(s).is_some(),
                 Some(_) => false,
@@ -399,7 +428,7 @@ fn secret_values(doc: &Value) -> Result<(), ParseError> {
                     "errors.dataTransfer.authHasSecret",
                     "{host} has a {field} in the file. Carapace only imports a ${{name}} reference to a secret variable there.",
                     host = host,
-                    field = field
+                    field = *field
                 )));
             }
         }

@@ -475,7 +475,9 @@ impl TabItem for TunnelsTab {
     fn tab_info(&self, cx: &App) -> TabInfo {
         TabInfo {
             title: t("tunnels.title", "Tunnels"),
-            status: crate::connect::connection_status(&self.host_id, cx).dot,
+            status: crate::connect::connection_status(&self.host_id, cx)
+                .dot
+                .into(),
             host_id: Some(self.host_id.clone()),
         }
     }
