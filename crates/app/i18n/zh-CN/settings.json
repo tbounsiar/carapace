@@ -101,5 +101,17 @@
   "terminal": {
     "title": "终端"
   },
-  "closeHint": "关闭 (Esc)"
+  "closeHint": "关闭 (Esc)",
+  "history": {
+    "group": "HTTP 请求",
+    "title": "请求历史记录",
+    "note": "保存在此计算机上，使用系统钥匙串中的密钥加密。每个请求最多 {max} 条。更改此项不会删除已存储的内容。",
+    "off": "关闭",
+    "noBodies": "不含响应体",
+    "bodies": "包含响应体",
+    "bodiesNote": "响应体可能包含 Carapace 无法识别的令牌或个人数据。会存储每个文本响应体的前 {size}。",
+    "usage": "{count, plural, other {# 条}}，{size}",
+    "usageNone": "无条目",
+    "clearAll": "清空所有历史记录…"
+  }
 }

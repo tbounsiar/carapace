@@ -77,6 +77,32 @@ fn draft(url: &str, token: &str) -> RequestDefinition {
     }
 }
 
+/// A send with no history.
+#[allow(clippy::too_many_arguments)]
+async fn send(
+    store: &ConfigStore,
+    secrets: &SecretStore,
+    http: &HttpState,
+    ssh: &SshManager,
+    request_id: &str,
+    draft: &RequestDefinition,
+    environment_id: Option<&str>,
+    send_id: &str,
+) -> Res<HttpResult> {
+    attempt(
+        store,
+        secrets,
+        http,
+        ssh,
+        request_id,
+        draft,
+        environment_id,
+        send_id,
+    )
+    .await?
+    .result()
+}
+
 /// A manager with no connection, for sends that go direct.
 fn no_ssh() -> SshManager {
     crate::ssh::test_server::isolated_manager(&std::env::temp_dir())
@@ -686,4 +712,222 @@ async fn a_channel_confirmed_after_the_send_gave_up_is_closed() {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
     assert_eq!(v.server.closed_channels(), 1);
+}
+
+/// Answers each connection with `head` and `body`; `None` accepts and never answers.
+async fn answering(response: Option<String>) -> u16 {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((mut s, _)) = listener.accept().await {
+            if let Some(text) = &response {
+                let mut buf = [0u8; 8192];
+                let _ = s.read(&mut buf).await;
+                let _ = s.write_all(text.as_bytes()).await;
+                let _ = s.shutdown().await;
+            }
+            held.push(s);
+        }
+    });
+    port
+}
+
+struct Recorded {
+    w: World,
+    store: Arc<ConfigStore>,
+    http: Arc<HttpState>,
+    history: Arc<History>,
+}
+
+impl Recorded {
+    fn new() -> Self {
+        let w = world();
+        w.secrets
+            .set_var(
+                &VarKey::global("tok").unwrap(),
+                &SecretString::from("secret-variable-value".to_owned()),
+            )
+            .unwrap();
+        let home = w._dir.path().to_path_buf();
+        Self {
+            store: Arc::new(ConfigStore::new(home.clone())),
+            http: Arc::default(),
+            history: Arc::new(History::new(&home, w.secrets.clone())),
+            w,
+        }
+    }
+
+    fn mode(&self, mode: HistoryMode) {
+        self.store
+            .update_settings(&crate::config::SettingsPatch {
+                request_history: Some(mode),
+                ..Default::default()
+            })
+            .unwrap();
+    }
+
+    async fn send(&self, d: &RequestDefinition) -> Sending {
+        super::send(
+            &self.store,
+            &self.w.secrets,
+            &self.http,
+            &no_ssh(),
+            &self.history,
+            &self.w.home_request,
+            d,
+            None,
+            "s",
+        )
+        .await
+    }
+
+    fn summaries(&self) -> Vec<crate::http::history::Summary> {
+        let rows = self.history.list(&self.w.home_request).unwrap();
+        rows.into_iter().map(|r| r.summary.unwrap()).collect()
+    }
+}
+
+fn http_response(headers: &str, body: &str) -> String {
+    format!(
+        "HTTP/1.1 200 OK\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sends_that_reach_the_network_are_recorded_and_refusals_are_not() {
+    use crate::http::history::{Failure, Outcome};
+    let r = Recorded::new();
+    let port = answering(Some(http_response("", "hello"))).await;
+    let d = draft(&format!("http://127.0.0.1:{port}/a?b=1"), "${tok}");
+    let sent = r.send(&d).await;
+    assert_eq!(sent.result.unwrap().status, 200);
+    assert_eq!(sent.recording.unwrap().await.unwrap(), Ok(()));
+
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let refused = format!("http://{}/", closed.local_addr().unwrap());
+    drop(closed);
+    let sent = r.send(&draft(&refused, "${tok}")).await;
+    assert_eq!(sent.result.unwrap_err().code, "network");
+    assert_eq!(sent.recording.unwrap().await.unwrap(), Ok(()));
+
+    let silent = answering(None).await;
+    let mut slow = draft(&format!("http://127.0.0.1:{silent}/"), "${tok}");
+    slow.settings.timeout_secs = 1;
+    let sent = r.send(&slow).await;
+    assert_eq!(sent.result.unwrap_err().code, "timeout");
+    assert_eq!(sent.recording.unwrap().await.unwrap(), Ok(()));
+
+    let http = r.http.clone();
+    slow.settings.timeout_secs = 30;
+    let (sent, ()) = tokio::join!(r.send(&slow), async {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        cancel(&http, "s");
+    });
+    assert_eq!(sent.result.unwrap_err().code, "cancelled");
+    assert_eq!(sent.recording.unwrap().await.unwrap(), Ok(()));
+
+    for bad in ["https://${nowhere}/", "ftp://a.example/", ""] {
+        let sent = r.send(&draft(bad, "${tok}")).await;
+        assert!(sent.result.is_err() && sent.recording.is_none(), "{bad}");
+    }
+
+    let all = r.summaries();
+    assert_eq!(all.len(), 4);
+    assert_eq!(all[0].outcome, Outcome::Cancelled);
+    assert!(all[0].duration_ms >= 100);
+    assert_eq!(all[1].outcome, Outcome::Failed(Failure::Timeout(1)));
+    assert!(matches!(
+        all[2].outcome,
+        Outcome::Failed(Failure::Network { .. })
+    ));
+    assert!(matches!(
+        all[3].outcome,
+        Outcome::Response { status: 200, .. }
+    ));
+    assert_eq!(all[3].url, format!("http://127.0.0.1:{port}/a?b=1"));
+    assert_eq!(all[3].body_bytes, Some(5));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_secret_password_cookie_or_url_is_in_the_files_of_the_history() {
+    let r = Recorded::new();
+    r.mode(HistoryMode::WithBodies);
+    let port = answering(Some(http_response(
+        "Content-Type: text/plain\r\nSet-Cookie: sid=cookie-from-server\r\n",
+        "you sent secret-variable-value",
+    )))
+    .await;
+    let mut d = draft(
+        &format!("http://127.0.0.1:{port}/a-path-of-the-url"),
+        "${tok}",
+    );
+    d.method = crate::config::model::HttpMethod::Post;
+    d.body = crate::config::model::RequestBody::Json {
+        text: r#"{"password":"typed-in-the-body"}"#.into(),
+    };
+    let sent = r.send(&d).await;
+    assert_eq!(sent.recording.unwrap().await.unwrap(), Ok(()));
+    let id = r.history.list(&r.w.home_request).unwrap()[0].id.clone();
+    let detail = r.history.detail(&id).unwrap();
+    assert_eq!(detail.definition, d);
+    // Inside the sealed entry too: known secrets and the cookie are masked.
+    let text = serde_json::to_string(&detail).unwrap();
+    assert!(text.contains("you sent ••••••"), "{text}");
+    for masked in ["secret-variable-value", "cookie-from-server"] {
+        assert!(!text.contains(masked), "{masked}");
+    }
+    let mut found = 0;
+    for file in std::fs::read_dir(r.w._dir.path()).unwrap() {
+        let file = file.unwrap();
+        if !file.file_name().to_string_lossy().starts_with("history") {
+            continue;
+        }
+        found += 1;
+        let bytes = std::fs::read(file.path()).unwrap();
+        for needle in [
+            "secret-variable-value",
+            "typed-in-the-body",
+            "cookie-from-server",
+            "127.0.0.1",
+            "a-path-of-the-url",
+            "you sent",
+        ] {
+            let hit = bytes.windows(needle.len()).any(|w| w == needle.as_bytes());
+            assert!(!hit, "{needle} in {:?}", file.file_name());
+        }
+    }
+    assert_eq!(found, 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_history_that_cannot_be_written_neither_delays_nor_fails_a_send() {
+    let r = Recorded::new();
+    let port = answering(Some(http_response("", "hello"))).await;
+    let d = draft(&format!("http://127.0.0.1:{port}/"), "${tok}");
+    r.send(&d).await.recording.unwrap().await.unwrap().unwrap();
+    let file = r.w._dir.path().join(crate::http::history::FILE_NAME);
+    let holder = rusqlite::Connection::open(file).unwrap();
+    holder.execute_batch("BEGIN EXCLUSIVE").unwrap();
+    let started = std::time::Instant::now();
+    let sent = r.send(&d).await;
+    assert_eq!(sent.result.unwrap().status, 200);
+    assert!(started.elapsed() < std::time::Duration::from_millis(1500));
+    assert_eq!(
+        sent.recording.unwrap().await.unwrap(),
+        Err(crate::http::history::HistoryError::Busy)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn off_records_nothing_and_a_broken_settings_file_counts_as_off() {
+    let r = Recorded::new();
+    let port = answering(Some(http_response("", "hello"))).await;
+    let d = draft(&format!("http://127.0.0.1:{port}/"), "${tok}");
+    r.mode(HistoryMode::Off);
+    assert!(r.send(&d).await.recording.is_none());
+    std::fs::write(r.w._dir.path().join("settings.toml"), "request_history = ").unwrap();
+    assert!(r.send(&d).await.recording.is_none());
+    assert!(r.summaries().is_empty());
 }

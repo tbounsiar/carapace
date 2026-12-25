@@ -42,6 +42,7 @@ icon_assets!(
         Plus,
         RefreshCw,
         RotateCcw,
+        RotateCcwClock,
         Save,
         Send,
         Server,

@@ -101,5 +101,17 @@
   "terminal": {
     "title": "Terminal"
   },
-  "closeHint": "Schließen (Esc)"
+  "closeHint": "Schließen (Esc)",
+  "history": {
+    "group": "HTTP-Anfragen",
+    "title": "Anfrageverlauf",
+    "note": "Auf diesem Computer gespeichert, verschlüsselt mit einem Schlüssel im Systemschlüsselbund. Bis zu {max} Einträge pro Anfrage. Eine Änderung entfernt nichts bereits Gespeichertes.",
+    "off": "Aus",
+    "noBodies": "Ohne Antwort-Bodys",
+    "bodies": "Mit Antwort-Bodys",
+    "bodiesNote": "Antwort-Bodys können Token oder personenbezogene Daten enthalten, die Carapace nicht erkennt. Die ersten {size} jedes Textes werden gespeichert.",
+    "usage": "{count, plural, one {# Eintrag} other {# Einträge}}, {size}",
+    "usageNone": "Keine Einträge",
+    "clearAll": "Gesamten Verlauf leeren…"
+  }
 }

@@ -6,6 +6,7 @@ mod build;
 mod client;
 mod error;
 pub mod format;
+pub mod history;
 pub mod import;
 pub mod query;
 mod redact;
@@ -18,7 +19,7 @@ mod via;
 
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub use body::BodyView;
 pub use build::{SecretUse, SecretValues, Sent, SentHeader, Where};
@@ -32,6 +33,7 @@ pub use via::SshChannel;
 use crate::config::EnvironmentKind;
 use crate::config::validate::{MAX_TIMEOUT_SECS, MIN_TIMEOUT_SECS};
 use crate::vars::ResolvedRequest;
+use history::Attempt;
 
 pub const MAX_REDIRECTS: usize = 10;
 pub const DISPLAY_CAP: usize = 5 * 1024 * 1024;
@@ -42,20 +44,20 @@ pub const MAX_KEPT_BYTES: usize = 128 * 1024 * 1024;
 pub const MAX_SENDS: usize = 8;
 pub const USER_AGENT: &str = concat!("Carapace/", env!("CARGO_PKG_VERSION"));
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sizes {
     pub headers: u64,
     pub body: u64,
     pub received: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Redirect {
     pub status: u16,
     pub url: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EnvironmentRef {
     pub id: String,
     pub name: String,
@@ -63,7 +65,7 @@ pub struct EnvironmentRef {
 }
 
 /// The saved host a request went through.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ViaRef {
     pub id: String,
     pub name: String,
@@ -154,7 +156,8 @@ fn note(found: &mut Vec<String>, names: Vec<String>) {
 }
 
 /// Sends a resolved request, keeps its body in `responses` and returns the masked result.
-/// Stops with `cancelled` as soon as `cancel` fires.
+/// Stops with `cancelled` as soon as `cancel` fires. For tests of the client.
+#[cfg(test)]
 pub async fn run(
     client: &Client,
     request: &ResolvedRequest,
@@ -162,10 +165,14 @@ pub async fn run(
     responses: &Responses,
     cancel: &mut tokio::sync::oneshot::Receiver<()>,
 ) -> Result<HttpResult, HttpError> {
-    run_over(client, None, request, secrets, responses, cancel).await
+    run_over(client, None, request, secrets, responses, cancel)
+        .await?
+        .result
 }
 
-/// [`run`] over `transport` when given, else over the client's own.
+/// Sends a resolved request over `transport` when given, else over the client's own, keeps its
+/// body in `responses` and masks the result. Stops with `cancelled` as soon as `cancel` fires.
+/// An error is a request refused before the network; what happens after is in the attempt.
 pub async fn run_over(
     client: &Client,
     transport: Option<&dyn Transport>,
@@ -173,10 +180,39 @@ pub async fn run_over(
     secrets: &SecretValues,
     responses: &Responses,
     cancel: &mut tokio::sync::oneshot::Receiver<()>,
-) -> Result<HttpResult, HttpError> {
+) -> Result<Attempt, HttpError> {
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
     let started = Instant::now();
-    let epoch = responses.epoch();
     let prepared = build::prepare(request, secrets, USER_AGENT)?;
+    let sent = prepared.sent.clone();
+    let result = exchange(
+        client, transport, request, prepared, responses, cancel, started,
+    )
+    .await;
+    Ok(Attempt {
+        at,
+        duration_ms: millis(started),
+        sent,
+        result,
+    })
+}
+
+fn millis(started: Instant) -> u64 {
+    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+async fn exchange(
+    client: &Client,
+    transport: Option<&dyn Transport>,
+    request: &ResolvedRequest,
+    prepared: build::Prepared,
+    responses: &Responses,
+    cancel: &mut tokio::sync::oneshot::Receiver<()>,
+    started: Instant,
+) -> Result<HttpResult, HttpError> {
+    let epoch = responses.epoch();
     let secs = request
         .settings
         .timeout_secs
@@ -273,7 +309,7 @@ pub async fn run_over(
         status: head.status,
         reason,
         http_version: head.version.to_owned(),
-        duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        duration_ms: millis(started),
         sizes,
         headers,
         body,

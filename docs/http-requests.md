@@ -72,7 +72,32 @@ The first 5 MB of a text body are shown. Carapace reads at most 50 MB of a respo
 
 **Save body…** writes the body as received to a file you pick, owner-only. **The saved file is not redacted**: if the server sent a secret value back, the file contains it.
 
-Responses stay in memory only. They are never written to `data.json` or logs, and they are dropped when you send again, close the tab or quit.
+The current response stays in memory only. It is dropped when you send again, close the tab or quit. Responses are never written to `data.json` or logs; what the history keeps of them is described below.
+
+## History
+
+**History**, at the right of the response, lists the past sends of the request, newest first: status, method, URL, time, duration, size, environment and host sent through. Failed and cancelled sends are listed too. A send refused before anything left this computer (a missing variable, a secret with no value, an invalid URL, a host that is not connected) is not.
+
+Click an entry, or press Enter, to see what was sent and the response headers. Esc goes back one level, Delete deletes the entry after asking.
+
+**Restore request** puts the request of an entry back in the editor, as an unsaved change: the saved request changes only when you save. When the tab has unsaved changes, Carapace asks before replacing them. **Undo**, below the URL, puts the previous text back until the next edit, send or save. The active environment does not change; when it is not the one the entry was sent in, the line below the URL says so.
+
+What is kept, in **Settings** > **HTTP requests** > **Request history**:
+
+- **Without response bodies** (default): everything but the response body.
+- **With response bodies**: also the first 1 MB of text bodies. Other bodies (images, archives) are never stored. A response body can hold a credential that Carapace cannot recognise, such as an access token a login returns.
+- **Off**: new sends are not recorded. What is already stored stays until you clear it.
+
+Each request keeps its last 50 entries, and all requests together at most 2,000 entries and 100 MB; the oldest go first. **Clear…** in the history empties the one of the request, **Clear all history…** in Settings empties all of them. Deleting a request, a collection or a project deletes the history of its requests; the history of requests an import removed goes at the next start. The history is never exported.
+
+Entries are in `history.db`, in the Carapace folder. Their contents are encrypted (XChaCha20-Poly1305) with a random key kept in the system keychain. The file shows in clear only the ids of the entries and requests, the times and the sizes. Without the keychain nothing is recorded, and the response says so. A program that runs in your unlocked session can read the key, as for any keychain entry.
+
+- Secret variables are stored as `••••••`, as on screen.
+- The values of sensitive response headers (`Set-Cookie`, `Authorization`, names with "token", "secret" or similar) and of parameters with such names in the addresses they hold are replaced by `••••••` before they are stored. A credential under a name Carapace does not recognise is stored, encrypted like the rest.
+- A password typed as plain text in a URL, a header or a body is part of the request, so it is in the entry, encrypted like the rest.
+- Deleted entries are overwritten in the file. The disk itself may keep older copies of its blocks.
+
+If the key is gone (keychain entry removed, folder copied from another computer) or the file is damaged, the history says so and offers **Start a new history…**. Carapace never deletes it on its own. Sending works in all these cases.
 
 ## Certificates and network
 

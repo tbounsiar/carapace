@@ -101,5 +101,17 @@
   "terminal": {
     "title": "Terminal"
   },
-  "closeHint": "Close (Esc)"
+  "closeHint": "Close (Esc)",
+  "history": {
+    "group": "HTTP requests",
+    "title": "Request history",
+    "note": "Kept on this computer, encrypted with a key in the system keychain. Up to {max} entries per request. Changing this does not remove what is already stored.",
+    "off": "Off",
+    "noBodies": "Without response bodies",
+    "bodies": "With response bodies",
+    "bodiesNote": "Response bodies can hold tokens or personal data that Carapace cannot recognise. The first {size} of each text body is stored.",
+    "usage": "{count, plural, one {# entry} other {# entries}}, {size}",
+    "usageNone": "No entries",
+    "clearAll": "Clear all history…"
+  }
 }

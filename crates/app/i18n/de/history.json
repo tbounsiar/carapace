@@ -1,0 +1,98 @@
+{
+  "button": "Verlauf",
+  "title": "Verlauf · {count, plural, one {# Eintrag} other {# Einträge}}",
+  "backToResponse": "Antwort",
+  "backToList": "Verlauf",
+  "clear": "Leeren…",
+  "loading": "Verlauf wird geladen…",
+  "empty": {
+    "title": "Noch kein Verlauf",
+    "text": "Jeder Versand dieser Anfrage wird hier aufgeführt."
+  },
+  "off": {
+    "title": "Der Verlauf ist ausgeschaltet",
+    "text": "Sendevorgänge werden nicht aufgezeichnet.",
+    "note": "Der Verlauf ist ausgeschaltet. Neue Sendevorgänge werden nicht aufgezeichnet."
+  },
+  "openSettings": "Einstellungen öffnen",
+  "failed": "Fehlgeschlagen",
+  "cancelled": "Abgebrochen",
+  "in": "in {env}",
+  "production": "Produktion",
+  "unreadable": "Nicht lesbarer Eintrag",
+  "sentAt": "Gesendet {time}",
+  "sentAtIn": "Gesendet {time} in {env}",
+  "restore": "Anfrage wiederherstellen",
+  "restoreSame": "Der Editor enthält diese Anfrage bereits",
+  "restored": "Anfrage von {time} wiederhergestellt, nicht gespeichert.",
+  "restoredEnv": "Sie wurde in {from} gesendet; Senden verwendet jetzt {to}.",
+  "restoredNoEnv": "Sie wurde in {from} gesendet; jetzt ist keine Umgebung aktiv.",
+  "restoredFromNone": "Sie wurde ohne Umgebung gesendet; Senden verwendet jetzt {to}.",
+  "restoreConfirm": {
+    "title": "Nicht gespeicherte Änderungen ersetzen?",
+    "text": "{name} enthält nicht gespeicherte Änderungen. Die Wiederherstellung der Anfrage von {time} ersetzt sie im Editor.",
+    "yes": "Ersetzen"
+  },
+  "delete": "Eintrag löschen",
+  "deleteConfirm": {
+    "title": "Diesen Eintrag löschen?",
+    "text": "Der Eintrag von {time} wird gelöscht. Das kann nicht rückgängig gemacht werden."
+  },
+  "clearConfirm": {
+    "title": "Verlauf von {name} leeren?",
+    "text": "{count, plural, one {# Eintrag wird} other {# Einträge werden}} gelöscht. Die Anfrage selbst bleibt erhalten. Das kann nicht rückgängig gemacht werden.",
+    "yes": "Leeren"
+  },
+  "clearAllConfirm": {
+    "title": "Gesamten Anfrageverlauf leeren?",
+    "text": "{count, plural, one {# Eintrag} other {# Einträge}} aller Anfragen {count, plural, one {wird} other {werden}} gelöscht. Die Anfragen bleiben erhalten. Das kann nicht rückgängig gemacht werden."
+  },
+  "body": {
+    "off": {
+      "title": "Antwort-Body nicht gespeichert",
+      "text": "Antwort-Bodys können Token oder personenbezogene Daten enthalten. Carapace speichert sie nur, wenn Sie das in den Einstellungen einschalten."
+    },
+    "binary": "Diese Antwort war kein Text ({type}, {size}). Nur Text wird gespeichert.",
+    "cut": "Nur die ersten {shown} von {total} wurden gespeichert.",
+    "redacted": "Der Server hat den Wert von {names} zurückgesendet. Er ist als •••••• gespeichert."
+  },
+  "headers": {
+    "masked": "Sensible Werte wie Cookies werden nicht gespeichert."
+  },
+  "error": {
+    "busy": {
+      "title": "Der Verlauf wird verwendet",
+      "text": "Ein anderes Carapace-Fenster verwendet ihn. Schließen Sie es und versuchen Sie es erneut."
+    },
+    "locked": {
+      "title": "Der Verlauf ist gesperrt",
+      "text": "Der Systemschlüsselbund mit seinem Schlüssel ist nicht verfügbar. Entsperren Sie ihn und versuchen Sie es erneut."
+    },
+    "unreadable": {
+      "title": "Der Verlauf kann nicht gelesen werden"
+    },
+    "noKey": "Sein Schlüssel ist nicht mehr im Systemschlüsselbund, oder dieser Ordner stammt von einem anderen Computer.",
+    "damaged": "Die Datei history.db ist beschädigt. Ihre Anfragen sind nicht betroffen.",
+    "disk": "Die Datei history.db konnte nicht gelesen oder geschrieben werden.",
+    "newer": {
+      "title": "Der Verlauf wurde von einer neueren Version geschrieben",
+      "text": "Aktualisieren Sie Carapace, um ihn zu lesen."
+    },
+    "startNew": "Neuen Verlauf beginnen…"
+  },
+  "startNewConfirm": {
+    "title": "Neuen Verlauf beginnen?",
+    "text": "Die aktuelle Verlaufsdatei wird gelöscht. Ihre Anfragen bleiben erhalten. Das kann nicht rückgängig gemacht werden.",
+    "yes": "Löschen und neu beginnen"
+  },
+  "notRecorded": "Nicht in den Verlauf aufgenommen: {reason}",
+  "reason": {
+    "busy": "ein anderes Carapace-Fenster verwendet ihn",
+    "locked": "der Systemschlüsselbund ist nicht verfügbar",
+    "unreadable": "die Verlaufsdatei kann nicht gelesen werden",
+    "disk": "die Datei konnte nicht geschrieben werden"
+  },
+  "deleteFailed": "Eintrag nicht gelöscht",
+  "clearFailed": "Verlauf nicht geleert",
+  "deletedWith": "{count, plural, one {# Verlaufseintrag wird ebenfalls gelöscht.} other {# Verlaufseinträge werden ebenfalls gelöscht.}}"
+}

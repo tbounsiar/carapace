@@ -170,6 +170,12 @@ pub fn readable_by_others(file: &File) -> io::Result<bool> {
     windows::readable_by_others(file)
 }
 
+/// Replaces the DACL of an existing file with the one `create_owner_only` gives.
+#[cfg(windows)]
+pub fn make_owner_only(path: &Path) -> io::Result<()> {
+    windows::make_owner_only(path)
+}
+
 /// Whether the directory itself (never a link's target) is owned by the current user.
 pub fn dir_owned_by_me(dir: &Path) -> io::Result<bool> {
     #[cfg(unix)]
@@ -446,6 +452,12 @@ pub use windows::acl::is_owner_only;
 #[cfg(all(any(test, feature = "test-support"), windows))]
 pub use windows::create_dir_with_sddl;
 
+/// Test helper: a file everyone can read.
+#[cfg(all(test, windows))]
+pub(crate) fn create_wide_for_tests(path: &Path) -> io::Result<File> {
+    windows::create_with_sddl(path, "D:P(A;;FR;;;WD)(A;;FA;;;%ME%)")
+}
+
 /// Whether the file is readable or writable by its owner only.
 #[cfg(all(any(test, feature = "test-support"), unix))]
 pub fn is_owner_only(file: &File) -> bool {
@@ -637,6 +649,8 @@ mod tests {
         let shared = dir.path().join("shared");
         drop(windows::create_with_sddl(&shared, "D:P(A;;FR;;;WD)(A;;FA;;;%ME%)").unwrap());
         assert!(readable_by_others(&File::open(&shared).unwrap()).unwrap());
+        make_owner_only(&shared).unwrap();
+        assert!(is_owner_only(&File::open(&shared).unwrap()));
         let open = dir.path().join("null");
         drop(windows::create_with_sddl(&open, "D:NO_ACCESS_CONTROL").unwrap());
         assert!(readable_by_others(&File::open(&open).unwrap()).unwrap());

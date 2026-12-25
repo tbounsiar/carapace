@@ -262,7 +262,7 @@ impl RequestView {
             .into_any_element()
     }
 
-    fn preview_line(&self, cx: &App) -> Option<AnyElement> {
+    fn preview_line(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let theme = cx.theme();
         let (muted, danger, warning) = (theme.muted_foreground, theme.danger, theme.warning);
         let preview = self.preview(cx);
@@ -411,6 +411,29 @@ impl RequestView {
                     .id("req-query-note")
                     .role(gpui_kit::Role::Status)
                     .aria_label(text)
+                    .into_any_element(),
+            );
+        }
+        if let Some(text) = self.restored_note(cx) {
+            lines.push(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .flex_wrap()
+                    .child(
+                        note(text.clone(), cx)
+                            .id("req-restored")
+                            .role(gpui_kit::Role::Status)
+                            .aria_label(text),
+                    )
+                    .child(
+                        Button::new("req-restored-undo")
+                            .xsmall()
+                            .label(t("common.undo", "Undo"))
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.undo_restore(window, cx)),
+                            ),
+                    )
                     .into_any_element(),
             );
         }
@@ -1035,7 +1058,7 @@ impl RequestView {
 }
 
 impl Render for RequestView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let place = {
             let model = AppModel::global(cx).read(cx);
             model
@@ -1046,7 +1069,7 @@ impl Render for RequestView {
         let bar = self.bar(cx);
         let preview = self.preview_line(cx);
         let sections = self.sections(cx);
-        let response = response::panel(self, window, cx);
+        let response = response::panel(self, cx);
         v_flex()
             .id("request")
             .key_context(CONTEXT)
@@ -1077,15 +1100,19 @@ impl Render for RequestView {
                     .when_some(preview, |d, p| d.child(p)),
             )
             .child(
-                div().flex_1().min_h_0().child(
-                    v_resizable("request-split")
-                        .child(
-                            resizable_panel()
-                                .size(px(320.))
-                                .size_range(px(120.)..px(2000.))
-                                .child(sections),
-                        )
-                        .child(resizable_panel().child(response)),
+                // The panels keep their heights in pixels: in the flow, they would stretch the
+                // window when a line appears above them.
+                div().flex_1().min_h_0().relative().child(
+                    div().absolute().inset_0().child(
+                        v_resizable("request-split")
+                            .child(
+                                resizable_panel()
+                                    .size(px(320.))
+                                    .size_range(px(120.)..px(2000.))
+                                    .child(sections),
+                            )
+                            .child(resizable_panel().child(response)),
+                    ),
                 ),
             )
     }

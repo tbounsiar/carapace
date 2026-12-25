@@ -1,0 +1,98 @@
+{
+  "button": "Historial",
+  "title": "Historial · {count, plural, one {# entrada} other {# entradas}}",
+  "backToResponse": "Respuesta",
+  "backToList": "Historial",
+  "clear": "Vaciar…",
+  "loading": "Cargando el historial…",
+  "empty": {
+    "title": "Aún no hay historial",
+    "text": "Cada envío de esta solicitud aparece aquí."
+  },
+  "off": {
+    "title": "El historial está desactivado",
+    "text": "Los envíos no se registran.",
+    "note": "El historial está desactivado. Los nuevos envíos no se registran."
+  },
+  "openSettings": "Abrir Configuración",
+  "failed": "Fallida",
+  "cancelled": "Cancelada",
+  "in": "en {env}",
+  "production": "Producción",
+  "unreadable": "Entrada ilegible",
+  "sentAt": "Enviada {time}",
+  "sentAtIn": "Enviada {time} en {env}",
+  "restore": "Restaurar solicitud",
+  "restoreSame": "El editor ya tiene esta solicitud",
+  "restored": "Solicitud de {time} restaurada, sin guardar.",
+  "restoredEnv": "Se envió en {from}; Enviar usa ahora {to}.",
+  "restoredNoEnv": "Se envió en {from}; ahora no hay ningún entorno activo.",
+  "restoredFromNone": "Se envió sin entorno; Enviar usa ahora {to}.",
+  "restoreConfirm": {
+    "title": "¿Reemplazar los cambios sin guardar?",
+    "text": "{name} tiene cambios sin guardar. Restaurar la solicitud de {time} los reemplaza en el editor.",
+    "yes": "Reemplazar"
+  },
+  "delete": "Eliminar entrada",
+  "deleteConfirm": {
+    "title": "¿Eliminar esta entrada?",
+    "text": "Se eliminará la entrada de {time}. Esta acción no se puede deshacer."
+  },
+  "clearConfirm": {
+    "title": "¿Vaciar el historial de {name}?",
+    "text": "{count, plural, one {Se eliminará # entrada} other {Se eliminarán # entradas}}. La solicitud se conserva. Esta acción no se puede deshacer.",
+    "yes": "Vaciar"
+  },
+  "clearAllConfirm": {
+    "title": "¿Vaciar todo el historial de solicitudes?",
+    "text": "{count, plural, one {Se eliminará # entrada} other {Se eliminarán # entradas}} de todas las solicitudes. Las solicitudes se conservan. Esta acción no se puede deshacer."
+  },
+  "body": {
+    "off": {
+      "title": "Cuerpo de la respuesta no guardado",
+      "text": "Los cuerpos de respuesta pueden contener tokens o datos personales. Carapace solo los guarda si lo activas en Configuración."
+    },
+    "binary": "Esta respuesta no era texto ({type}, {size}). Solo se guarda texto.",
+    "cut": "Solo se guardaron los primeros {shown} de {total}.",
+    "redacted": "El servidor devolvió el valor de {names}. Se guarda como ••••••."
+  },
+  "headers": {
+    "masked": "Los valores sensibles, como las cookies, no se guardan."
+  },
+  "error": {
+    "busy": {
+      "title": "El historial está en uso",
+      "text": "Otra ventana de Carapace lo está usando. Ciérrala y vuelve a intentarlo."
+    },
+    "locked": {
+      "title": "El historial está bloqueado",
+      "text": "El llavero del sistema que guarda su clave no está disponible. Desbloquéalo y vuelve a intentarlo."
+    },
+    "unreadable": {
+      "title": "No se puede leer el historial"
+    },
+    "noKey": "Su clave ya no está en el llavero del sistema, o esta carpeta viene de otro equipo.",
+    "damaged": "El archivo history.db está dañado. Tus solicitudes no se ven afectadas.",
+    "disk": "No se pudo leer o escribir el archivo history.db.",
+    "newer": {
+      "title": "El historial fue escrito por una versión más reciente",
+      "text": "Actualiza Carapace para leerlo."
+    },
+    "startNew": "Empezar un historial nuevo…"
+  },
+  "startNewConfirm": {
+    "title": "¿Empezar un historial nuevo?",
+    "text": "Se eliminará el archivo de historial actual. Tus solicitudes se conservan. Esta acción no se puede deshacer.",
+    "yes": "Eliminar y empezar de nuevo"
+  },
+  "notRecorded": "No se añadió al historial: {reason}",
+  "reason": {
+    "busy": "otra ventana de Carapace lo está usando",
+    "locked": "el llavero del sistema no está disponible",
+    "unreadable": "no se puede leer el archivo de historial",
+    "disk": "no se pudo escribir el archivo"
+  },
+  "deleteFailed": "Entrada no eliminada",
+  "clearFailed": "Historial no vaciado",
+  "deletedWith": "{count, plural, one {También se elimina su # entrada de historial.} other {También se eliminan sus # entradas de historial.}}"
+}

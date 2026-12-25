@@ -172,6 +172,14 @@ fn edited_line(ids: &HashSet<String>, cx: &App) -> String {
     crate::external::view::delete_lines(&affected)
 }
 
+fn request_ids(nodes: &[&Node]) -> Vec<String> {
+    nodes
+        .iter()
+        .filter_map(|n| n.as_request())
+        .map(|r| r.id.clone())
+        .collect()
+}
+
 fn close_tabs(ids: &HashSet<String>, cx: &mut App) {
     Workspace::global(cx).update(cx, |w, cx| {
         while let Some(i) = w
@@ -184,21 +192,23 @@ fn close_tabs(ids: &HashSet<String>, cx: &mut App) {
     });
 }
 
-/// Asks with a Delete button; `delete` runs once confirmed.
+/// Asks with a Delete button; `delete` runs once confirmed. The history entries of `requests`
+/// are named in the question.
 fn confirm_then(
     title: SharedString,
     content: String,
+    requests: Vec<String>,
     delete: impl Fn(&mut App) + 'static,
     window: &mut Window,
     cx: &mut App,
 ) {
     let delete = Rc::new(delete);
-    let content = SharedString::from(content);
+    let with_history = crate::http::history::deleted_with(requests, window, cx);
     window.open_alert_dialog(cx, move |alert, _, _| {
         let delete = delete.clone();
         alert
             .title(title.clone())
-            .description(content.clone())
+            .description(format!("{content}{}", with_history.borrow()))
             .show_cancel(true)
             .cancel_text(t("common.cancel", "Cancel"))
             .ok_text(t("common.delete", "Delete"))
@@ -223,6 +233,7 @@ pub fn delete_project(project_id: String, window: &mut Window, cx: &mut App) {
         .collect();
     let name = project.name.clone();
     let ids: HashSet<String> = nodes.iter().map(|n| n.id().to_owned()).collect();
+    let requests = request_ids(&nodes);
     let mut content = if nodes.is_empty() {
         tf(
             "projectTree.actions.deleteProject.empty",
@@ -242,6 +253,7 @@ pub fn delete_project(project_id: String, window: &mut Window, cx: &mut App) {
     confirm_then(
         t("projectTree.actions.deleteProject.label", "Delete project?"),
         content,
+        requests.clone(),
         move |cx| {
             let backend = cx.backend();
             let (store, secrets, ssh, edits) = (
@@ -250,13 +262,14 @@ pub fn delete_project(project_id: String, window: &mut Window, cx: &mut App) {
                 backend.ssh.clone(),
                 backend.edits.clone(),
             );
-            let (id, ids) = (project_id.clone(), ids.clone());
+            let (id, ids, requests) = (project_id.clone(), ids.clone(), requests.clone());
             let inside = AppModel::global(cx).read(cx).scope.project_id() == Some(id.as_str());
             call(
                 async move { edit::delete_project(&store, &secrets, &ssh, Some(&edits), &id).await },
                 move |result, cx| match result {
                     Ok(()) => {
                         close_tabs(&ids, cx);
+                        crate::http::history::forget(requests, cx);
                         if inside {
                             go_to(Scope::Home, cx);
                         }
@@ -287,10 +300,12 @@ pub fn delete_node(node_id: String, window: &mut Window, cx: &mut App) {
     let all: &[Node] = model.config.as_ref().map_or(&[], |c| &c.nodes);
     let name = node.name().to_owned();
     let mut ids: HashSet<String> = HashSet::from([node_id.clone()]);
+    let mut requests = Vec::new();
     let (title, mut content, failed) = match node {
         Node::Collection(_) => {
             let inside = descendants(all, &node_id);
             ids.extend(inside.iter().map(|n| n.id().to_owned()));
+            requests = request_ids(&inside);
             let content = if inside.is_empty() {
                 tf(
                     "projectTree.actions.deleteCollection.empty",
@@ -330,6 +345,7 @@ pub fn delete_node(node_id: String, window: &mut Window, cx: &mut App) {
     confirm_then(
         title,
         content,
+        requests.clone(),
         move |cx| {
             let backend = cx.backend();
             let (store, secrets, ssh, edits) = (
@@ -339,6 +355,7 @@ pub fn delete_node(node_id: String, window: &mut Window, cx: &mut App) {
                 backend.edits.clone(),
             );
             let (id, ids, failed) = (node_id.clone(), ids.clone(), failed.clone());
+            let requests = requests.clone();
             call(
                 async move {
                     if is_host {
@@ -350,7 +367,10 @@ pub fn delete_node(node_id: String, window: &mut Window, cx: &mut App) {
                     }
                 },
                 move |result, cx| match result {
-                    Ok(()) => close_tabs(&ids, cx),
+                    Ok(()) => {
+                        close_tabs(&ids, cx);
+                        crate::http::history::forget(requests, cx);
+                    }
                     Err(e) => notify_error(failed, &e, cx),
                 },
                 cx,

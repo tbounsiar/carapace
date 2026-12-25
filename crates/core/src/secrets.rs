@@ -146,6 +146,27 @@ impl KeyPassKey {
     }
 }
 
+/// Keychain account of the key that opens one history file, named by the id in that file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryKey {
+    account: String,
+}
+
+impl HistoryKey {
+    pub fn new(store_id: &str) -> Result<Self, SecretError> {
+        if !is_uuid(store_id) {
+            return Err(SecretError::InvalidScope);
+        }
+        Ok(Self {
+            account: format!("history/{store_id}/key"),
+        })
+    }
+
+    pub fn account(&self) -> &str {
+        &self.account
+    }
+}
+
 /// Messages are fixed strings: keychain errors can embed the stored bytes, so they are never forwarded.
 #[derive(Debug, Error, PartialEq)]
 pub enum SecretError {
@@ -368,6 +389,22 @@ impl SecretStore {
     }
 
     pub fn delete_key_passphrase(&self, key: &KeyPassKey) -> Result<(), SecretError> {
+        self.backend.delete(key.account())
+    }
+
+    pub fn get_history_key(&self, key: &HistoryKey) -> Result<Option<SecretString>, SecretError> {
+        self.backend.get(key.account())
+    }
+
+    pub fn set_history_key(
+        &self,
+        key: &HistoryKey,
+        value: &SecretString,
+    ) -> Result<(), SecretError> {
+        self.backend.set(key.account(), value)
+    }
+
+    pub fn delete_history_key(&self, key: &HistoryKey) -> Result<(), SecretError> {
         self.backend.delete(key.account())
     }
 

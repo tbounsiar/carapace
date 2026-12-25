@@ -80,6 +80,12 @@ impl KvRows {
         cx.notify();
     }
 
+    /// Replaces every row, without moving the focus.
+    pub fn set(&mut self, rows: &[Row], window: &mut Window, cx: &mut Context<Self>) {
+        self.rows.clear();
+        self.append(rows, window, cx);
+    }
+
     /// Adds `rows` after the existing ones, without moving the focus.
     pub fn append(&mut self, rows: &[Row], window: &mut Window, cx: &mut Context<Self>) {
         for row in rows {

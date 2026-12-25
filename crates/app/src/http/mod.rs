@@ -6,6 +6,7 @@
 //! [`init`] for the key bindings.
 
 mod format;
+pub mod history;
 mod kv;
 mod render;
 mod response;
@@ -56,6 +57,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new(send, SendRequest, Some(CONTEXT)),
         KeyBinding::new(save, SaveRequest, Some(CONTEXT)),
     ]);
+    history::init(cx);
 }
 
 pub(crate) fn tab_key(request_id: &str) -> SharedString {
@@ -269,11 +271,12 @@ pub fn delete_request(request_id: String, window: &mut Window, cx: &mut App) {
         ));
     }
     let id = Rc::new(request_id);
+    let with_history = history::deleted_with(vec![(*id).clone()], window, cx);
     window.open_alert_dialog(cx, move |alert, _, _| {
         let id = id.clone();
         alert
             .title(t("requests.delete.title", "Delete request?"))
-            .description(body.clone())
+            .description(format!("{body}{}", with_history.borrow()))
             .show_cancel(true)
             .cancel_text(t("common.cancel", "Cancel"))
             .ok_text(t("common.delete", "Delete"))
@@ -285,7 +288,10 @@ pub fn delete_request(request_id: String, window: &mut Window, cx: &mut App) {
                 call(
                     async move { requests::delete(&store, &deleted) },
                     move |result, cx| match result {
-                        Ok(()) => close_tab(&id, cx),
+                        Ok(()) => {
+                            close_tab(&id, cx);
+                            history::forget(vec![id], cx);
+                        }
                         Err(e) => {
                             notify_error(t("requests.delete.failed", "Request not deleted"), &e, cx)
                         }

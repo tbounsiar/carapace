@@ -1,0 +1,98 @@
+{
+  "button": "Historique",
+  "title": "Historique · {count, plural, one {# entrée} other {# entrées}}",
+  "backToResponse": "Réponse",
+  "backToList": "Historique",
+  "clear": "Vider…",
+  "loading": "Chargement de l’historique…",
+  "empty": {
+    "title": "Pas encore d’historique",
+    "text": "Chaque envoi de cette requête est listé ici."
+  },
+  "off": {
+    "title": "L’historique est désactivé",
+    "text": "Les envois ne sont pas enregistrés.",
+    "note": "L’historique est désactivé. Les nouveaux envois ne sont pas enregistrés."
+  },
+  "openSettings": "Ouvrir les paramètres",
+  "failed": "Échec",
+  "cancelled": "Annulée",
+  "in": "dans {env}",
+  "production": "Production",
+  "unreadable": "Entrée illisible",
+  "sentAt": "Envoyée {time}",
+  "sentAtIn": "Envoyée {time} dans {env}",
+  "restore": "Restaurer la requête",
+  "restoreSame": "L’éditeur contient déjà cette requête",
+  "restored": "Requête de {time} restaurée, non enregistrée.",
+  "restoredEnv": "Elle avait été envoyée dans {from} ; Envoyer utilise maintenant {to}.",
+  "restoredNoEnv": "Elle avait été envoyée dans {from} ; aucun environnement n’est actif maintenant.",
+  "restoredFromNone": "Elle avait été envoyée sans environnement ; Envoyer utilise maintenant {to}.",
+  "restoreConfirm": {
+    "title": "Remplacer vos modifications non enregistrées ?",
+    "text": "{name} contient des modifications non enregistrées. Restaurer la requête de {time} les remplace dans l’éditeur.",
+    "yes": "Remplacer"
+  },
+  "delete": "Supprimer l’entrée",
+  "deleteConfirm": {
+    "title": "Supprimer cette entrée ?",
+    "text": "L’entrée de {time} sera supprimée. Cette action est irréversible."
+  },
+  "clearConfirm": {
+    "title": "Vider l’historique de {name} ?",
+    "text": "{count, plural, one {# entrée sera supprimée} other {# entrées seront supprimées}}. La requête elle-même est conservée. Cette action est irréversible.",
+    "yes": "Vider"
+  },
+  "clearAllConfirm": {
+    "title": "Vider tout l’historique des requêtes ?",
+    "text": "{count, plural, one {# entrée de toutes les requêtes sera supprimée} other {# entrées de toutes les requêtes seront supprimées}}. Les requêtes sont conservées. Cette action est irréversible."
+  },
+  "body": {
+    "off": {
+      "title": "Corps de la réponse non conservé",
+      "text": "Les corps de réponse peuvent contenir des jetons ou des données personnelles. Carapace ne les conserve que si vous l’activez dans les paramètres."
+    },
+    "binary": "Cette réponse n’était pas du texte ({type}, {size}). Seul le texte est conservé.",
+    "cut": "Seuls les {shown} premiers sur {total} ont été conservés.",
+    "redacted": "Le serveur a renvoyé la valeur de {names}. Elle est conservée sous la forme ••••••."
+  },
+  "headers": {
+    "masked": "Les valeurs sensibles, comme les cookies, ne sont pas conservées."
+  },
+  "error": {
+    "busy": {
+      "title": "L’historique est en cours d’utilisation",
+      "text": "Une autre fenêtre de Carapace l’utilise. Fermez-la, puis réessayez."
+    },
+    "locked": {
+      "title": "L’historique est verrouillé",
+      "text": "Le trousseau du système qui contient sa clé n’est pas disponible. Déverrouillez-le, puis réessayez."
+    },
+    "unreadable": {
+      "title": "L’historique est illisible"
+    },
+    "noKey": "Sa clé n’est plus dans le trousseau du système, ou ce dossier vient d’un autre ordinateur.",
+    "damaged": "Le fichier history.db est endommagé. Vos requêtes ne sont pas touchées.",
+    "disk": "Le fichier history.db n’a pas pu être lu ou écrit.",
+    "newer": {
+      "title": "L’historique a été écrit par une version plus récente",
+      "text": "Mettez Carapace à jour pour le lire."
+    },
+    "startNew": "Commencer un nouvel historique…"
+  },
+  "startNewConfirm": {
+    "title": "Commencer un nouvel historique ?",
+    "text": "Le fichier d’historique actuel sera supprimé. Vos requêtes sont conservées. Cette action est irréversible.",
+    "yes": "Supprimer et recommencer"
+  },
+  "notRecorded": "Non ajoutée à l’historique : {reason}",
+  "reason": {
+    "busy": "une autre fenêtre de Carapace l’utilise",
+    "locked": "le trousseau du système n’est pas disponible",
+    "unreadable": "le fichier d’historique est illisible",
+    "disk": "le fichier n’a pas pu être écrit"
+  },
+  "deleteFailed": "Entrée non supprimée",
+  "clearFailed": "Historique non vidé",
+  "deletedWith": "{count, plural, one {Son # entrée d’historique est aussi supprimée.} other {Ses # entrées d’historique sont aussi supprimées.}}"
+}

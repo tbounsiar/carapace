@@ -1,0 +1,98 @@
+{
+  "button": "Histórico",
+  "title": "Histórico · {count, plural, one {# entrada} other {# entradas}}",
+  "backToResponse": "Resposta",
+  "backToList": "Histórico",
+  "clear": "Limpar…",
+  "loading": "Carregando o histórico…",
+  "empty": {
+    "title": "Ainda não há histórico",
+    "text": "Cada envio desta requisição aparece aqui."
+  },
+  "off": {
+    "title": "O histórico está desativado",
+    "text": "Os envios não são registrados.",
+    "note": "O histórico está desativado. Novos envios não são registrados."
+  },
+  "openSettings": "Abrir configurações",
+  "failed": "Falhou",
+  "cancelled": "Cancelada",
+  "in": "em {env}",
+  "production": "Produção",
+  "unreadable": "Entrada ilegível",
+  "sentAt": "Enviada {time}",
+  "sentAtIn": "Enviada {time} em {env}",
+  "restore": "Restaurar requisição",
+  "restoreSame": "O editor já tem esta requisição",
+  "restored": "Requisição de {time} restaurada, não salva.",
+  "restoredEnv": "Ela foi enviada em {from}; Enviar agora usa {to}.",
+  "restoredNoEnv": "Ela foi enviada em {from}; nenhum ambiente está ativo agora.",
+  "restoredFromNone": "Ela foi enviada sem ambiente; Enviar agora usa {to}.",
+  "restoreConfirm": {
+    "title": "Substituir as alterações não salvas?",
+    "text": "{name} tem alterações não salvas. Restaurar a requisição de {time} as substitui no editor.",
+    "yes": "Substituir"
+  },
+  "delete": "Excluir entrada",
+  "deleteConfirm": {
+    "title": "Excluir esta entrada?",
+    "text": "A entrada de {time} será excluída. Isso não pode ser desfeito."
+  },
+  "clearConfirm": {
+    "title": "Limpar o histórico de {name}?",
+    "text": "{count, plural, one {# entrada será excluída} other {# entradas serão excluídas}}. A requisição em si é mantida. Isso não pode ser desfeito.",
+    "yes": "Limpar"
+  },
+  "clearAllConfirm": {
+    "title": "Limpar todo o histórico de requisições?",
+    "text": "{count, plural, one {# entrada de todas as requisições será excluída} other {# entradas de todas as requisições serão excluídas}}. As requisições são mantidas. Isso não pode ser desfeito."
+  },
+  "body": {
+    "off": {
+      "title": "Corpo da resposta não armazenado",
+      "text": "Corpos de resposta podem conter tokens ou dados pessoais. O Carapace só os mantém se você ativar isso nas configurações."
+    },
+    "binary": "Esta resposta não era texto ({type}, {size}). Somente texto é armazenado.",
+    "cut": "Somente os primeiros {shown} de {total} foram armazenados.",
+    "redacted": "O servidor devolveu o valor de {names}. Ele é armazenado como ••••••."
+  },
+  "headers": {
+    "masked": "Valores sensíveis, como cookies, não são armazenados."
+  },
+  "error": {
+    "busy": {
+      "title": "O histórico está em uso",
+      "text": "Outra janela do Carapace está usando-o. Feche-a e tente novamente."
+    },
+    "locked": {
+      "title": "O histórico está bloqueado",
+      "text": "O chaveiro do sistema que guarda a chave não está disponível. Desbloqueie-o e tente novamente."
+    },
+    "unreadable": {
+      "title": "O histórico não pode ser lido"
+    },
+    "noKey": "A chave não está mais no chaveiro do sistema, ou esta pasta veio de outro computador.",
+    "damaged": "O arquivo history.db está danificado. Suas requisições não foram afetadas.",
+    "disk": "Não foi possível ler ou gravar o arquivo history.db.",
+    "newer": {
+      "title": "O histórico foi gravado por uma versão mais recente",
+      "text": "Atualize o Carapace para lê-lo."
+    },
+    "startNew": "Iniciar um novo histórico…"
+  },
+  "startNewConfirm": {
+    "title": "Iniciar um novo histórico?",
+    "text": "O arquivo de histórico atual será excluído. Suas requisições são mantidas. Isso não pode ser desfeito.",
+    "yes": "Excluir e iniciar novo"
+  },
+  "notRecorded": "Não adicionada ao histórico: {reason}",
+  "reason": {
+    "busy": "outra janela do Carapace está usando-o",
+    "locked": "o chaveiro do sistema não está disponível",
+    "unreadable": "o arquivo de histórico não pode ser lido",
+    "disk": "não foi possível gravar o arquivo"
+  },
+  "deleteFailed": "Entrada não excluída",
+  "clearFailed": "Histórico não limpo",
+  "deletedWith": "{count, plural, one {Sua # entrada de histórico também é excluída.} other {Suas # entradas de histórico também são excluídas.}}"
+}

@@ -16,6 +16,7 @@ fn full() -> Settings {
         default_key_type: Some(KeyType::Rsa4096),
         terminal_font_size: Some(FONT_SIZE_MAX),
         key_folder: Some(if cfg!(windows) { "D:\\keys" } else { "/keys" }.into()),
+        request_history: Some(HistoryMode::WithBodies),
         legacy_imported: true,
         sidebar_filter: Some(SidebarFilter::Requests),
         last_project: Some("p-1".into()),
@@ -72,6 +73,7 @@ fn keys_are_snake_case() {
             "last_project",
             "legacy_imported",
             "palette",
+            "request_history",
             "sidebar_filter",
             "terminal_font_size",
             "theme",
@@ -322,6 +324,7 @@ fn a_patch_applies_and_an_import_only_fills_gaps() {
         default_key_type: Some(KeyType::Rsa4096),
         terminal_font_size: Some(20),
         key_folder: Some(Some("~/k".into())),
+        request_history: Some(HistoryMode::Off),
     };
     let mut s = Settings {
         theme: Some(ThemeMode::Dark),
@@ -337,8 +340,11 @@ fn a_patch_applies_and_an_import_only_fills_gaps() {
     assert_eq!(s.key_folder.as_deref(), Some("~/mine"));
     assert_eq!(s.default_key_type, Some(KeyType::Rsa4096));
     assert_eq!(s.terminal_font_size, Some(20));
+    assert_eq!(s.request_history, Some(HistoryMode::Off));
     s.language = Some(Language::Fr);
+    s.request_history = Some(HistoryMode::WithBodies);
     s.apply(&patch);
+    assert_eq!(s.request_history, Some(HistoryMode::Off));
     assert_eq!(s.theme, Some(ThemeMode::Light));
     assert_eq!(s.language, Some(Language::En));
     assert_eq!(s.key_folder.as_deref(), Some("~/k"));
@@ -649,4 +655,17 @@ auto_check = false
         "theme = \"dark\"
 "
     );
+}
+
+#[test]
+fn an_unknown_history_mode_records_nothing() {
+    for text in [
+        "request_history = \"everything\"",
+        "request_history = \"Off\"",
+        "request_history = false",
+    ] {
+        let mode = parse(text).unwrap().request_history;
+        assert_eq!(mode, Some(HistoryMode::Off), "{text}");
+    }
+    assert_eq!(parse("").unwrap().request_history, None);
 }

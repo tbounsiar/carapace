@@ -2,7 +2,7 @@
 //! headers and what was sent. Everything shown is masked by the core.
 
 use carapace_core::error::CommandError;
-use carapace_core::http::{BodyView, HttpResult, Where};
+use carapace_core::http::{BodyView, HttpResult, Redirect, Sent, Where};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Editor;
@@ -13,8 +13,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
 };
 
 use super::format;
@@ -29,7 +28,7 @@ const TABS: [ResponseTab; 3] = [
     ResponseTab::Request,
 ];
 
-fn status_tag(status: u16) -> Tag {
+pub(super) fn status_tag(status: u16) -> Tag {
     match status / 100 {
         2 => Tag::success(),
         4 => Tag::warning(),
@@ -112,14 +111,17 @@ pub(super) fn failure(e: &CommandError) -> (SharedString, Option<SharedString>) 
     }
 }
 
-fn muted(text: impl Into<SharedString>, cx: &App) -> gpui_kit::Div {
+pub(super) fn muted(text: impl Into<SharedString>, cx: &App) -> gpui_kit::Div {
     div()
         .text_xs()
         .text_color(cx.theme().muted_foreground)
         .child(text.into())
 }
 
-fn pairs<'a>(rows: impl Iterator<Item = (&'a str, &'a str, bool)>, cx: &App) -> AnyElement {
+pub(super) fn pairs<'a>(
+    rows: impl Iterator<Item = (&'a str, &'a str, bool)>,
+    cx: &App,
+) -> AnyElement {
     let mono = crate::terminal::mono_font(cx);
     let name_color = cx.theme().muted_foreground;
     v_flex()
@@ -140,6 +142,14 @@ fn pairs<'a>(rows: impl Iterator<Item = (&'a str, &'a str, bool)>, cx: &App) -> 
                 .child(div().flex_1().min_w_0().child(value.to_owned()))
         }))
         .into_any_element()
+}
+
+pub(super) fn redirect_held(host: &str, cx: &App) -> gpui_kit::Div {
+    div().text_sm().text_color(cx.theme().warning).child(tf(
+        "requests.response.redirectHeld",
+        "Redirect to {host} not followed: a request sent through a host only follows redirects to its own host and port.",
+        &[("host", host)],
+    ))
 }
 
 fn body_tab(view: &RequestView, result: &HttpResult, cx: &mut Context<RequestView>) -> AnyElement {
@@ -229,13 +239,16 @@ fn body_tab(view: &RequestView, result: &HttpResult, cx: &mut Context<RequestVie
     }
 }
 
-fn request_tab(result: &HttpResult, cx: &App) -> AnyElement {
-    let sent = &result.sent;
+pub(super) fn request_tab(
+    sent: &Sent,
+    redirects: &[Redirect],
+    dropped_auth_hosts: &[String],
+    cx: &App,
+) -> AnyElement {
     let mono = crate::terminal::mono_font(cx);
     let mut lines: Vec<AnyElement> = Vec::new();
-    if !result.redirects.is_empty() {
-        let chain = result
-            .redirects
+    if !redirects.is_empty() {
+        let chain = redirects
             .iter()
             .map(|r| format!("{} {}", r.status, r.url))
             .collect::<Vec<_>>()
@@ -245,17 +258,14 @@ fn request_tab(result: &HttpResult, cx: &App) -> AnyElement {
                 tf(
                     "requests.response.sent.redirects",
                     "Redirected {count, plural, one {once} other {# times}}: {chain}.",
-                    &[
-                        ("count", &result.redirects.len().to_string()),
-                        ("chain", &chain),
-                    ],
+                    &[("count", &redirects.len().to_string()), ("chain", &chain)],
                 ),
                 cx,
             )
             .into_any_element(),
         );
     }
-    for host in &result.dropped_auth_hosts {
+    for host in dropped_auth_hosts {
         lines.push(
             muted(
                 tf(
@@ -333,13 +343,7 @@ fn request_tab(result: &HttpResult, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn done(
-    view: &RequestView,
-    result: &HttpResult,
-    window: &mut Window,
-    cx: &mut Context<RequestView>,
-) -> AnyElement {
-    let _ = window;
+fn done(view: &RequestView, result: &HttpResult, cx: &mut Context<RequestView>) -> AnyElement {
     let this = cx.entity().downgrade();
     let theme = cx.theme();
     let muted_color = theme.muted_foreground;
@@ -403,12 +407,8 @@ fn done(
                 .child(format::size(result.sizes.body))
                 .tooltip(move |window, cx| Tooltip::new(size_hint.clone()).build(window, cx)),
         )
-        .when_some(result.redirect_held.clone(), |d, host| {
-            d.child(div().text_sm().text_color(cx.theme().warning).child(tf(
-                "requests.response.redirectHeld",
-                "Redirect to {host} not followed: a request sent through a host only follows redirects to its own host and port.",
-                &[("host", &host)],
-            )))
+        .when_some(result.redirect_held.as_deref(), |d, host| {
+            d.child(redirect_held(host, cx))
         })
         .map(|d| match (&result.via, &result.environment) {
             (Some(via), env) => {
@@ -470,7 +470,8 @@ fn done(
                         let _ = save.update(cx, |v, cx| v.save_body(window, cx));
                     }),
             )
-        });
+        })
+        .child(history_button(view, cx));
     let redacted = (!result.redacted_names.is_empty()).then(|| {
         div().text_xs().text_color(theme.warning).child(tf(
             "requests.response.redacted",
@@ -496,21 +497,50 @@ fn done(
             .id("resp-request")
             .size_full()
             .overflow_y_scrollbar()
-            .child(request_tab(result, cx))
+            .child(request_tab(
+                &result.sent,
+                &result.redirects,
+                &result.dropped_auth_hosts,
+                cx,
+            ))
             .into_any_element(),
     };
     v_flex()
         .size_full()
         .gap_2()
         .child(header)
+        .children(not_recorded(view, cx))
         .when_some(redacted, |d, r| d.child(r))
         .child(tabs)
         .child(div().flex_1().min_h_0().child(content))
         .into_any_element()
 }
 
-/// The response panel of `view` for its current phase.
-pub fn panel(view: &RequestView, window: &mut Window, cx: &mut Context<RequestView>) -> AnyElement {
+fn history_button(view: &RequestView, cx: &Context<RequestView>) -> Button {
+    Button::new("resp-history")
+        .small()
+        .ghost()
+        .icon(IconName::RotateCcwClock)
+        .label(t("history.button", "History"))
+        .track_focus(&view.history_button)
+        .on_click(cx.listener(|v, _, window, cx| v.open_history(window, cx)))
+}
+
+fn not_recorded(view: &RequestView, cx: &App) -> Option<impl IntoElement + use<>> {
+    let text = view.not_recorded.clone()?;
+    Some(
+        muted(text.clone(), cx)
+            .id("history-not-recorded")
+            .role(gpui_kit::Role::Status)
+            .aria_label(text),
+    )
+}
+
+/// The response panel of `view`: its history when open, else its current phase.
+pub fn panel(view: &RequestView, cx: &mut Context<RequestView>) -> AnyElement {
+    if let Some(history) = &view.history {
+        return frame(history.clone().into_any_element(), cx);
+    }
     let body: AnyElement = match &view.phase {
         Phase::Idle => EmptyState::new(t("requests.response.idleTitle", "No response yet"))
             .description(t(
@@ -577,8 +607,20 @@ pub fn panel(view: &RequestView, window: &mut Window, cx: &mut Context<RequestVi
             }
             state.into_any_element()
         }
-        Phase::Done(result) => done(view, result, window, cx),
+        Phase::Done(result) => return frame(done(view, result, cx), cx),
     };
+    let header = h_flex()
+        .items_center()
+        .child(div().flex_1().children(not_recorded(view, cx)))
+        .child(history_button(view, cx));
+    let body = v_flex()
+        .size_full()
+        .child(header)
+        .child(div().flex_1().min_h_0().child(body));
+    frame(body.into_any_element(), cx)
+}
+
+fn frame(body: AnyElement, cx: &App) -> AnyElement {
     v_flex()
         .size_full()
         .px_4()
