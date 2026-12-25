@@ -653,8 +653,11 @@ fn is_ours(conn: &Connection) -> Res<bool> {
         return Ok(true);
     }
     let tables: i64 = conn.query_row("SELECT count(*) FROM sqlite_schema", [], |r| r.get(0))?;
+    // Both are written at once: tables after a zero version may be a history made in between.
     if tables == 0 {
         Ok(false)
+    } else if version(conn)? != 0 {
+        Ok(true)
     } else {
         Err(HistoryError::Damaged)
     }

@@ -362,6 +362,19 @@ fn deletes_remove_what_they_say_and_nothing_else() {
 }
 
 #[test]
+fn a_read_during_the_first_recording_is_not_a_damaged_file() {
+    for _ in 0..60 {
+        let w = world();
+        let reader = w.history.clone();
+        std::thread::scope(|s| {
+            let reading = s.spawn(move || while reader.list(R1).unwrap().is_empty() {});
+            w.history.record(&entry(R1, 1)).unwrap();
+            reading.join().unwrap();
+        });
+    }
+}
+
+#[test]
 fn the_requests_are_known_only_from_a_data_file() {
     let dir = tempfile::tempdir().unwrap();
     let store = crate::config::ConfigStore::new(dir.path().to_path_buf());
