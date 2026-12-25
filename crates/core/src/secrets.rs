@@ -146,7 +146,6 @@ impl KeyPassKey {
     }
 }
 
-/// Messages are fixed strings: keychain errors can embed the stored bytes, so they are never forwarded.
 /// Keychain account of the key that opens one history file, named by the id in that file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HistoryKey {
@@ -168,6 +167,7 @@ impl HistoryKey {
     }
 }
 
+/// Messages are fixed strings: keychain errors can embed the stored bytes, so they are never forwarded.
 #[derive(Debug, Error, PartialEq)]
 pub enum SecretError {
     #[error("the system keychain is not available")]
