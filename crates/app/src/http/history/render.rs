@@ -263,7 +263,7 @@ impl HistoryView {
             .on_click(cx.listener(move |this, _, window, cx| this.open_entry(ix, window, cx)))
             .child(
                 h_flex()
-                    .w_32()
+                    .w_24()
                     .flex_shrink_0()
                     .overflow_hidden()
                     .children(row.summary.as_ref().map(|s| outcome_tag(&s.outcome))),
@@ -441,7 +441,6 @@ impl HistoryView {
         h_flex()
             .gap_3()
             .items_center()
-            .flex_wrap()
             .child(
                 Button::new("history-back")
                     .small()
@@ -450,8 +449,7 @@ impl HistoryView {
                     .label(t("history.backToList", "History"))
                     .on_click(cx.listener(|this, _, window, cx| this.back(window, cx))),
             )
-            .child(div().text_sm().child(sent_at))
-            .child(div().flex_1())
+            .child(div().flex_1().min_w_0().text_sm().truncate().child(sent_at))
             .child(
                 Button::new("history-restore")
                     .small()

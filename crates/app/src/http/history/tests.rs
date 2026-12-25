@@ -626,13 +626,14 @@ fn a_late_delete_leaves_another_open_entry_alone(cx: &mut TestAppContext) {
     assert_eq!(f.in_history(cx, |h, _| h.entry.is_some()), Some(true));
 
     // Emptied from the settings: nothing of it stays on screen.
-    let settings = cx.open_window(size(px(600.), px(200.)), |_, cx| UsageLine::new(cx));
-    let history = f.history(cx);
-    settings
-        .update(cx, |line, w, cx| line.clear(history, w, cx))
+    let line = cx.new(UsageLine::new);
+    cx.update_window(f.window, |_, w, cx| super::settings::clear_all(w, cx))
         .unwrap();
     f.wait_empty(cx);
     assert_eq!(f.in_history(cx, |h, _| h.entry.is_some()), Some(false));
+    f.wait(cx, "the usage", |cx| {
+        line.read_with(cx, |l, _| l.text() == "No entries")
+    });
 }
 
 #[gpui_kit::test]

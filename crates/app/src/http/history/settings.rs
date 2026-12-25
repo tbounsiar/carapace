@@ -1,12 +1,8 @@
 //! The "HTTP requests" group of the Settings page: what the history keeps, how much it holds,
 //! and the button that empties it.
 
-use std::sync::Arc;
-
 use carapace_core::config::{HistoryMode, SettingsPatch};
-use carapace_core::http::history::{
-    History, HistoryError, MAX_PER_REQUEST, MAX_STORED_BODY, Usage,
-};
+use carapace_core::http::history::{HistoryError, MAX_PER_REQUEST, MAX_STORED_BODY, Usage};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::setting::{SettingField, SettingGroup, SettingItem};
@@ -15,11 +11,11 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    Styled as _, Task, Window, div,
+    Styled as _, Subscription, Task, Window, div,
 };
 
 use super::super::format;
-use super::{confirm, mode, problem};
+use super::{Emptied, confirm, mode, problem};
 use crate::backend::BackendExt as _;
 use crate::i18n::{t, tf};
 
@@ -99,6 +95,7 @@ pub fn settings_group(cx: &App) -> SettingGroup {
 pub(super) struct UsageLine {
     pub(super) usage: Option<Result<Usage, HistoryError>>,
     work: Task<()>,
+    _emptied: Subscription,
 }
 
 impl UsageLine {
@@ -106,6 +103,7 @@ impl UsageLine {
         let mut this = Self {
             usage: None,
             work: Task::ready(()),
+            _emptied: cx.observe_global::<Emptied>(Self::read),
         };
         this.read(cx);
         this
@@ -125,7 +123,6 @@ impl UsageLine {
 
     fn ask_clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Ok(usage)) = self.usage else { return };
-        let this = cx.entity().downgrade();
         confirm(
             t(
                 "history.clearAllConfirm.title",
@@ -137,36 +134,10 @@ impl UsageLine {
                 &[("count", &usage.entries.to_string())],
             ),
             t("history.clearConfirm.yes", "Clear"),
-            move |window, cx| {
-                let history = cx.backend().history.clone();
-                let _ = this.update(cx, |this, cx| this.clear(history, window, cx));
-            },
+            clear_all,
             window,
             cx,
         );
-    }
-
-    pub(super) fn clear(
-        &mut self,
-        history: Arc<History>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let clearing = cx.backend().blocking(move || history.clear_all());
-        self.work = cx.spawn_in(window, async move |this, cx| {
-            let result = clearing.await.unwrap_or(Err(HistoryError::Disk));
-            let _ = this.update_in(cx, |this, window, cx| {
-                match result {
-                    Ok(()) => cx.set_global(super::Emptied),
-                    Err(e) => window.push_notification(
-                        Notification::error(problem(e).1)
-                            .title(t("history.clearFailed", "History not cleared")),
-                        cx,
-                    ),
-                }
-                this.read(cx);
-            });
-        });
     }
 
     pub(super) fn text(&self) -> SharedString {
@@ -184,6 +155,25 @@ impl UsageLine {
             Some(Err(e)) => problem(*e).0,
         }
     }
+}
+
+/// Apart from the usage line: the page drops it when it scrolls out or closes.
+pub(super) fn clear_all(window: &mut Window, cx: &mut App) {
+    let history = cx.backend().history.clone();
+    let clearing = cx.backend().blocking(move || history.clear_all());
+    window
+        .spawn(cx, async move |cx| {
+            let result = clearing.await.unwrap_or(Err(HistoryError::Disk));
+            let _ = cx.update(|window, cx| match result {
+                Ok(()) => cx.set_global(Emptied),
+                Err(e) => window.push_notification(
+                    Notification::error(problem(e).1)
+                        .title(t("history.clearFailed", "History not cleared")),
+                    cx,
+                ),
+            });
+        })
+        .detach();
 }
 
 impl Render for UsageLine {
