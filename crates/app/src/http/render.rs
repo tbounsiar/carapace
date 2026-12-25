@@ -1100,15 +1100,19 @@ impl Render for RequestView {
                     .when_some(preview, |d, p| d.child(p)),
             )
             .child(
-                div().flex_1().min_h_0().child(
-                    v_resizable("request-split")
-                        .child(
-                            resizable_panel()
-                                .size(px(320.))
-                                .size_range(px(120.)..px(2000.))
-                                .child(sections),
-                        )
-                        .child(resizable_panel().child(response)),
+                // The panels keep their heights in pixels: in the flow, they would stretch the
+                // window when a line appears above them.
+                div().flex_1().min_h_0().relative().child(
+                    div().absolute().inset_0().child(
+                        v_resizable("request-split")
+                            .child(
+                                resizable_panel()
+                                    .size(px(320.))
+                                    .size_range(px(120.)..px(2000.))
+                                    .child(sections),
+                            )
+                            .child(resizable_panel().child(response)),
+                    ),
                 ),
             )
     }

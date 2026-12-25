@@ -109,7 +109,7 @@
     "off": "Désactivé",
     "noBodies": "Sans les corps de réponse",
     "bodies": "Avec les corps de réponse",
-    "bodiesNote": "Les corps de réponse peuvent contenir des jetons ou des données personnelles que Carapace ne reconnaît pas. Les premiers {size} de chaque corps texte sont conservés.",
+    "bodiesNote": "Les corps de réponse peuvent contenir des jetons ou des données personnelles que Carapace ne reconnaît pas. Les {size} premiers de chaque corps texte sont conservés.",
     "usage": "{count, plural, one {# entrée} other {# entrées}}, {size}",
     "usageNone": "Aucune entrée",
     "clearAll": "Vider tout l’historique…"

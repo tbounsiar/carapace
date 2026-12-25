@@ -658,14 +658,14 @@ auto_check = false
 }
 
 #[test]
-fn an_unknown_history_mode_keeps_no_bodies() {
+fn an_unknown_history_mode_records_nothing() {
     for text in [
-        "",
         "request_history = \"everything\"",
-        "request_history = true",
+        "request_history = \"Off\"",
+        "request_history = false",
     ] {
         let mode = parse(text).unwrap().request_history;
-        assert_eq!(mode, None, "{text}");
-        assert_eq!(mode.unwrap_or_default(), HistoryMode::WithoutBodies);
+        assert_eq!(mode, Some(HistoryMode::Off), "{text}");
     }
+    assert_eq!(parse("").unwrap().request_history, None);
 }

@@ -611,6 +611,17 @@ impl ConfigStore {
         self.load()
     }
 
+    /// The ids of the saved requests, `None` when there is no data file.
+    pub fn request_ids(&self) -> Result<Option<HashSet<String>>, ConfigError> {
+        let _guard = self.guard()?;
+        if !self.exists(FILE_NAME)? {
+            return Ok(None);
+        }
+        let config = self.load()?;
+        let requests = config.nodes.iter().filter_map(|n| n.as_request());
+        Ok(Some(requests.map(|r| r.id.clone()).collect()))
+    }
+
     pub fn create_project(&self, name: &str) -> Result<Project, ConfigError> {
         let name = validate::name(name)?;
         self.mutate(|cfg| {

@@ -53,7 +53,7 @@
       "text": "Les corps de réponse peuvent contenir des jetons ou des données personnelles. Carapace ne les conserve que si vous l’activez dans les paramètres."
     },
     "binary": "Cette réponse n’était pas du texte ({type}, {size}). Seul le texte est conservé.",
-    "cut": "Seuls les premiers {shown} sur {total} ont été conservés.",
+    "cut": "Seuls les {shown} premiers sur {total} ont été conservés.",
     "redacted": "Le serveur a renvoyé la valeur de {names}. Elle est conservée sous la forme ••••••."
   },
   "headers": {

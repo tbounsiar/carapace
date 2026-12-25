@@ -202,7 +202,7 @@ impl History {
     pub fn submit(
         self: &Arc<Self>,
         entry: NewEntry,
-        wanted: impl FnOnce(&str) -> bool + Send + 'static,
+        wanted: impl FnOnce(&str) -> Res<bool> + Send + 'static,
     ) -> Recording {
         let (tx, rx) = oneshot::channel();
         let slot = {
@@ -244,12 +244,12 @@ impl History {
     }
 
     pub fn record(&self, entry: &NewEntry) -> Res<()> {
-        self.record_if(entry, |_| true)
+        self.record_if(entry, |_| Ok(true))
     }
 
-    fn record_if(&self, entry: &NewEntry, wanted: impl FnOnce(&str) -> bool) -> Res<()> {
+    fn record_if(&self, entry: &NewEntry, wanted: impl FnOnce(&str) -> Res<bool>) -> Res<()> {
         let _writing = lock(&self.writing);
-        if !wanted(&entry.request_id) {
+        if !wanted(&entry.request_id)? {
             return Err(HistoryError::Skipped);
         }
         let plain = |v: serde_json::Result<Vec<u8>>| {
@@ -350,7 +350,7 @@ impl History {
         if sealed.is_empty() {
             return Ok(Vec::new());
         }
-        let cipher = self.reading_key(&tx)?;
+        let cipher = self.key_after(tx)?;
         Ok(sealed
             .into_iter()
             .map(|(id, at, summary)| {
@@ -384,7 +384,7 @@ impl History {
             )
             .optional()?
             .ok_or(HistoryError::NotFound)?;
-        let cipher = self.reading_key(&tx)?;
+        let cipher = self.key_after(tx)?;
         let of = EntryRef {
             id,
             request_id: &request_id,
@@ -451,8 +451,8 @@ impl History {
     }
 
     /// Deletes the entries of requests that no longer exist. `known` is read after the ids the
-    /// history holds, so a request another running app has just created is in it; `None` or no
-    /// request at all (a data file that is missing or unreadable) deletes nothing.
+    /// history holds, so a request another running app has just created is in it; `None` (a data
+    /// file that is missing or unreadable) deletes nothing.
     pub fn forget_orphans(&self, known: impl FnOnce() -> Option<HashSet<String>>) -> Res<()> {
         let Some(conn) = self.open()? else {
             return Ok(());
@@ -465,7 +465,7 @@ impl History {
         if held.is_empty() {
             return Ok(());
         }
-        let Some(known) = known().filter(|k| !k.is_empty()) else {
+        let Some(known) = known() else {
             return Ok(());
         };
         let orphans: Vec<String> = held.into_iter().filter(|id| !known.contains(id)).collect();
@@ -510,7 +510,7 @@ impl History {
             return Err(HistoryError::Damaged);
         }
         if count_entries(&tx)? > 0 {
-            self.reading_key(&tx)?;
+            self.key_after(tx)?;
         }
         Ok(())
     }
@@ -571,12 +571,16 @@ impl History {
             return Err(HistoryError::Newer);
         }
         conn.pragma_update(None, "journal_mode", "TRUNCATE")?;
+        // Reading the version may have replayed, then removed, the journal of a killed process.
+        create_if_missing(&self.home.join(SIDE_FILES[0]))?;
         Ok(conn)
     }
 
-    /// The key of the store, from memory or the keychain.
-    fn reading_key(&self, tx: &Transaction<'_>) -> Res<Arc<Cipher>> {
-        let (store_id, check) = store_row(tx)?.ok_or(HistoryError::Damaged)?;
+    /// The key of the store, from memory or the keychain. Ends the transaction first: the
+    /// keychain may ask the user something, and a read holds back every write until then.
+    fn key_after(&self, tx: Transaction<'_>) -> Res<Arc<Cipher>> {
+        let (store_id, check) = store_row(&tx)?.ok_or(HistoryError::Damaged)?;
+        tx.finish()?;
         self.load_key(&store_id, &check)
     }
 
@@ -605,7 +609,7 @@ impl History {
         cipher
     }
 
-    /// As [`Self::reading_key`], and makes a key when there is none and no entry needs it.
+    /// The key of the store, made when there is none and no entry needs it.
     fn writing_key(&self, tx: &Transaction<'_>, made: &mut Option<HistoryKey>) -> Res<Arc<Cipher>> {
         let found = match store_row(tx)? {
             Some((store_id, check)) => self.load_key(&store_id, &check),
@@ -692,8 +696,12 @@ fn tighten(path: &Path, meta: &fs::Metadata) -> Res<()> {
     fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(|_| HistoryError::Disk)
 }
 
-#[cfg(not(unix))]
-fn tighten(_: &Path, _: &fs::Metadata) -> Res<()> {
+#[cfg(windows)]
+fn tighten(path: &Path, _: &fs::Metadata) -> Res<()> {
+    let wide = fs::File::open(path).and_then(|f| fsutil::readable_by_others(&f));
+    if wide.map_err(|_| HistoryError::Disk)? {
+        fsutil::make_owner_only(path).map_err(|_| HistoryError::Disk)?;
+    }
     Ok(())
 }
 

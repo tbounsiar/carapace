@@ -88,12 +88,12 @@ What is kept, in **Settings** > **HTTP requests** > **Request history**:
 - **With response bodies**: also the first 1 MB of text bodies. Other bodies (images, archives) are never stored. A response body can hold a credential that Carapace cannot recognise, such as an access token a login returns.
 - **Off**: new sends are not recorded. What is already stored stays until you clear it.
 
-Each request keeps its last 50 entries, and all requests together at most 2,000 entries and 100 MB; the oldest go first. **Clear…** in the history empties the one of the request, **Clear all history…** in Settings empties all of them. Deleting a request, a collection or a project deletes the history of its requests. The history is never exported.
+Each request keeps its last 50 entries, and all requests together at most 2,000 entries and 100 MB; the oldest go first. **Clear…** in the history empties the one of the request, **Clear all history…** in Settings empties all of them. Deleting a request, a collection or a project deletes the history of its requests; the history of requests an import removed goes at the next start. The history is never exported.
 
 Entries are in `history.db`, in the Carapace folder. Their contents are encrypted (XChaCha20-Poly1305) with a random key kept in the system keychain. The file shows in clear only the ids of the entries and requests, the times and the sizes. Without the keychain nothing is recorded, and the response says so. A program that runs in your unlocked session can read the key, as for any keychain entry.
 
 - Secret variables are stored as `••••••`, as on screen.
-- The values of sensitive response headers (`Set-Cookie`, `Authorization`, names with "token", "secret" or similar) and of sensitive parameters in redirect addresses are replaced by `••••••` before they are stored.
+- The values of sensitive response headers (`Set-Cookie`, `Authorization`, names with "token", "secret" or similar) and of parameters with such names in the addresses they hold are replaced by `••••••` before they are stored. A credential under a name Carapace does not recognise is stored, encrypted like the rest.
 - A password typed as plain text in a URL, a header or a body is part of the request, so it is in the entry, encrypted like the rest.
 - Deleted entries are overwritten in the file. The disk itself may keep older copies of its blocks.
 

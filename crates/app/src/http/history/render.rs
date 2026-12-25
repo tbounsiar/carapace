@@ -322,8 +322,8 @@ impl HistoryView {
             .label(t("common.retry", "Retry"))
             .on_click(cx.listener(|this, _, window, cx| {
                 this.focus.focus(window, cx);
-                match &this.entry {
-                    Some(_) => this.open_entry(this.selected, window, cx),
+                match this.entry.as_ref().map(|e| e.row.clone()) {
+                    Some(row) => this.load_entry(row, window, cx),
                     None => this.retry(cx),
                 }
             }))
@@ -475,7 +475,8 @@ impl HistoryView {
     fn entry(&self, entry: &Entry, s: &Summary, cx: &mut Context<Self>) -> AnyElement {
         let header = self.entry_header(entry, s, cx);
         let content = match &entry.detail {
-            Opened::Loading => div().into_any_element(),
+            Opened::Loading { slow: false } => div().into_any_element(),
+            Opened::Loading { slow: true } => loading(),
             Opened::Failed(HistoryError::Unreadable) => {
                 EmptyState::new(t("history.unreadable", "Unreadable entry"))
                     .announced()

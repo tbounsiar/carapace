@@ -20,9 +20,9 @@ use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::input::EditorState;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::{
-    App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Focusable, KeyBinding,
-    ParentElement as _, ScrollStrategy, SharedString, Subscription, Task, UniformListScrollHandle,
-    WeakEntity, Window, actions, div,
+    App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Focusable, Global,
+    KeyBinding, ParentElement as _, ScrollStrategy, SharedString, Subscription, Task,
+    UniformListScrollHandle, WeakEntity, Window, actions, div,
 };
 
 use super::view::{RequestView, ResponseTab};
@@ -76,7 +76,7 @@ enum Listing {
 }
 
 enum Opened {
-    Loading,
+    Loading { slow: bool },
     Ready(Box<Detail>),
     Failed(HistoryError),
 }
@@ -102,9 +102,14 @@ pub struct HistoryView {
     load: Task<()>,
     slow: Task<()>,
     open: Task<()>,
-    change: Task<()>,
-    _watch: Subscription,
+    _watch: [Subscription; 2],
 }
+
+/// Set after a change that other open histories have to show.
+#[derive(Default)]
+struct Emptied;
+
+impl Global for Emptied {}
 
 impl Focusable for HistoryView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -138,9 +143,14 @@ impl HistoryView {
             load: Task::ready(()),
             slow: Task::ready(()),
             open: Task::ready(()),
-            change: Task::ready(()),
-            // Whether an entry is what the editor holds.
-            _watch: cx.observe(request, |_, _, cx| cx.notify()),
+            _watch: [
+                // Whether an entry is what the editor holds.
+                cx.observe(request, |_, _, cx| cx.notify()),
+                cx.observe_global::<Emptied>(|this, cx| {
+                    this.entry = None;
+                    this.reload(cx);
+                }),
+            ],
         };
         this.wait_for_list(cx);
         this.reload(cx);
@@ -149,13 +159,24 @@ impl HistoryView {
 
     fn wait_for_list(&mut self, cx: &mut Context<Self>) {
         self.list = Listing::Loading { slow: false };
+        self.say_when_slow(cx);
+    }
+
+    fn say_when_slow(&mut self, cx: &mut Context<Self>) {
         self.slow = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(LOADING_DELAY).await;
             let _ = this.update(cx, |this, cx| {
                 if let Listing::Loading { slow } = &mut this.list {
                     *slow = true;
-                    cx.notify();
                 }
+                if let Some(Entry {
+                    detail: Opened::Loading { slow },
+                    ..
+                }) = &mut this.entry
+                {
+                    *slow = true;
+                }
+                cx.notify();
             });
         });
     }
@@ -217,14 +238,19 @@ impl HistoryView {
         let Some(row) = self.rows().get(ix).filter(|r| r.summary.is_some()).cloned() else {
             return;
         };
+        self.load_entry(row, window, cx);
+    }
+
+    fn load_entry(&mut self, row: Row, window: &mut Window, cx: &mut Context<Self>) {
         self.focus.focus(window, cx);
         let id = row.id.clone();
         self.entry = Some(Entry {
             row,
-            detail: Opened::Loading,
+            detail: Opened::Loading { slow: false },
             tab: ResponseTab::Request,
             formatted: None,
         });
+        self.say_when_slow(cx);
         cx.notify();
         let history = cx.backend().history.clone();
         let reading = cx.backend().blocking(move || history.detail(&id));
@@ -374,6 +400,7 @@ impl HistoryView {
                     this.focus.focus(window, cx);
                     let history = cx.backend().history.clone();
                     this.change(
+                        Some(id.clone()),
                         move || history.delete(&id),
                         || t("history.deleteFailed", "Entry not deleted"),
                         window,
@@ -409,6 +436,7 @@ impl HistoryView {
                     let history = cx.backend().history.clone();
                     let id = this.request_id.clone();
                     this.change(
+                        None,
                         move || history.forget(&[id]),
                         || t("history.clearFailed", "History not cleared"),
                         window,
@@ -435,6 +463,7 @@ impl HistoryView {
                     this.focus.focus(window, cx);
                     let history = cx.backend().history.clone();
                     this.change(
+                        None,
                         move || history.start_new(),
                         || t("history.clearFailed", "History not cleared"),
                         window,
@@ -447,26 +476,34 @@ impl HistoryView {
         );
     }
 
-    /// Runs a change of the store, then goes back to the list as it is now.
+    /// Runs a change of the store that removes `entry`, or every one, then goes back to the
+    /// list as it is now.
     fn change(
         &mut self,
+        entry: Option<String>,
         work: impl FnOnce() -> Result<(), HistoryError> + Send + 'static,
         failed: fn() -> SharedString,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let working = cx.backend().blocking(work);
-        self.change = cx.spawn_in(window, async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let result = working.await.unwrap_or(Err(HistoryError::Disk));
             let _ = this.update_in(cx, |this, window, cx| {
                 match result {
-                    Ok(()) => this.entry = None,
+                    // Another entry may have been opened since.
+                    Ok(()) => match entry {
+                        Some(id) if this.entry.as_ref().is_some_and(|e| e.row.id != id) => {}
+                        Some(_) => this.entry = None,
+                        None => cx.set_global(Emptied),
+                    },
                     Err(e) => window
                         .push_notification(Notification::error(problem(e).1).title(failed()), cx),
                 }
                 this.reload(cx);
             });
-        });
+        })
+        .detach();
     }
 
     fn on_previous(&mut self, _: &PreviousEntry, _: &mut Window, cx: &mut Context<Self>) {

@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use super::history::{Attempt, History, NewEntry, Recording};
+use super::history::{Attempt, History, HistoryError, NewEntry, Recording};
 use super::{
     Busy, EnvironmentRef, HttpResult, HttpState, MAX_SENDS, SecretValues, SshChannel, Transport,
     ViaRef,
@@ -217,7 +217,8 @@ pub async fn send(
         );
         let store = store.clone();
         history.submit(entry, move |id| {
-            store.snapshot().is_ok_and(|c| c.request(id).is_some())
+            let config = store.snapshot().map_err(|_| HistoryError::Disk)?;
+            Ok(config.request(id).is_some())
         })
     });
     Sending {

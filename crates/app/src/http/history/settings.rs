@@ -146,17 +146,23 @@ impl UsageLine {
         );
     }
 
-    fn clear(&mut self, history: Arc<History>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn clear(
+        &mut self,
+        history: Arc<History>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let clearing = cx.backend().blocking(move || history.clear_all());
         self.work = cx.spawn_in(window, async move |this, cx| {
             let result = clearing.await.unwrap_or(Err(HistoryError::Disk));
             let _ = this.update_in(cx, |this, window, cx| {
-                if let Err(e) = result {
-                    window.push_notification(
+                match result {
+                    Ok(()) => cx.set_global(super::Emptied),
+                    Err(e) => window.push_notification(
                         Notification::error(problem(e).1)
                             .title(t("history.clearFailed", "History not cleared")),
                         cx,
-                    );
+                    ),
                 }
                 this.read(cx);
             });

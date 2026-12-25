@@ -362,13 +362,23 @@ fn deletes_remove_what_they_say_and_nothing_else() {
 }
 
 #[test]
+fn the_requests_are_known_only_from_a_data_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::config::ConfigStore::new(dir.path().to_path_buf());
+    assert_eq!(store.request_ids().unwrap(), None);
+    store.create_project("Shop").unwrap();
+    assert_eq!(store.request_ids().unwrap(), Some(HashSet::new()));
+    fs::write(dir.path().join("data.json"), "{").unwrap();
+    assert!(store.request_ids().is_err());
+}
+
+#[test]
 fn orphans_go_only_when_the_requests_are_known() {
     let w = world();
     let h = &w.history;
     h.record(&entry(R1, 1)).unwrap();
     h.record(&entry(R2, 2)).unwrap();
     h.forget_orphans(|| None).unwrap();
-    h.forget_orphans(|| Some(HashSet::new())).unwrap();
     assert_eq!(h.usage().unwrap().entries, 2);
     h.forget_orphans(|| Some([R2.to_owned()].into())).unwrap();
     assert_eq!((times(h, R1), times(h, R2)), (vec![], vec![2]));
@@ -595,6 +605,20 @@ fn the_files_are_owner_only() {
     );
 }
 
+#[cfg(windows)]
+#[test]
+fn a_file_copied_with_a_wide_acl_is_tightened() {
+    let w = world();
+    w.history.record(&entry(R1, 1)).unwrap();
+    let bytes = fs::read(w.file()).unwrap();
+    fs::remove_file(w.file()).unwrap();
+    let mut wide = fsutil::create_wide_for_tests(&w.file()).unwrap();
+    std::io::Write::write_all(&mut wide, &bytes).unwrap();
+    drop(wide);
+    assert_eq!(times(&w.history, R1), [1]);
+    assert!(fsutil::is_owner_only(&fs::File::open(w.file()).unwrap()));
+}
+
 #[cfg(unix)]
 #[test]
 fn a_file_with_a_wide_mode_is_tightened_and_a_link_is_refused() {
@@ -616,9 +640,9 @@ fn a_file_with_a_wide_mode_is_tightened_and_a_link_is_refused() {
 #[tokio::test]
 async fn a_recording_runs_off_the_send_and_is_refused_for_a_deleted_request() {
     let w = world();
-    let done = w.history.submit(entry(R1, 1), |id| id == R1);
+    let done = w.history.submit(entry(R1, 1), |id| Ok(id == R1));
     assert_eq!(done.await.unwrap(), Ok(()));
-    let gone = w.history.submit(entry(R1, 2), |_| false);
+    let gone = w.history.submit(entry(R1, 2), |_| Ok(false));
     assert_eq!(gone.await.unwrap(), Err(HistoryError::Skipped));
     assert_eq!(times(&w.history, R1), [1]);
 }
@@ -632,7 +656,7 @@ async fn quitting_waits_for_a_recording_under_way_but_not_for_ever() {
         while !gate.load(Ordering::SeqCst) {
             std::thread::sleep(Duration::from_millis(2));
         }
-        true
+        Ok(true)
     });
     let started = Instant::now();
     w.history.stop(Duration::from_millis(50));
@@ -641,7 +665,7 @@ async fn quitting_waits_for_a_recording_under_way_but_not_for_ever() {
     w.history.stop(Duration::from_secs(10));
     assert_eq!(times(&w.history, R1), [1]);
     assert_eq!(slow.await.unwrap(), Ok(()));
-    let late = w.history.submit(entry(R1, 2), |_| true);
+    let late = w.history.submit(entry(R1, 2), |_| Ok(true));
     assert_eq!(late.await.unwrap(), Err(HistoryError::Skipped));
 }
 
@@ -655,7 +679,7 @@ async fn recordings_that_pile_up_are_refused() {
             while !gate.load(Ordering::SeqCst) {
                 std::thread::sleep(Duration::from_millis(2));
             }
-            true
+            Ok(true)
         })
     };
     let waiting: Vec<_> = (0..MAX_PENDING as i64).map(submit).collect();

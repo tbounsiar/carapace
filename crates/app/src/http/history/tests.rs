@@ -3,18 +3,23 @@ use std::net::TcpListener;
 use std::sync::Arc;
 use std::time::Duration;
 
-use carapace_core::config::model::{HttpMethod, Request, RequestDefinition};
+use carapace_core::config::model::{
+    ApiKeyPlace, HttpMethod, Part, PartKind, Request, RequestAuth, RequestBody, RequestDefinition,
+    RequestSettings, Row,
+};
 use carapace_core::config::{EnvironmentKind, HistoryMode, SettingsPatch};
 use carapace_core::http::history::History;
 use carapace_core::secrets::MemoryBackend;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext, px, size};
+use gpui_kit::{
+    AnyWindowHandle, AppContext as _, Entity, Focusable as _, TestAppContext, px, size,
+};
 
 use super::settings::UsageLine;
 use super::{Entry, HistoryView, Listing, Opened, when};
 use crate::backend::{Backend, BackendExt as _};
-use crate::http::view::{Phase, RequestView, ResponseTab};
+use crate::http::view::{AuthKind, BodyKind, Phase, RequestView, ResponseTab};
 use crate::model::AppModel;
 
 /// Answers every request with a JSON body and a session cookie.
@@ -26,7 +31,10 @@ fn server() -> u16 {
         for stream in listener.incoming() {
             let Ok(mut s) = stream else { break };
             let mut buf = [0u8; 8192];
-            let _ = s.read(&mut buf);
+            let n = s.read(&mut buf).unwrap_or(0);
+            if buf[..n].windows(5).any(|w| w == b"/slow") {
+                std::thread::sleep(Duration::from_millis(1500));
+            }
             let response = format!(
                 "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nSet-Cookie: sid=cookie-9f\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{BODY}",
                 BODY.len()
@@ -407,6 +415,103 @@ fn the_restored_line_goes_at_the_next_edit(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn restore_brings_every_kind_of_request_and_undo_every_field(cx: &mut TestAppContext) {
+    let f = Fixture::new(server(), cx);
+    let row = |name: &str, value: &str, enabled| Row {
+        name: name.into(),
+        value: value.into(),
+        enabled,
+    };
+    let rows = vec![row("a", "1", true), row("b", "${x}", false)];
+    let bodies = [
+        RequestBody::None,
+        RequestBody::Raw {
+            text: "plain".into(),
+            content_type: "text/csv".into(),
+        },
+        RequestBody::Json {
+            text: "{\"a\": 1}".into(),
+        },
+        RequestBody::Form {
+            fields: rows.clone(),
+        },
+        RequestBody::Multipart {
+            parts: vec![Part {
+                kind: PartKind::Text,
+                name: "p".into(),
+                value: "v".into(),
+                enabled: false,
+            }],
+        },
+    ];
+    let auths = [
+        RequestAuth::ApiKey {
+            place: ApiKeyPlace::Query,
+            name: "key".into(),
+            value: Some("${k}".into()),
+        },
+        RequestAuth::Basic {
+            username: "u".into(),
+            password: Some("${p}".into()),
+        },
+        RequestAuth::Bearer {
+            token: Some("${t}".into()),
+        },
+        RequestAuth::Basic {
+            username: "u2".into(),
+            password: None,
+        },
+        RequestAuth::None,
+    ];
+    // Text typed for a body and a token the request does not use any more.
+    cx.update_window(f.window, |_, w, cx| {
+        f.view.update(cx, |v, cx| {
+            v.set_body_kind(BodyKind::Json, cx);
+            v.body_text
+                .update(cx, |e, cx| e.set_value("{\"long\": true}", w, cx));
+            v.set_auth_kind(AuthKind::Bearer, cx);
+            v.token.update(cx, |i, cx| i.set_value("${old}", w, cx));
+            v.set_body_kind(BodyKind::None, cx);
+            v.set_auth_kind(AuthKind::None, cx);
+        })
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let before = f.view.read_with(cx, |v, cx| {
+        assert!(!v.dirty(cx));
+        v.draft(cx)
+    });
+    for (body, auth) in bodies.into_iter().zip(auths) {
+        let sent = RequestDefinition {
+            method: HttpMethod::Patch,
+            url: "http://h.example/x?q=1".into(),
+            query: rows.clone(),
+            headers: rows.clone(),
+            body,
+            auth,
+            settings: RequestSettings {
+                follow_redirects: false,
+                timeout_secs: 7,
+            },
+            via_host_id: Some("00000000-0000-4000-8000-000000000001".into()),
+        };
+        cx.update_window(f.window, |_, w, cx| {
+            f.view
+                .update(cx, |v, cx| v.restore(sent.clone(), 0, None, w, cx))
+        })
+        .unwrap();
+        cx.run_until_parked();
+        f.view.read_with(cx, |v, cx| assert_eq!(v.draft(cx), sent));
+        f.click("req-restored-undo", cx);
+        f.view.read_with(cx, |v, cx| {
+            assert_eq!(v.draft(cx), before);
+            assert_eq!(v.body_text.read(cx).value(), "{\"long\": true}");
+            assert_eq!(v.token.read(cx).value(), "${old}");
+        });
+    }
+}
+
+#[gpui_kit::test]
 fn deleting_and_clearing_ask_first(cx: &mut TestAppContext) {
     let f = Fixture::new(server(), cx);
     for _ in 0..3 {
@@ -446,10 +551,21 @@ fn deleting_and_clearing_ask_first(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_send_shows_its_response_and_a_late_one_joins_the_list(cx: &mut TestAppContext) {
-    let f = Fixture::new(closed_port(), cx);
+    let f = Fixture::new(server(), cx);
     f.send(cx);
     f.click("resp-history", cx);
     f.wait_for("history-delete-0", cx);
+    let slow = f
+        .view
+        .read_with(cx, |v, cx| v.draft(cx).url.replace("/users", "/slow"));
+    cx.update_window(f.window, |_, w, cx| {
+        f.view.update(cx, |v, cx| {
+            v.url.update(cx, |i, cx| i.set_value(slow, w, cx));
+        });
+        let history = f.view.read(cx).history.clone().unwrap();
+        history.focus_handle(cx).focus(w, cx);
+    })
+    .unwrap();
     f.press(
         if cfg!(target_os = "macos") {
             "cmd-enter"
@@ -461,14 +577,62 @@ fn a_send_shows_its_response_and_a_late_one_joins_the_list(cx: &mut TestAppConte
     f.wait_gone("history-back", cx);
     // Opened while the send runs: it stays, with the new entry on top.
     f.click("resp-history", cx);
+    f.wait_for("history-delete-0", cx);
+    assert!(f.view.read_with(cx, |v, _| v.sending()));
+    assert!(!f.shows("history-delete-1", cx));
     f.wait_for("history-delete-1", cx);
     assert!(f.shows("history-back", cx));
+}
+
+#[gpui_kit::test]
+fn a_failed_send_is_listed_with_its_reason(cx: &mut TestAppContext) {
+    let f = Fixture::new(closed_port(), cx);
+    f.send(cx);
     let rows = f.history(cx).list(&f.request.id).unwrap();
     let spoken = super::render::spoken(&rows[0]);
     assert!(
         spoken.starts_with("Failed, GET, ") && spoken.contains("Could not reach 127.0.0.1"),
         "{spoken}"
     );
+}
+
+#[gpui_kit::test]
+fn a_late_delete_leaves_another_open_entry_alone(cx: &mut TestAppContext) {
+    let f = Fixture::new(server(), cx);
+    f.send(cx);
+    f.send(cx);
+    f.click("resp-history", cx);
+    f.wait_for("history-delete-1", cx);
+    f.open_entry(cx);
+    let old = f.history(cx).list(&f.request.id).unwrap()[1].id.clone();
+    let history = f.history(cx);
+    cx.update_window(f.window, |_, w, cx| {
+        let view = f.view.read(cx).history.clone().unwrap();
+        view.update(cx, |h, cx| {
+            let id = old.clone();
+            h.change(
+                Some(old),
+                move || history.delete(&id),
+                || "Entry not deleted".into(),
+                w,
+                cx,
+            )
+        });
+    })
+    .unwrap();
+    f.wait(cx, "the shorter list", |cx| {
+        f.in_history(cx, |h, _| h.rows().len()) == Some(1)
+    });
+    assert_eq!(f.in_history(cx, |h, _| h.entry.is_some()), Some(true));
+
+    // Emptied from the settings: nothing of it stays on screen.
+    let settings = cx.open_window(size(px(600.), px(200.)), |_, cx| UsageLine::new(cx));
+    let history = f.history(cx);
+    settings
+        .update(cx, |line, w, cx| line.clear(history, w, cx))
+        .unwrap();
+    f.wait_empty(cx);
+    assert_eq!(f.in_history(cx, |h, _| h.entry.is_some()), Some(false));
 }
 
 #[gpui_kit::test]
@@ -540,7 +704,7 @@ fn history_off_is_said_with_and_without_entries(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn deleting_a_request_takes_its_history_along(cx: &mut TestAppContext) {
+fn deleting_a_project_takes_its_history_along(cx: &mut TestAppContext) {
     let f = Fixture::new(server(), cx);
     f.send(cx);
     f.send(cx);
@@ -564,6 +728,19 @@ fn deleting_a_request_takes_its_history_along(cx: &mut TestAppContext) {
     f.wait(cx, "the project gone", |cx| {
         cx.read(|cx| AppModel::global(cx).read(cx).project(&f.project).is_none())
     });
+    f.wait(cx, "the history gone", |cx| f.entries(cx) == 0);
+}
+
+#[gpui_kit::test]
+fn deleting_a_request_takes_its_history_along(cx: &mut TestAppContext) {
+    let f = Fixture::new(server(), cx);
+    f.send(cx);
+    cx.update_window(f.window, |_, w, cx| {
+        crate::http::delete_request(f.request.id.clone(), w, cx)
+    })
+    .unwrap();
+    f.wait_for("dialog", cx);
+    f.press("enter", cx);
     f.wait(cx, "the history gone", |cx| f.entries(cx) == 0);
 }
 

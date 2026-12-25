@@ -213,6 +213,7 @@ fn text_input(
 }
 
 /// A definition as the values of the tab's inputs. Kinds not in use hold their first values.
+#[derive(Clone)]
 struct Fields {
     body_kind: BodyKind,
     text: String,
@@ -284,6 +285,33 @@ impl Fields {
         }
         f
     }
+
+    /// The fields this body and authentication do not use, taken from `other`.
+    fn keeping_unused_of(mut self, other: Self) -> Self {
+        match self.body_kind {
+            BodyKind::Raw => {}
+            BodyKind::Json => self.content_type = other.content_type,
+            _ => (self.text, self.content_type) = (other.text, other.content_type),
+        }
+        if self.body_kind != BodyKind::Form {
+            self.form = other.form;
+        }
+        if self.body_kind != BodyKind::Multipart {
+            self.parts = other.parts;
+        }
+        if self.auth_kind != AuthKind::Basic {
+            (self.username, self.password) = (other.username, other.password);
+        }
+        if self.auth_kind != AuthKind::Bearer {
+            self.token = other.token;
+        }
+        if self.auth_kind != AuthKind::ApiKey {
+            self.api_key_place = other.api_key_place;
+            self.api_key_name = other.api_key_name;
+            self.api_key_value = other.api_key_value;
+        }
+        self
+    }
 }
 
 /// A request put back in the editor from its history, until the next edit, send or save.
@@ -293,6 +321,8 @@ pub(super) struct Restored {
     environment: Option<(String, String)>,
     definition: RequestDefinition,
     previous: RequestDefinition,
+    /// Every field as it was, those `previous` does not use included.
+    fields: Fields,
 }
 
 fn parts_as_rows(parts: &[Part]) -> Vec<Row> {
@@ -538,6 +568,24 @@ impl RequestView {
         }
     }
 
+    fn fields(&self, cx: &App) -> Fields {
+        let v = |i: &Entity<InputState>| i.read(cx).value().to_string();
+        Fields {
+            body_kind: self.body_kind,
+            text: self.body_text.read(cx).value().to_string(),
+            content_type: v(&self.content_type),
+            form: self.form.read(cx).values(cx),
+            parts: self.parts.read(cx).values(cx),
+            auth_kind: self.auth_kind,
+            username: v(&self.username),
+            password: v(&self.password),
+            token: v(&self.token),
+            api_key_place: self.api_key_place,
+            api_key_name: v(&self.api_key_name),
+            api_key_value: v(&self.api_key_value),
+        }
+    }
+
     pub fn dirty(&self, cx: &App) -> bool {
         self.draft(cx) != self.saved
     }
@@ -747,13 +795,16 @@ impl RequestView {
         cx: &mut Context<Self>,
     ) {
         let previous = self.draft(cx);
-        self.load(&definition, window, cx);
+        let fields = self.fields(cx);
+        let shown = Fields::of(&definition).keeping_unused_of(fields.clone());
+        self.load(&definition, shown, window, cx);
         self.restored = Some(Restored {
             at,
             environment,
             // As the inputs give it back, to tell the next edit.
             definition: self.draft(cx),
             previous,
+            fields,
         });
         self.focus_url(window, cx);
         cx.notify();
@@ -763,7 +814,7 @@ impl RequestView {
         let Some(restored) = self.restored.take() else {
             return;
         };
-        self.load(&restored.previous, window, cx);
+        self.load(&restored.previous, restored.fields, window, cx);
         self.focus_url(window, cx);
         cx.notify();
     }
@@ -804,8 +855,13 @@ impl RequestView {
     }
 
     /// Shows `d` in the inputs. The saved request stays as it is.
-    fn load(&mut self, d: &RequestDefinition, window: &mut Window, cx: &mut Context<Self>) {
-        let f = Fields::of(d);
+    fn load(
+        &mut self,
+        d: &RequestDefinition,
+        f: Fields,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         for (input, value) in [
             (&self.url, d.url.clone()),
             (&self.content_type, f.content_type),

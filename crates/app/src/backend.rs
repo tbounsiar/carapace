@@ -234,12 +234,7 @@ impl Backend {
     pub fn start_background(&self) {
         let (history, store) = (self.history.clone(), self.store.clone());
         self.runtime.spawn_blocking(move || {
-            let requests = || {
-                let config = store.snapshot().ok()?;
-                let requests = config.nodes.iter().filter_map(|n| n.as_request());
-                Some(requests.map(|r| r.id.clone()).collect())
-            };
-            if let Err(e) = history.forget_orphans(requests) {
+            if let Err(e) = history.forget_orphans(|| store.request_ids().ok().flatten()) {
                 log::warn!("the history of deleted requests was not removed: {e}");
             }
         });

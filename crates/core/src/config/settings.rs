@@ -218,7 +218,7 @@ impl SidebarFilter {
     }
 }
 
-/// `request_history`: what the history of requests keeps. Any other value reads as unset.
+/// `request_history`: what the history of requests keeps. Any other value records nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum HistoryMode {
     Off,
@@ -443,7 +443,11 @@ pub(super) fn read(doc: &DocumentMut) -> Settings {
         key_folder: text_of("key_folder")
             .filter(|f| check_key_folder(f).is_ok())
             .map(str::to_owned),
-        request_history: text_of("request_history").and_then(HistoryMode::from_name),
+        request_history: root.get("request_history").map(|v| {
+            // Someone who edited it wanted something else than the default.
+            let mode = v.as_str().and_then(HistoryMode::from_name);
+            mode.unwrap_or(HistoryMode::Off)
+        }),
         legacy_imported: root.get("legacy_imported").and_then(Item::as_bool) == Some(true),
         external_editor: root
             .get("external_editor")

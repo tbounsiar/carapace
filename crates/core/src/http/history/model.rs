@@ -207,7 +207,7 @@ fn stored_response(r: &HttpResult, with_body: bool) -> StoredResponse {
         .headers
         .iter()
         .map(|(name, value)| {
-            let shown = if is_sensitive_name(name) && !value.is_empty() {
+            let shown = if is_sensitive(name) && !value.is_empty() {
                 MASK.to_owned()
             } else {
                 mask_parameters(value)
@@ -276,33 +276,77 @@ fn stored_body(body: &BodyView, with_body: bool) -> StoredBody {
     }
 }
 
-fn is_sensitive_parameter(name: &str) -> bool {
-    let name: String = url::form_urlencoded::parse(name.as_bytes())
-        .map(|(n, _)| n.into_owned())
+/// Wider than the names an import asks about: masking one too many costs nothing here.
+fn is_sensitive(name: &str) -> bool {
+    const ONE_TIME: [&str; 8] = [
+        "code",
+        "ticket",
+        "otp",
+        "assertion",
+        "samlresponse",
+        "samlrequest",
+        "samlart",
+        "oauthverifier",
+    ];
+    if is_sensitive_name(name) {
+        return true;
+    }
+    let flat: String = name
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
         .collect();
-    // `code`: the one-time code an OAuth server puts in its redirect.
-    name.eq_ignore_ascii_case("code") || is_sensitive_name(&name)
+    // "tokens" counts them (`X-RateLimit-Remaining-Tokens`).
+    let counted = flat.replace("tokens", "");
+    counted.contains("token") || flat.contains("secret") || ONE_TIME.contains(&flat.as_str())
+}
+
+fn decoded(text: &str) -> String {
+    url::form_urlencoded::parse(text.replace(['&', '='], " ").as_bytes())
+        .map(|(n, _)| n.into_owned())
+        .collect()
+}
+
+/// An address in the value of a parameter (`next=https%3A%2F%2F…`) holds parameters of its own.
+fn holds_sensitive(value: &str) -> bool {
+    if !value.contains('%') {
+        return false;
+    }
+    let value = decoded(value);
+    mask_parameters(&value) != value
 }
 
 /// `text`, a URL or a header value that may hold some, with the values of sensitive query and
 /// fragment parameters masked, and the user name and password of an address.
 pub(super) fn mask_parameters(text: &str) -> String {
-    const ENDS: [char; 9] = ['?', '#', '&', ';', ',', ' ', '"', '<', '>'];
+    const QUOTES: [char; 3] = ['"', '<', '>'];
+    let text = mask_userinfo(text);
     let mut out = String::with_capacity(text.len());
-    let mut rest = text;
+    let mut rest = text.as_str();
     let mut in_parameters = false;
     while !rest.is_empty() {
-        let end = rest.find(ENDS).unwrap_or(rest.len());
-        let (piece, after) = rest.split_at(end);
+        let end = rest
+            .find(|c| matches!(c, '?' | '#' | '&' | ';') || QUOTES.contains(&c))
+            .unwrap_or(rest.len());
+        let (piece, mut after) = rest.split_at(end);
         match piece.split_once('=') {
-            Some((name, value))
-                if in_parameters && !value.is_empty() && is_sensitive_parameter(name) =>
-            {
+            Some((name, value)) if in_parameters && !value.is_empty() => {
                 out.push_str(name);
                 out.push('=');
-                out.push_str(MASK);
+                if is_sensitive(&decoded(name)) {
+                    out.push_str(MASK);
+                    // Not `;` or `?`: the value may hold them.
+                    let end = after
+                        .find(|c| matches!(c, '&' | '#') || QUOTES.contains(&c))
+                        .unwrap_or(after.len());
+                    after = &after[end..];
+                } else if holds_sensitive(value) {
+                    out.push_str(MASK);
+                } else {
+                    out.push_str(value);
+                }
             }
-            _ => out.push_str(&mask_userinfo(piece)),
+            _ => out.push_str(piece),
         }
         let Some(separator) = after.chars().next() else {
             break;
@@ -318,14 +362,23 @@ pub(super) fn mask_parameters(text: &str) -> String {
     out
 }
 
-fn mask_userinfo(piece: &str) -> String {
-    if let Some(start) = piece.find("//").map(|i| i + 2) {
-        let authority = piece[start..].find('/').map_or(piece.len(), |i| start + i);
-        if let Some(at) = piece[start..authority].rfind('@') {
-            return format!("{}{MASK}{}", &piece[..start], &piece[start + at..]);
+fn mask_userinfo(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("//").map(|i| i + 2) {
+        let (before, address) = rest.split_at(start);
+        out.push_str(before);
+        let end = address
+            .find(['/', '?', '#', '"', '<', '>', ' '])
+            .unwrap_or(address.len());
+        rest = address;
+        if let Some(at) = address[..end].rfind('@') {
+            out.push_str(MASK);
+            rest = &address[at..];
         }
     }
-    piece.to_owned()
+    out.push_str(rest);
+    out
 }
 
 #[cfg(test)]
@@ -354,10 +407,50 @@ mod tests {
                 "<https://h/?page=2&token=••••••>; rel=\"next\"",
             ),
             ("https://h/a?token=", "https://h/a?token="),
+            (
+                "https://h/cb?scope=read,write&access_token=t",
+                "https://h/cb?scope=read,write&access_token=••••••",
+            ),
+            (
+                "https://h/?token=a,b;c?d e&x=1#token=f",
+                "https://h/?token=••••••&x=1#token=••••••",
+            ),
+            ("https://u:p&w,x;y@h/", "https://••••••@h/"),
+            (
+                "https://h/?next=https://u:p@h/",
+                "https://h/?next=https://••••••@h/",
+            ),
+            ("https://h/?a=b@c&d=//e", "https://h/?a=b@c&d=//e"),
+            (
+                "https://h/?token_value=a&SAMLResponse=b&ticket=c",
+                "https://h/?token_value=••••••&SAMLResponse=••••••&ticket=••••••",
+            ),
+            (
+                "/login?next=https%3A%2F%2Fh%2Fcb%3Ftoken%3Dabc&x=1",
+                "/login?next=••••••&x=1",
+            ),
+            (
+                "/login?next=%2Fcb%253Ftoken%253Dabc%3Fa%3D%252Fb%253Ftoken%253Dc",
+                "/login?next=••••••",
+            ),
+            (
+                "/login?next=https%3A%2F%2Fh%2Fcb%3Fpage%3D2",
+                "/login?next=https%3A%2F%2Fh%2Fcb%3Fpage%3D2",
+            ),
             ("text/html; charset=utf-8", "text/html; charset=utf-8"),
             ("https://h/é?é=1", "https://h/é?é=1"),
         ] {
             assert_eq!(mask_parameters(url), shown);
+        }
+    }
+
+    #[test]
+    fn header_names_that_hold_a_credential_are_sensitive() {
+        for name in ["Set-Cookie", "X-Token-Value", "X-Secret-Id", "X-Api-Key"] {
+            assert!(is_sensitive(name), "{name}");
+        }
+        for name in ["ETag", "Location", "X-RateLimit-Remaining-Tokens"] {
+            assert!(!is_sensitive(name), "{name}");
         }
     }
 
