@@ -297,6 +297,7 @@
     "moved": "{count, plural, one {# Parameter} other {# Parameter}} in Parameter verschoben.",
     "keptNoValue": "Die Query bleibt in der URL: „{part}“ hat kein „=“.",
     "keptInvalid": "Die Query bleibt in der URL: „{part}“ ist nicht gültig.",
-    "keptFull": "Die Query bleibt in der URL: Parameter fasst höchstens 100 Zeilen."
+    "keptFull": "Die Query bleibt in der URL: Parameter fasst höchstens 100 Zeilen.",
+    "keptEncoded": "Die Query bleibt in der URL: Parameter würde „%“, „&“, „+“ oder „#“ im Wert von {name} kodieren."
   }
 }

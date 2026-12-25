@@ -9,7 +9,7 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use secrecy::SecretString;
 
 use super::view::{ApiKeyNote, AuthKind, Phase, RequestView};
-use crate::backend::Backend;
+use crate::backend::{Backend, BackendExt as _};
 use crate::shell::workspace::{TabItem as _, TabStatus, Work};
 
 const TOKEN: &str = "tok-value-7f3a";
@@ -239,6 +239,64 @@ fn a_missing_variable_fails_before_any_network_call(cx: &mut TestAppContext) {
         assert_eq!((scope, name), (VariableScope::Global, None));
         assert_eq!(label.as_ref(), "Open global variables");
     });
+}
+
+#[gpui_kit::test]
+fn a_secret_without_a_value_opens_the_layer_that_defines_it(cx: &mut TestAppContext) {
+    let (f, cx) = open("https://a.example/".into(), cx);
+    let (project, env) = cx.update(|_, cx| {
+        let store = &cx.backend().store;
+        let project = store.create_project("Shop").unwrap().id;
+        let env = store
+            .create_environment(
+                &project,
+                "Dev",
+                carapace_core::config::EnvironmentKind::Development,
+            )
+            .unwrap()
+            .id;
+        crate::model::AppModel::global(cx).update(cx, |m, cx| m.reload(cx));
+        (project, env)
+    });
+    wait(cx, |cx| {
+        cx.read(|cx| {
+            crate::model::AppModel::global(cx)
+                .read(cx)
+                .project(&project)
+                .is_some()
+        })
+    });
+    let opened = |env: &str, level: &str, cx: &mut VisualTestContext| {
+        f.view.update(cx, |v, cx| {
+            v.sent_in = (Some(project.clone()), Some(env.to_owned()));
+            let mut text = carapace_core::text::Text::plain("no value");
+            text.params.insert("level".into(), level.into());
+            text.params.insert("name".into(), "tok".into());
+            let e = carapace_core::error::CommandError::new("secret_not_set", text);
+            let (scope, name, label) = v.variables_to_open(&e, cx).unwrap();
+            assert_eq!(name.as_deref(), Some("tok"));
+            (scope, label.to_string())
+        })
+    };
+    let of_project = VariableScope::Project {
+        project_id: project.clone(),
+    };
+    let of_env = VariableScope::Environment {
+        project_id: project.clone(),
+        environment_id: env.clone(),
+    };
+    assert_eq!(
+        opened(&env, "environment", cx),
+        (of_env, "Open Dev variables".into())
+    );
+    let label = "Open project variables".to_owned();
+    assert_eq!(
+        opened(&env, "project", cx),
+        (of_project.clone(), label.clone())
+    );
+    let gone = "00000000-0000-4000-8000-000000000000";
+    assert_eq!(opened(gone, "environment", cx), (of_project, label));
+    assert_eq!(opened(&env, "global", cx).0, VariableScope::Global);
 }
 
 #[gpui_kit::test]
@@ -539,6 +597,43 @@ fn a_query_that_cannot_move_stays_and_says_why(cx: &mut TestAppContext) {
         masked.contains("token=••••••") && !masked.contains("abc"),
         "{masked}"
     );
+}
+
+#[gpui_kit::test]
+fn a_query_that_params_would_change_stays(cx: &mut TestAppContext) {
+    let port = server(true);
+    let (f, cx) = open("https://a.example/".into(), cx);
+    cx.update(|_, cx| {
+        let plain = |name: &str, value: &str| Variable {
+            name: name.into(),
+            kind: VariableKind::Plain,
+            value: Some(value.into()),
+        };
+        let list = [plain("ids", "1&ids=2"), plain("ok", "a b")];
+        cx.backend()
+            .store
+            .set_variables(&VariableScope::Global, &list)
+            .unwrap();
+        crate::model::AppModel::global(cx).update(cx, |m, cx| m.reload(cx));
+    });
+    let url = format!("http://127.0.0.1:{port}/?ids=${{ids}}");
+    f.view
+        .update(cx, |v, cx| v.set_auth_kind(AuthKind::None, cx));
+    wait(cx, |cx| {
+        type_url(&f, &url, cx);
+        f.view
+            .read_with(cx, |v, cx| v.preview(cx).url.ends_with("?ids=1&ids=2"))
+    });
+    cx.update(|window, cx| f.view.update(cx, |v, cx| v.send(window, cx)));
+    assert!(note(&f, cx).unwrap().ends_with("in the value of ids."));
+    wait(cx, |cx| finished(&f.view, cx));
+    f.view.read_with(cx, |v, _| {
+        let body = v.shown_body().unwrap();
+        assert!(body.starts_with("GET /?ids=1&ids=2 "), "{body}");
+    });
+    type_url(&f, "https://a.example/?q=${ok}", cx);
+    cx.update(|window, cx| f.view.update(cx, |v, cx| v.settle_query(window, cx)));
+    assert_eq!(params(&f, cx).0, "https://a.example/");
 }
 
 #[gpui_kit::test]

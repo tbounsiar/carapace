@@ -297,6 +297,7 @@
     "moved": "{count, plural, one {# parameter} other {# parameters}} moved to Params.",
     "keptNoValue": "The query stays in the URL: “{part}” has no “=”.",
     "keptInvalid": "The query stays in the URL: “{part}” is not valid.",
-    "keptFull": "The query stays in the URL: Params holds 100 rows at most."
+    "keptFull": "The query stays in the URL: Params holds 100 rows at most.",
+    "keptEncoded": "The query stays in the URL: Params would encode the “%”, “&”, “+” or “#” in the value of {name}."
   }
 }

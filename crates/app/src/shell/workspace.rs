@@ -163,6 +163,12 @@ impl Workspace {
         self.variables = Some((scope, name));
     }
 
+    /// Gives the focus to the page at the next frame, so the shell's shortcuts keep working.
+    pub fn focus_page(&mut self, cx: &mut Context<Self>) {
+        self.focus_pending = true;
+        cx.notify();
+    }
+
     pub fn take_variables(&mut self) -> Option<(VariableScope, Option<String>)> {
         self.variables.take()
     }

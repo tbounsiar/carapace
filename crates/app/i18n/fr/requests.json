@@ -297,6 +297,7 @@
     "moved": "{count, plural, one {# paramètre déplacé} other {# paramètres déplacés}} dans Paramètres.",
     "keptNoValue": "La requête reste dans l’URL : « {part} » n’a pas de « = ».",
     "keptInvalid": "La requête reste dans l’URL : « {part} » n’est pas valide.",
-    "keptFull": "La requête reste dans l’URL : Paramètres contient 100 lignes au plus."
+    "keptFull": "La requête reste dans l’URL : Paramètres contient 100 lignes au plus.",
+    "keptEncoded": "La requête reste dans l’URL : Paramètres encoderait « % », « & », « + » ou « # » dans la valeur de {name}."
   }
 }

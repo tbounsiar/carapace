@@ -185,7 +185,7 @@ pub struct RequestView {
     /// connect unless another screen waits for the same one.
     connect_task: Task<()>,
     /// The project and environment of the last send.
-    sent_in: (Option<String>, Option<String>),
+    pub(super) sent_in: (Option<String>, Option<String>),
     save_task: Task<()>,
     tick: Task<()>,
     _watch: Vec<Subscription>,
@@ -545,7 +545,8 @@ impl RequestView {
         }
         let existing = self.query.read(cx).rows.len();
         let mut settled = url.clone();
-        let text = match query::split(&url, existing) {
+        let split = query::split(&url, existing, &|name| self.plain_variable(name, cx));
+        let text = match split {
             QuerySplit::None => None,
             QuerySplit::Moved { url, rows } => {
                 let count = rows.len().to_string();
@@ -570,10 +571,19 @@ impl RequestView {
                 "The query stays in the URL: “{part}” is not valid.",
                 &[("part", &format::shortened(&part))],
             )),
-            QuerySplit::Kept(Kept::Full) => Some(t(
-                "requests.query.keptFull",
-                "The query stays in the URL: Params holds 100 rows at most.",
+            QuerySplit::Kept(Kept::Encoded { name }) => Some(tf(
+                "requests.query.keptEncoded",
+                "The query stays in the URL: Params would encode the “%”, “&”, “+” or “#” in the value of {name}.",
+                &[("name", &name)],
             )),
+            QuerySplit::Kept(Kept::Full) => {
+                // Tried again at the next send or save: rows may be gone by then.
+                settled = self.settled_url.clone();
+                Some(t(
+                    "requests.query.keptFull",
+                    "The query stays in the URL: Params holds 100 rows at most.",
+                ))
+            }
         };
         self.settled_url = settled;
         self.query_note = text.map(|text| (text, self.draft(cx)));
@@ -588,7 +598,7 @@ impl RequestView {
     pub fn preview(&self, cx: &App) -> Preview {
         let mut draft = self.draft(cx);
         if draft.url != self.settled_url.trim() {
-            draft = query::moved(draft);
+            draft = query::moved(draft, &|name| self.plain_variable(name, cx));
         }
         let env = self.environment(cx).map(|(id, _)| id);
         match AppModel::global(cx).read(cx).config.as_ref() {
@@ -645,6 +655,10 @@ impl RequestView {
     }
 
     /// `template` with its plain variables resolved under the active environment.
+    fn plain_variable(&self, name: &str, cx: &App) -> Option<String> {
+        self.plain_text(&format!("${{{name}}}"), cx)
+    }
+
     fn plain_text(&self, template: &str, cx: &App) -> Option<String> {
         let config = AppModel::global(cx).read(cx).config.as_ref()?;
         let env = self.environment(cx).map(|(id, _)| id);
@@ -672,7 +686,10 @@ impl RequestView {
                 && self
                     .plain_text(&row.name, cx)
                     .is_some_and(|n| vars::replaces_api_key(place, &n, &name))
-        });
+        }) || (place == ApiKeyPlace::Query
+            && self
+                .plain_text(&self.url.read(cx).value(), cx)
+                .is_some_and(|url| query::has_parameter(&url, &name)));
         Some(if replaced {
             ApiKeyNote::Replaced(name)
         } else {

@@ -297,6 +297,7 @@
     "moved": "{count, plural, other {已将 # 个参数}}移到“参数”。",
     "keptNoValue": "查询保留在 URL 中：“{part}”没有“=”。",
     "keptInvalid": "查询保留在 URL 中：“{part}”无效。",
-    "keptFull": "查询保留在 URL 中：参数最多 100 行。"
+    "keptFull": "查询保留在 URL 中：参数最多 100 行。",
+    "keptEncoded": "查询保留在 URL 中：参数会对 {name} 的值中的“%”、“&”、“+”或“#”进行编码。"
   }
 }

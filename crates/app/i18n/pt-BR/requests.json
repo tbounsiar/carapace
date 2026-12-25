@@ -297,6 +297,7 @@
     "moved": "{count, plural, one {# parâmetro movido} other {# parâmetros movidos}} para Parâmetros.",
     "keptNoValue": "A consulta fica na URL: “{part}” não tem “=”.",
     "keptInvalid": "A consulta fica na URL: “{part}” não é válido.",
-    "keptFull": "A consulta fica na URL: Parâmetros comporta no máximo 100 linhas."
+    "keptFull": "A consulta fica na URL: Parâmetros comporta no máximo 100 linhas.",
+    "keptEncoded": "A consulta fica na URL: Parâmetros codificaria “%”, “&”, “+” ou “#” no valor de {name}."
   }
 }

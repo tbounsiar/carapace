@@ -11,8 +11,17 @@ use super::redact::MASK;
 /// masked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Kept {
-    NoValue { part: String },
-    Invalid { part: String },
+    NoValue {
+        part: String,
+    },
+    Invalid {
+        part: String,
+    },
+    /// The plain variable `name` holds characters that mean something in a URL and that Params
+    /// would encode.
+    Encoded {
+        name: String,
+    },
     Full,
 }
 
@@ -78,8 +87,30 @@ fn shown(part: &str) -> String {
     }
 }
 
-/// Splits the query off `url`, a template. `existing` is how many rows Params already holds.
-pub fn split(url: &str, existing: usize) -> QuerySplit {
+/// A plain variable of `part` whose value is not the same thing in a URL and in a row.
+fn encoded_by_params(part: &str, plain: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    parse_capped(part, usize::MAX)
+        .ok()?
+        .into_iter()
+        .find_map(|segment| match segment {
+            Segment::Reference(name) => plain(name)?
+                .contains(['%', '&', '+', '#'])
+                .then(|| name.to_owned()),
+            Segment::Literal(_) => None,
+        })
+}
+
+/// Whether the query of `url`, resolved, has a parameter called `name`.
+pub fn has_parameter(url: &str, name: &str) -> bool {
+    let head = url.split('#').next().unwrap_or(url);
+    head.split_once('?').is_some_and(|(_, query)| {
+        url::form_urlencoded::parse(query.as_bytes()).any(|(n, _)| n == name)
+    })
+}
+
+/// Splits the query off `url`, a template. `existing` is how many rows Params already holds,
+/// `plain` gives the value of a plain variable.
+pub fn split(url: &str, existing: usize, plain: &dyn Fn(&str) -> Option<String>) -> QuerySplit {
     let (head, fragment) = match url.find('#') {
         Some(i) => url.split_at(i),
         None => (url, ""),
@@ -107,6 +138,9 @@ pub fn split(url: &str, existing: usize) -> QuerySplit {
             }),
             _ => return QuerySplit::Kept(Kept::Invalid { part: shown(part) }),
         }
+        if let Some(name) = encoded_by_params(part, plain) {
+            return QuerySplit::Kept(Kept::Encoded { name });
+        }
     }
     if existing + rows.len() > MAX_ROWS {
         return QuerySplit::Kept(Kept::Full);
@@ -118,8 +152,11 @@ pub fn split(url: &str, existing: usize) -> QuerySplit {
 }
 
 /// `draft` as it will be once its query has moved; unchanged when the query stays.
-pub fn moved(mut draft: RequestDefinition) -> RequestDefinition {
-    if let QuerySplit::Moved { url, rows } = split(&draft.url, draft.query.len()) {
+pub fn moved(
+    mut draft: RequestDefinition,
+    plain: &dyn Fn(&str) -> Option<String>,
+) -> RequestDefinition {
+    if let QuerySplit::Moved { url, rows } = split(&draft.url, draft.query.len(), plain) {
         draft.url = url;
         draft.query.extend(rows);
     }
@@ -129,6 +166,10 @@ pub fn moved(mut draft: RequestDefinition) -> RequestDefinition {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn split(url: &str, existing: usize) -> QuerySplit {
+        super::split(url, existing, &|_| None)
+    }
 
     fn rows(url: &str) -> (String, Vec<(String, String)>) {
         match split(url, 0) {
@@ -212,6 +253,33 @@ mod tests {
             };
             assert!(shown.ends_with("=••••••"), "{shown}");
         }
+    }
+
+    #[test]
+    fn a_variable_that_params_would_encode_keeps_the_query_in_the_url() {
+        for (value, stays) in [
+            ("a%20b", true),
+            ("1&ids=2", true),
+            ("a+b", true),
+            ("x#y", true),
+            ("a b=c/d:é", false),
+        ] {
+            let plain = |name: &str| (name == "v").then(|| value.to_owned());
+            let got = super::split("https://h/?a=1&q=${v}", 0, &plain);
+            let kept = got == QuerySplit::Kept(Kept::Encoded { name: "v".into() });
+            assert_eq!(kept, stays, "{value}: {got:?}");
+        }
+    }
+
+    #[test]
+    fn a_parameter_of_the_url_is_found_by_its_decoded_name() {
+        assert!(has_parameter(
+            "https://h/?a=1&api%5Fkey=x&debug#f",
+            "api_key"
+        ));
+        assert!(has_parameter("https://h/?debug", "debug"));
+        assert!(!has_parameter("https://h/?a=api_key#?api_key=1", "api_key"));
+        assert!(!has_parameter("https://h/api_key", "api_key"));
     }
 
     #[test]

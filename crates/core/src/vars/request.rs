@@ -458,6 +458,10 @@ pub fn resolve_request(
                 if rows
                     .iter()
                     .any(|h| replaces_api_key(*place, &h.name, &name))
+                    || (*place == ApiKeyPlace::Query
+                        && url
+                            .as_deref()
+                            .is_some_and(|u| crate::http::query::has_parameter(u, &name)))
                 {
                     return Some(ResolvedRequestAuth::None);
                 }

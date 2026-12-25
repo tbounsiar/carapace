@@ -27,6 +27,7 @@ use super::validate;
 use crate::backend::BackendExt;
 use crate::i18n::{error_text, t, tf};
 use crate::model::AppModel;
+use crate::shell::workspace::Workspace;
 
 struct Row {
     id: usize,
@@ -157,7 +158,12 @@ impl VariablesEditor {
     /// such row yet. Unsaved edits stay as they are.
     pub fn focus_value(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
         self.wanted = Some(name);
-        if self.loading || self.focus_wanted(window, cx) || self.saving || self.is_dirty(cx) {
+        if self.loading || self.focus_wanted(window, cx) {
+            return;
+        }
+        if self.saving || self.is_dirty(cx) {
+            self.wanted = None;
+            Workspace::global(cx).update(cx, |w, cx| w.focus_page(cx));
             return;
         }
         self.load(window, cx);

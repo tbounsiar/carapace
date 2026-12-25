@@ -297,6 +297,7 @@
     "moved": "{count, plural, one {# parámetro movido} other {# parámetros movidos}} a Parámetros.",
     "keptNoValue": "La consulta se queda en la URL: “{part}” no tiene “=”.",
     "keptInvalid": "La consulta se queda en la URL: “{part}” no es válido.",
-    "keptFull": "La consulta se queda en la URL: Parámetros admite 100 filas como máximo."
+    "keptFull": "La consulta se queda en la URL: Parámetros admite 100 filas como máximo.",
+    "keptEncoded": "La consulta se queda en la URL: Parámetros codificaría «%», «&», «+» o «#» en el valor de {name}."
   }
 }
