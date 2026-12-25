@@ -21,6 +21,7 @@ use gpui_kit::{
 };
 
 use super::format;
+use super::history::{self, HistoryView};
 use super::kv::KvRows;
 use crate::backend::BackendExt as _;
 use crate::i18n::{error_text, t, tf};
@@ -178,6 +179,12 @@ pub struct RequestView {
     pub(super) save_error: Option<SharedString>,
     pub(super) saved_once: bool,
     pub(super) focus: FocusHandle,
+    /// The history, shown in place of the response.
+    pub(super) history: Option<Entity<HistoryView>>,
+    pub(super) history_button: FocusHandle,
+    /// Why the last send is not in the history.
+    pub(super) not_recorded: Option<SharedString>,
+    restored: Option<Restored>,
     /// The model has listed this request at least once.
     listed: bool,
     send_task: Task<()>,
@@ -205,6 +212,89 @@ fn text_input(
     })
 }
 
+/// A definition as the values of the tab's inputs. Kinds not in use hold their first values.
+struct Fields {
+    body_kind: BodyKind,
+    text: String,
+    content_type: String,
+    form: Vec<Row>,
+    parts: Vec<Row>,
+    auth_kind: AuthKind,
+    username: String,
+    password: String,
+    token: String,
+    api_key_place: ApiKeyPlace,
+    api_key_name: String,
+    api_key_value: String,
+}
+
+impl Fields {
+    fn of(d: &RequestDefinition) -> Self {
+        let mut f = Self {
+            body_kind: BodyKind::None,
+            text: String::new(),
+            content_type: "text/plain".into(),
+            form: Vec::new(),
+            parts: Vec::new(),
+            auth_kind: AuthKind::None,
+            username: String::new(),
+            password: String::new(),
+            token: String::new(),
+            api_key_place: ApiKeyPlace::Header,
+            api_key_name: default_key_name(ApiKeyPlace::Header).into(),
+            api_key_value: String::new(),
+        };
+        match &d.body {
+            RequestBody::None => {}
+            RequestBody::Raw { text, content_type } => {
+                f.body_kind = BodyKind::Raw;
+                f.text = text.clone();
+                f.content_type = content_type.clone();
+            }
+            RequestBody::Json { text } => {
+                f.body_kind = BodyKind::Json;
+                f.text = text.clone();
+            }
+            RequestBody::Form { fields } => {
+                f.body_kind = BodyKind::Form;
+                f.form = fields.clone();
+            }
+            RequestBody::Multipart { parts } => {
+                f.body_kind = BodyKind::Multipart;
+                f.parts = parts_as_rows(parts);
+            }
+        }
+        match &d.auth {
+            RequestAuth::None => {}
+            RequestAuth::Basic { username, password } => {
+                f.auth_kind = AuthKind::Basic;
+                f.username = username.clone();
+                f.password = password.clone().unwrap_or_default();
+            }
+            RequestAuth::Bearer { token } => {
+                f.auth_kind = AuthKind::Bearer;
+                f.token = token.clone().unwrap_or_default();
+            }
+            RequestAuth::ApiKey { place, name, value } => {
+                f.auth_kind = AuthKind::ApiKey;
+                f.api_key_place = *place;
+                f.api_key_name = name.clone();
+                f.api_key_value = value.clone().unwrap_or_default();
+            }
+        }
+        f
+    }
+}
+
+/// A request put back in the editor from its history, until the next edit, send or save.
+pub(super) struct Restored {
+    at: i64,
+    /// The environment it was sent in.
+    environment: Option<(String, String)>,
+    definition: RequestDefinition,
+    previous: RequestDefinition,
+}
+
 fn parts_as_rows(parts: &[Part]) -> Vec<Row> {
     parts
         .iter()
@@ -225,67 +315,22 @@ impl RequestView {
         url.update(cx, |input, cx| input.focus(window, cx));
         let query = cx.new(|cx| KvRows::new(&d.query, "name", window, cx));
         let headers = cx.new(|cx| KvRows::new(&d.headers, "Header-Name", window, cx));
-        let (body_kind, text, content_type, fields, parts) = match &d.body {
-            RequestBody::None => (BodyKind::None, "", "text/plain", vec![], vec![]),
-            RequestBody::Raw { text, content_type } => (
-                BodyKind::Raw,
-                text.as_str(),
-                content_type.as_str(),
-                vec![],
-                vec![],
-            ),
-            RequestBody::Json { text } => {
-                (BodyKind::Json, text.as_str(), "text/plain", vec![], vec![])
-            }
-            RequestBody::Form { fields } => {
-                (BodyKind::Form, "", "text/plain", fields.clone(), vec![])
-            }
-            RequestBody::Multipart { parts } => (
-                BodyKind::Multipart,
-                "",
-                "text/plain",
-                vec![],
-                parts_as_rows(parts),
-            ),
-        };
-        let text = text.to_owned();
+        let f = Fields::of(&d);
+        let text = f.text;
         let body_text = cx.new(|cx| {
             EditorState::new(window, cx)
                 .language("json")
                 .line_number(true)
                 .default_value(text)
         });
-        let content_type = text_input(content_type, "text/plain", window, cx);
-        let form = cx.new(|cx| KvRows::new(&fields, "name", window, cx));
-        let parts = cx.new(|cx| KvRows::new(&parts, "name", window, cx));
-        let (auth_kind, username, password, token) = match &d.auth {
-            RequestAuth::None => (AuthKind::None, "", "", ""),
-            RequestAuth::Basic { username, password } => (
-                AuthKind::Basic,
-                username.as_str(),
-                password.as_deref().unwrap_or(""),
-                "",
-            ),
-            RequestAuth::Bearer { token } => {
-                (AuthKind::Bearer, "", "", token.as_deref().unwrap_or(""))
-            }
-            RequestAuth::ApiKey { .. } => (AuthKind::ApiKey, "", "", ""),
-        };
-        let (api_key_place, api_key_name, api_key_value) = match &d.auth {
-            RequestAuth::ApiKey { place, name, value } => {
-                (*place, name.as_str(), value.as_deref().unwrap_or(""))
-            }
-            _ => (
-                ApiKeyPlace::Header,
-                default_key_name(ApiKeyPlace::Header),
-                "",
-            ),
-        };
-        let username = text_input(username, "", window, cx);
-        let password = text_input(password, "${password}", window, cx);
-        let token = text_input(token, "${token}", window, cx);
-        let api_key_name = text_input(api_key_name, "", window, cx);
-        let api_key_value = text_input(api_key_value, "${api_key}", window, cx);
+        let content_type = text_input(&f.content_type, "text/plain", window, cx);
+        let form = cx.new(|cx| KvRows::new(&f.form, "name", window, cx));
+        let parts = cx.new(|cx| KvRows::new(&f.parts, "name", window, cx));
+        let username = text_input(&f.username, "", window, cx);
+        let password = text_input(&f.password, "${password}", window, cx);
+        let token = text_input(&f.token, "${token}", window, cx);
+        let api_key_name = text_input(&f.api_key_name, "", window, cx);
+        let api_key_value = text_input(&f.api_key_value, "${api_key}", window, cx);
         let timeout = text_input(&d.settings.timeout_secs.to_string(), "30", window, cx);
         let response_body = cx.new(|cx| {
             EditorState::new(window, cx)
@@ -340,6 +385,14 @@ impl RequestView {
         for rows in [&query, &headers, &form, &parts] {
             watch.push(cx.observe(rows, |_, _, cx| cx.notify()));
         }
+        watch.push(cx.observe_self(|this: &mut Self, cx| {
+            if let Some(restored) = &this.restored
+                && restored.definition != this.draft(cx)
+            {
+                this.restored = None;
+                cx.notify();
+            }
+        }));
         watch.push(
             cx.observe(&AppModel::global(cx), |this: &mut Self, model, cx| {
                 // Deleted with its collection or project: the tab goes too. Only once the model
@@ -379,16 +432,16 @@ impl RequestView {
             url,
             query,
             headers,
-            body_kind,
+            body_kind: f.body_kind,
             body_text,
             content_type,
             form,
             parts,
-            auth_kind,
+            auth_kind: f.auth_kind,
             username,
             password,
             token,
-            api_key_place,
+            api_key_place: f.api_key_place,
             api_key_name,
             api_key_value,
             follow_redirects: d.settings.follow_redirects,
@@ -407,6 +460,10 @@ impl RequestView {
             save_error: None,
             saved_once: false,
             focus: cx.focus_handle(),
+            history: None,
+            history_button: cx.focus_handle(),
+            not_recorded: None,
+            restored: None,
             listed,
             send_task: Task::ready(()),
             connect_task: Task::ready(()),
@@ -618,6 +675,172 @@ impl RequestView {
         self.url.update(cx, |input, cx| input.focus(window, cx));
     }
 
+    pub fn open_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let request = cx.entity();
+        self.history =
+            Some(cx.new(|cx| HistoryView::new(&request, self.request_id.clone(), window, cx)));
+        cx.notify();
+    }
+
+    /// Back to the current response, on the History button.
+    pub(super) fn close_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.history = None;
+        self.history_button.focus(window, cx);
+        cx.notify();
+    }
+
+    /// The history gives way to a send. The focus stays in the tab, so its keys still work.
+    fn leave_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(history) = self.history.take()
+            && history
+                .read(cx)
+                .focus_handle(cx)
+                .contains_focused(window, cx)
+        {
+            self.focus.focus(window, cx);
+        }
+    }
+
+    /// Puts a request of the history in the editor, unsaved. Asks first when that would lose
+    /// changes.
+    pub(super) fn restore(
+        &mut self,
+        definition: RequestDefinition,
+        at: i64,
+        environment: Option<(String, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.dirty(cx) {
+            self.put_back(definition, at, environment, window, cx);
+            return;
+        }
+        let this = cx.entity().downgrade();
+        history::confirm(
+            t(
+                "history.restoreConfirm.title",
+                "Replace your unsaved changes?",
+            ),
+            tf(
+                "history.restoreConfirm.text",
+                "{name} has changes you did not save. Restoring the request of {time} replaces them in the editor.",
+                &[("name", &self.name(cx)), ("time", &history::when(at))],
+            ),
+            t("history.restoreConfirm.yes", "Replace"),
+            move |window, cx| {
+                let (definition, environment) = (definition.clone(), environment.clone());
+                let _ = this.update(cx, |this, cx| {
+                    this.put_back(definition, at, environment, window, cx)
+                });
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn put_back(
+        &mut self,
+        definition: RequestDefinition,
+        at: i64,
+        environment: Option<(String, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let previous = self.draft(cx);
+        self.load(&definition, window, cx);
+        self.restored = Some(Restored {
+            at,
+            environment,
+            // As the inputs give it back, to tell the next edit.
+            definition: self.draft(cx),
+            previous,
+        });
+        self.focus_url(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn undo_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(restored) = self.restored.take() else {
+            return;
+        };
+        self.load(&restored.previous, window, cx);
+        self.focus_url(window, cx);
+        cx.notify();
+    }
+
+    /// What was restored, and what a send now does differently.
+    pub(super) fn restored_note(&self, cx: &App) -> Option<SharedString> {
+        let restored = self.restored.as_ref()?;
+        let mut text = tf(
+            "history.restored",
+            "Request of {time} restored, not saved.",
+            &[("time", &history::when(restored.at))],
+        )
+        .to_string();
+        let more = match (&restored.environment, self.environment(cx)) {
+            (Some((id, _)), Some((now, _))) if *id == now => None,
+            (None, None) => None,
+            (Some((_, from)), Some((_, to))) => Some(tf(
+                "history.restoredEnv",
+                "It was sent in {from}; Send now uses {to}.",
+                &[("from", from), ("to", &to)],
+            )),
+            (Some((_, from)), None) => Some(tf(
+                "history.restoredNoEnv",
+                "It was sent in {from}; no environment is active now.",
+                &[("from", from)],
+            )),
+            (None, Some((_, to))) => Some(tf(
+                "history.restoredFromNone",
+                "It was sent without an environment; Send now uses {to}.",
+                &[("to", &to)],
+            )),
+        };
+        if let Some(more) = more {
+            text.push(' ');
+            text.push_str(&more);
+        }
+        Some(text.into())
+    }
+
+    /// Shows `d` in the inputs. The saved request stays as it is.
+    fn load(&mut self, d: &RequestDefinition, window: &mut Window, cx: &mut Context<Self>) {
+        let f = Fields::of(d);
+        for (input, value) in [
+            (&self.url, d.url.clone()),
+            (&self.content_type, f.content_type),
+            (&self.username, f.username),
+            (&self.password, f.password),
+            (&self.token, f.token),
+            (&self.api_key_name, f.api_key_name),
+            (&self.api_key_value, f.api_key_value),
+            (&self.timeout, d.settings.timeout_secs.to_string()),
+        ] {
+            input.update(cx, |input, cx| input.set_value(value, window, cx));
+        }
+        for (rows, values) in [
+            (&self.query, &d.query),
+            (&self.headers, &d.headers),
+            (&self.form, &f.form),
+            (&self.parts, &f.parts),
+        ] {
+            rows.update(cx, |rows, cx| rows.set(values, window, cx));
+        }
+        self.body_text
+            .update(cx, |editor, cx| editor.set_value(f.text, window, cx));
+        self.method = d.method;
+        self.body_kind = f.body_kind;
+        self.auth_kind = f.auth_kind;
+        self.api_key_place = f.api_key_place;
+        self.follow_redirects = d.settings.follow_redirects;
+        self.via_host_id = d.via_host_id.clone();
+        self.settled_url = d.url.clone();
+        self.query_note = None;
+        self.save_error = None;
+        self.format_failed = None;
+        self.body_format_task = Task::ready(());
+    }
+
     pub fn set_method(&mut self, method: HttpMethod, cx: &mut Context<Self>) {
         self.method = method;
         cx.notify();
@@ -826,6 +1049,9 @@ impl RequestView {
             return;
         }
         self.settle_query(window, cx);
+        self.restored = None;
+        self.not_recorded = None;
+        self.leave_history(window, cx);
         let draft = self.draft(cx);
         let environment = self.environment(cx).map(|(id, _)| id);
         self.sent_in = (self.project_id.clone(), environment.clone());
@@ -914,12 +1140,15 @@ impl RequestView {
             started: Instant::now(),
         };
         self.send_task = cx.spawn_in(window, async move |this, cx| {
-            let result = match running.await {
-                Some(sending) => sending.result,
-                None => Err(CommandError::new(
-                    "unknown",
-                    "the send stopped before it finished",
-                )),
+            let (result, recording) = match running.await {
+                Some(sending) => (sending.result, sending.recording),
+                None => (
+                    Err(CommandError::new(
+                        "unknown",
+                        "the send stopped before it finished",
+                    )),
+                    None,
+                ),
             };
             let _ = this.update_in(cx, |this, window, cx| {
                 this.phase = match result {
@@ -931,6 +1160,16 @@ impl RequestView {
                 this.show_body(window, cx);
                 cx.notify();
             });
+            let Some(recording) = recording else { return };
+            if let Ok(recorded) = recording.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.not_recorded = recorded.err().and_then(history::not_recorded);
+                    if let Some(history) = &this.history {
+                        history.update(cx, |history, cx| history.reload(cx));
+                    }
+                    cx.notify();
+                });
+            }
         });
         self.tick = cx.spawn(async move |this, cx| {
             loop {
@@ -1036,6 +1275,7 @@ impl RequestView {
             return Task::ready(false);
         }
         self.settle_query(window, cx);
+        self.restored = None;
         let draft = self.draft(cx);
         let store = cx.backend().store.clone();
         let id = self.request_id.clone();

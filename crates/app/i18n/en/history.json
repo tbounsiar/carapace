@@ -1,0 +1,98 @@
+{
+  "button": "History",
+  "title": "History · {count, plural, one {# entry} other {# entries}}",
+  "backToResponse": "Response",
+  "backToList": "History",
+  "clear": "Clear…",
+  "loading": "Loading history…",
+  "empty": {
+    "title": "No history yet",
+    "text": "Each send of this request is listed here."
+  },
+  "off": {
+    "title": "History is off",
+    "text": "Sends are not recorded.",
+    "note": "History is off. New sends are not recorded."
+  },
+  "openSettings": "Open Settings",
+  "failed": "Failed",
+  "cancelled": "Cancelled",
+  "in": "in {env}",
+  "production": "Production",
+  "unreadable": "Unreadable entry",
+  "sentAt": "Sent {time}",
+  "sentAtIn": "Sent {time} in {env}",
+  "restore": "Restore request",
+  "restoreSame": "The editor already has this request",
+  "restored": "Request of {time} restored, not saved.",
+  "restoredEnv": "It was sent in {from}; Send now uses {to}.",
+  "restoredNoEnv": "It was sent in {from}; no environment is active now.",
+  "restoredFromNone": "It was sent without an environment; Send now uses {to}.",
+  "restoreConfirm": {
+    "title": "Replace your unsaved changes?",
+    "text": "{name} has changes you did not save. Restoring the request of {time} replaces them in the editor.",
+    "yes": "Replace"
+  },
+  "delete": "Delete entry",
+  "deleteConfirm": {
+    "title": "Delete this entry?",
+    "text": "The entry of {time} will be deleted. This cannot be undone."
+  },
+  "clearConfirm": {
+    "title": "Clear the history of {name}?",
+    "text": "{count, plural, one {# entry} other {# entries}} will be deleted. The request itself is kept. This cannot be undone.",
+    "yes": "Clear"
+  },
+  "clearAllConfirm": {
+    "title": "Clear all request history?",
+    "text": "{count, plural, one {# entry} other {# entries}} of all requests will be deleted. The requests are kept. This cannot be undone."
+  },
+  "body": {
+    "off": {
+      "title": "Response body not stored",
+      "text": "Response bodies can hold tokens or personal data. Carapace keeps them only if you turn it on in Settings."
+    },
+    "binary": "This response was not text ({type}, {size}). Only text is stored.",
+    "cut": "Only the first {shown} of {total} was stored.",
+    "redacted": "The server sent back the value of {names}. It is stored as ••••••."
+  },
+  "headers": {
+    "masked": "Sensitive values, such as cookies, are not stored."
+  },
+  "error": {
+    "busy": {
+      "title": "History is in use",
+      "text": "Another Carapace window is using it. Close it, then retry."
+    },
+    "locked": {
+      "title": "History is locked",
+      "text": "The system keychain that holds its key is not available. Unlock it, then retry."
+    },
+    "unreadable": {
+      "title": "History cannot be read"
+    },
+    "noKey": "Its key is no longer in the system keychain, or this folder comes from another computer.",
+    "damaged": "The file history.db is damaged. Your requests are not affected.",
+    "disk": "The file history.db could not be read or written.",
+    "newer": {
+      "title": "History was written by a newer version",
+      "text": "Update Carapace to read it."
+    },
+    "startNew": "Start a new history…"
+  },
+  "startNewConfirm": {
+    "title": "Start a new history?",
+    "text": "The current history file will be deleted. Your requests are kept. This cannot be undone.",
+    "yes": "Delete and start new"
+  },
+  "notRecorded": "Not added to history: {reason}",
+  "reason": {
+    "busy": "another Carapace window is using it",
+    "locked": "the system keychain is not available",
+    "unreadable": "the history file cannot be read",
+    "disk": "the file could not be written"
+  },
+  "deleteFailed": "Entry not deleted",
+  "clearFailed": "History not cleared",
+  "deletedWith": "{count, plural, one {Its # history entry is deleted too.} other {Its # history entries are deleted too.}}"
+}

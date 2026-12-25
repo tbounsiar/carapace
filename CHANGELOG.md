@@ -15,6 +15,7 @@
 
 - HTTP requests: **API key** authentication, sent in a header or a query parameter from a secret variable. Files that hold an API key (`data.json` and exports, now format version 4) are refused by older versions of Carapace. See [HTTP requests](docs/http-requests.md#secrets-in-requests).
 - HTTP requests: a query typed in the URL moves to **Params** when you leave the field, send or save. When it cannot, a line says why.
+- HTTP requests: **History** lists the past sends of a request, with what was sent and the response headers, and can put an old request back in the editor. Entries are encrypted with a key kept in the system keychain. Response bodies are kept only if you turn them on in Settings, where the history can also be turned off or cleared. Up to 50 entries per request. See [HTTP requests](docs/http-requests.md#history).
 - HTTP requests: **Secret not set** and **Missing variables** have a button that opens the variables to fill in, with the focus on the secret's value.
 
 ### Changes

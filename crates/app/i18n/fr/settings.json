@@ -101,5 +101,17 @@
   "terminal": {
     "title": "Terminal"
   },
-  "closeHint": "Fermer (Échap)"
+  "closeHint": "Fermer (Échap)",
+  "history": {
+    "group": "Requêtes HTTP",
+    "title": "Historique des requêtes",
+    "note": "Conservé sur cet ordinateur, chiffré avec une clé du trousseau du système. Jusqu’à {max} entrées par requête. Changer ce réglage ne supprime pas ce qui est déjà conservé.",
+    "off": "Désactivé",
+    "noBodies": "Sans les corps de réponse",
+    "bodies": "Avec les corps de réponse",
+    "bodiesNote": "Les corps de réponse peuvent contenir des jetons ou des données personnelles que Carapace ne reconnaît pas. Les premiers {size} de chaque corps texte sont conservés.",
+    "usage": "{count, plural, one {# entrée} other {# entrées}}, {size}",
+    "usageNone": "Aucune entrée",
+    "clearAll": "Vider tout l’historique…"
+  }
 }

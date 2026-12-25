@@ -62,6 +62,7 @@ pub fn page(_: &mut Window, cx: &mut App) -> impl IntoElement {
                     colors(cx),
                     keys(),
                     terminal(),
+                    crate::http::history::settings_group(cx),
                     crate::analytics::settings_group(),
                     data(),
                     crate::updates::settings_group(),

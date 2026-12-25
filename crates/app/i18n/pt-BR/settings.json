@@ -101,5 +101,17 @@
   "terminal": {
     "title": "Terminal"
   },
-  "closeHint": "Fechar (Esc)"
+  "closeHint": "Fechar (Esc)",
+  "history": {
+    "group": "Requisições HTTP",
+    "title": "Histórico de requisições",
+    "note": "Mantido neste computador, criptografado com uma chave no chaveiro do sistema. Até {max} entradas por requisição. Mudar isto não remove o que já está armazenado.",
+    "off": "Desativado",
+    "noBodies": "Sem corpos de resposta",
+    "bodies": "Com corpos de resposta",
+    "bodiesNote": "Corpos de resposta podem conter tokens ou dados pessoais que o Carapace não reconhece. Os primeiros {size} de cada corpo de texto são armazenados.",
+    "usage": "{count, plural, one {# entrada} other {# entradas}}, {size}",
+    "usageNone": "Nenhuma entrada",
+    "clearAll": "Limpar todo o histórico…"
+  }
 }

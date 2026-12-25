@@ -5,6 +5,7 @@ Carapace is a developer toolbox (an SSH and SFTP client, saved HTTP requests): i
 ## Your data stays local
 
 - Hosts, projects, collections, variables and key paths are stored in `data.json`, and app settings (including your usage data choices) in `settings.toml`, under `~/.carapace` (or `$CARAPACE_HOME`).
+- The history of your HTTP requests is stored in `history.db`, in the same folder, encrypted with a key kept in your operating system's keychain. Response bodies are kept only if you turn them on. You can turn the history off and clear it in Settings.
 - Passwords, passphrases and secret variable values are stored in your operating system's keychain.
 - Accepted host keys are stored in `~/.carapace/known_hosts`.
 - Carapace has no account and no server of its own. Your SSH connections and HTTP requests go directly from your machine to your servers.
