@@ -385,6 +385,15 @@ fn the_requests_are_known_only_from_a_data_file() {
     assert!(store.request_ids().is_err());
 }
 
+#[cfg(unix)]
+#[test]
+fn a_data_file_whose_target_is_away_does_not_mean_no_requests() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::config::ConfigStore::new(dir.path().to_path_buf());
+    std::os::unix::fs::symlink(dir.path().join("unmounted"), dir.path().join("data.json")).unwrap();
+    assert_eq!(store.request_ids().unwrap(), None);
+}
+
 #[test]
 fn orphans_go_only_when_the_requests_are_known() {
     let w = world();

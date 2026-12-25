@@ -291,29 +291,63 @@ fn is_sensitive(name: &str) -> bool {
     if is_sensitive_name(name) {
         return true;
     }
-    let flat: String = name
-        .chars()
-        .filter(char::is_ascii_alphanumeric)
-        .map(|c| c.to_ascii_lowercase())
-        .collect();
+    let flat = |text: &str| -> String {
+        text.chars()
+            .filter(char::is_ascii_alphanumeric)
+            .map(|c| c.to_ascii_lowercase())
+            .collect()
+    };
     // "tokens" counts them (`X-RateLimit-Remaining-Tokens`).
-    let counted = flat.replace("tokens", "");
-    counted.contains("token") || flat.contains("secret") || ONE_TIME.contains(&flat.as_str())
+    let token = name
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .map(flat)
+        .any(|word| {
+            word.strip_suffix("tokens")
+                .unwrap_or(&word)
+                .contains("token")
+        });
+    let name = flat(name);
+    token || name.contains("secret") || ONE_TIME.contains(&name.as_str())
 }
 
 fn decoded(text: &str) -> String {
-    url::form_urlencoded::parse(text.replace(['&', '='], " ").as_bytes())
+    let one_name = text.replace('&', "%26").replace('=', "%3D");
+    url::form_urlencoded::parse(one_name.as_bytes())
         .map(|(n, _)| n.into_owned())
         .collect()
 }
 
-/// An address in the value of a parameter (`next=https%3A%2F%2F…`) holds parameters of its own.
+/// A value (`next=https%3A%2F%2F…`) may hold an address or parameters of its own, encoded more
+/// than once. Past the last level looked at, what is still encoded counts as sensitive.
 fn holds_sensitive(value: &str) -> bool {
-    if !value.contains('%') {
-        return false;
+    const LEVELS: usize = 5;
+    let mut value = value.to_owned();
+    for _ in 0..LEVELS {
+        if names_sensitive(&value) || mask_userinfo(&value) != value {
+            return true;
+        }
+        let next = decoded(&value);
+        if next == value {
+            return false;
+        }
+        value = next;
     }
-    let value = decoded(value);
-    mask_parameters(&value) != value
+    value.contains('%')
+}
+
+/// Whether `text` has a `name=value` with a sensitive name, wherever it stands.
+fn names_sensitive(text: &str) -> bool {
+    const BOUNDS: [char; 11] = ['=', '?', '#', '&', ';', ',', '/', '"', '\'', '<', '>'];
+    let mut pieces = text.split_inclusive(BOUNDS).peekable();
+    while let Some(piece) = pieces.next() {
+        if let Some(name) = piece.strip_suffix('=')
+            && pieces.peek().is_some_and(|v| !v.starts_with(BOUNDS))
+            && is_sensitive(name)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// `text`, a URL or a header value that may hold some, with the values of sensitive query and
@@ -346,14 +380,15 @@ pub(super) fn mask_parameters(text: &str) -> String {
                     out.push_str(value);
                 }
             }
+            _ if piece.contains('%') && holds_sensitive(piece) => out.push_str(MASK),
             _ => out.push_str(piece),
         }
         let Some(separator) = after.chars().next() else {
             break;
         };
         in_parameters = match separator {
-            '?' | '#' => true,
-            '&' | ';' => in_parameters,
+            '?' | '#' | ';' => true,
+            '&' => in_parameters,
             _ => false,
         };
         out.push(separator);
@@ -437,6 +472,17 @@ mod tests {
                 "/login?next=https%3A%2F%2Fh%2Fcb%3Fpage%3D2",
                 "/login?next=https%3A%2F%2Fh%2Fcb%3Fpage%3D2",
             ),
+            (
+                "https://h/app;jsessionid=1A2B",
+                "https://h/app;jsessionid=••••••",
+            ),
+            ("/login?next=/cb%3Ftoken=abc&x=1", "/login?next=••••••&x=1"),
+            ("/cb?state=token%3Dabc%26x%3D1", "/cb?state=••••••"),
+            ("/cb?state=x%3D1%26code%3Dabc", "/cb?state=••••••"),
+            ("/cb?token%253Dabc", "/cb?••••••"),
+            ("/cb?token_string=abc", "/cb?token_string=••••••"),
+            ("/a?q=100%&sum=a%3Db", "/a?q=100%&sum=a%3Db"),
+            ("/a?data=dG9rZW4%3D%3D", "/a?data=dG9rZW4%3D%3D"),
             ("text/html; charset=utf-8", "text/html; charset=utf-8"),
             ("https://h/é?é=1", "https://h/é?é=1"),
         ] {
@@ -445,11 +491,30 @@ mod tests {
     }
 
     #[test]
+    fn a_value_encoded_many_times_is_masked_without_going_deeper() {
+        let deep = format!("/cb?{}%{}3Dabc", "a=".repeat(50_000), "25".repeat(50_000));
+        assert_eq!(mask_parameters(&deep), "/cb?a=••••••");
+        let flat = format!("/cb?x={}", "a%3D".repeat(50_000));
+        assert_eq!(mask_parameters(&flat), flat);
+    }
+
+    #[test]
     fn header_names_that_hold_a_credential_are_sensitive() {
-        for name in ["Set-Cookie", "X-Token-Value", "X-Secret-Id", "X-Api-Key"] {
+        for name in [
+            "Set-Cookie",
+            "X-Token-Value",
+            "X-Secret-Id",
+            "X-Api-Key",
+            "X-Tokenstring",
+        ] {
             assert!(is_sensitive(name), "{name}");
         }
-        for name in ["ETag", "Location", "X-RateLimit-Remaining-Tokens"] {
+        for name in [
+            "ETag",
+            "Location",
+            "X-RateLimit-Remaining-Tokens",
+            "X-RateLimit-Tokens-Reset",
+        ] {
             assert!(!is_sensitive(name), "{name}");
         }
     }

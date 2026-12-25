@@ -12,7 +12,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, Once, PoisonError};
 use std::time::Duration;
 
 use rusqlite::config::DbConfig;
@@ -675,9 +675,18 @@ fn store_row(conn: &Connection) -> Res<Option<(String, Vec<u8>)>> {
         .optional()?)
 }
 
+static UNRESTRICTED: Once = Once::new();
+
 fn create_if_missing(path: &Path) -> Res<()> {
     match fs::symlink_metadata(path) {
-        Ok(m) if m.is_file() => return tighten(path, &m),
+        Ok(m) if m.is_file() => {
+            if tighten(path, &m).is_err() {
+                // The contents are sealed: keep working with a file this user cannot restrict.
+                UNRESTRICTED
+                    .call_once(|| log::warn!("a history file could not be made owner-only"));
+            }
+            return Ok(());
+        }
         Ok(_) => return Err(HistoryError::Damaged),
         Err(e) if e.kind() == ErrorKind::NotFound => {}
         Err(_) => return Err(HistoryError::Disk),
@@ -691,19 +700,22 @@ fn create_if_missing(path: &Path) -> Res<()> {
 
 /// A file restored by another tool may have lost its mode.
 #[cfg(unix)]
-fn tighten(path: &Path, meta: &fs::Metadata) -> Res<()> {
+fn tighten(path: &Path, meta: &fs::Metadata) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
     if meta.permissions().mode() & 0o077 == 0 {
         return Ok(());
     }
-    fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(|_| HistoryError::Disk)
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600))
 }
 
 #[cfg(windows)]
-fn tighten(path: &Path, _: &fs::Metadata) -> Res<()> {
-    let wide = fs::File::open(path).and_then(|f| fsutil::readable_by_others(&f));
-    if wide.map_err(|_| HistoryError::Disk)? {
-        fsutil::make_owner_only(path).map_err(|_| HistoryError::Disk)?;
+fn tighten(path: &Path, _: &fs::Metadata) -> std::io::Result<()> {
+    let Ok(file) = fs::File::open(path) else {
+        // Gone, or held by the instance that is creating it, owner-only: SQLite reports the rest.
+        return Ok(());
+    };
+    if fsutil::readable_by_others(&file)? {
+        fsutil::make_owner_only(path)?;
     }
     Ok(())
 }
