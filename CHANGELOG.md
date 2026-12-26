@@ -28,6 +28,7 @@
 ### Fixes
 
 - HTTP requests: **Cancel** while the host is being connected stops the connect and closes its prompt, unless another tab waits for it. Before, the prompt stayed open.
+- Variables: a page of variables left open no longer overwrites variables added elsewhere, by an import for example. Before, saving it could remove them and delete their secrets from the keychain.
 - Import: a request whose **Send through** host changes shows it in the preview, its secrets are listed when they take another route, and a request that would be sent directly from now on has to be accepted first. Before, nothing said so.
 - Tab and Shift+Tab reach the shell in a terminal (completion) instead of moving the focus.
 - The new-terminal button and Ctrl+Shift+T (Cmd+T) do nothing when the active tab's host was deleted.

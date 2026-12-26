@@ -90,6 +90,41 @@ fn corrupt_file_maps_to_corrupt_config() {
 }
 
 #[test]
+fn a_list_changed_since_it_was_read_is_not_overwritten() {
+    let w = world();
+    let project_id = w.store.create_project("p").unwrap().id;
+    let environment_id = w
+        .store
+        .create_environment(&project_id, "dev", EnvironmentKind::Development)
+        .unwrap()
+        .id;
+    let project = VariableScope::Project {
+        project_id: project_id.clone(),
+    };
+    let environment = VariableScope::Environment {
+        project_id,
+        environment_id,
+    };
+    for scope in [VariableScope::Global, project, environment] {
+        let added = vec![plain("kept", "1"), secret("token", Some("s3cret"))];
+        save_variables(&w.store, &w.secrets, &scope, added).unwrap();
+        let before = raw_config(&w);
+
+        let stale = vec![secret("mine", Some("new"))];
+        let err = save_variables_over(&w.store, &w.secrets, &scope, &[], stale).unwrap_err();
+        assert_eq!(err.code, "conflict");
+        assert_eq!(raw_config(&w), before);
+        let holds = |name| {
+            w.secrets
+                .has_var(&scope_key(&scope, name).unwrap())
+                .unwrap()
+        };
+        assert!(holds("token"), "the secret added meanwhile is kept");
+        assert!(!holds("mine"));
+    }
+}
+
+#[test]
 fn global_secret_is_stored_in_the_keychain_only() {
     let w = world();
     let g = VariableScope::Global;
@@ -1105,15 +1140,24 @@ mod analytics_events {
         let a = Analytics::granted_for_tests();
         let p = w.store.create_project("p").unwrap().id;
         let vars = (0..7).map(|i| plain(&format!("v{i}"), "x")).collect();
-        set_variables_in(&w.store, &w.secrets, Some(&a), &VariableScope::Global, vars).unwrap();
+        set_variables_in(
+            &w.store,
+            &w.secrets,
+            Some(&a),
+            &VariableScope::Global,
+            &[],
+            vars,
+        )
+        .unwrap();
         let project = VariableScope::Project { project_id: p };
-        set_variables_in(&w.store, &w.secrets, Some(&a), &project, vec![]).unwrap();
+        set_variables_in(&w.store, &w.secrets, Some(&a), &project, &[], vec![]).unwrap();
         assert!(
             set_variables_in(
                 &w.store,
                 &w.secrets,
                 Some(&a),
                 &project,
+                &[],
                 vec![plain("1bad", "x")]
             )
             .is_err()

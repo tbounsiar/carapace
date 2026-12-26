@@ -4,7 +4,7 @@ use secrecy::{ExposeSecret, SecretString};
 
 use super::{Imported, VarState};
 use crate::config::{ConfigFile, ConfigStore, Node, Variable, VariableKind, VariableScope};
-use crate::edit::{VariableInput, save_variables};
+use crate::edit::{VariableInput, save_variables_over};
 use crate::error::CommandError;
 use crate::secrets::{SecretStore, fits_keychain};
 
@@ -55,8 +55,10 @@ pub fn apply(
             None => VariableScope::Global,
         };
         let config = store.snapshot()?;
-        let mut inputs: Vec<VariableInput> = scope_variables(&config, project_id)
-            .into_iter()
+        let existing = scope_variables(&config, project_id);
+        let mut inputs: Vec<VariableInput> = existing
+            .iter()
+            .cloned()
             .map(|v| VariableInput {
                 name: v.name,
                 kind: v.kind,
@@ -90,7 +92,7 @@ pub fn apply(
             });
             done.variables += 1;
         }
-        save_variables(store, secrets, &scope, inputs)?;
+        save_variables_over(store, secrets, &scope, &existing, inputs)?;
     }
     let created: Vec<Node> = store.add_tree(project_id, parent_id, &imported.tree)?;
     for node in &created {
