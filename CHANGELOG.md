@@ -40,7 +40,7 @@
 - Dashboards: the Hosts or Requests filter with an empty search says "No hosts yet" or "No requests yet" when there are none, instead of "Nothing matches".
 - Messages that used to be lost when no window was active, after a transfer for example, are shown.
 - Error texts: errors inside other errors read as sentences instead of raw data, a host name keeps its own case, and a host edited while connecting is no longer said to be deleted.
-- HTTP requests: the line about authentication dropped on a redirect names the API key header instead of "Authorization" when that is what was dropped.
+- HTTP requests: the line about authentication dropped on a redirect says that the credentials were not sent, since they can be an API key header and not only "Authorization".
 - The **Move to...** search filters the list.
 - Carapace follows the system's reduced-motion setting, also when it changes while Carapace runs.
 - Settings: the **Colors** list is no longer cut off on the right, and "Last checked" shows a short local time.
