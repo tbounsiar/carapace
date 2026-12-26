@@ -195,6 +195,7 @@ fn state_cell(row: &Row, cx: &App) -> impl IntoElement + use<> {
             h_flex()
                 .gap_1()
                 .items_center()
+                .text_sm()
                 .text_color(color)
                 .when(look.tone == Tone::Busy, |r| {
                     r.child(Spinner::new().xsmall())

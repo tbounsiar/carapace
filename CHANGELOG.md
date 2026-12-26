@@ -38,6 +38,18 @@
 - Files: when the folder a pane last showed cannot be opened, the pane says so above the home folder it shows instead.
 - Home: when the configuration cannot be read, the reason starts with a capital like other error messages.
 - Dashboards: the Hosts or Requests filter with an empty search says "No hosts yet" or "No requests yet" when there are none, instead of "Nothing matches".
+- Messages that used to be lost when no window was active, after a transfer for example, are shown.
+- Error texts: errors inside other errors read as sentences instead of raw data, a host name keeps its own case, and a host edited while connecting is no longer said to be deleted.
+- HTTP requests: the line about authentication dropped on a redirect names the API key header instead of "Authorization" when that is what was dropped.
+- The **Move to...** search filters the list.
+- Carapace follows the system's reduced-motion setting, also when it changes while Carapace runs.
+- Settings: the **Colors** list is no longer cut off on the right, and "Last checked" shows a short local time.
+- Warning texts and table headings have enough contrast in both themes.
+- The links at the bottom of the sidebar stay in the window when a page is long, and the active tab scrolls into view when there are many tabs.
+- Host key dialogs show whole fingerprints, the stored one included.
+- Tunnels: the state and traffic line has more room, and the buttons stay visible in a narrow window.
+- German, French, Spanish and Chinese: texts that were cut off or had the wrong punctuation.
+- Deleting an environment with no variables no longer mentions them.
 
 ## 0.4.0 (2026-12-18)
 

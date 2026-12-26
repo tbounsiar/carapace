@@ -309,6 +309,7 @@ pub fn confirm_replace(
             .id("host-key-known")
             .w_full()
             .overflow_x_scroll()
+            .text_xs()
             .font_family(cx.theme().mono_font_family.clone())
             .whitespace_nowrap()
             .children(changed.known.iter().map(|f| SharedString::from(f.clone())))

@@ -333,6 +333,9 @@ pub fn apply(palette: Palette, accent: Option<&str>, cx: &mut App) {
         // Kit writes an info alert's text in this color, over a light tint of it.
         let target = text_target(palette) + 0.5;
         theme.colors.info = readable_on(theme.colors.info, background, dark, target);
+        // Kit's dark theme writes table headings in a grey that is nearly the background.
+        theme.colors.table_head_foreground =
+            readable_on(theme.colors.table_head_foreground, background, dark, target);
         readable_status_text(&mut theme.colors);
         theme.colors.switch = hsla(off_track(background, dark));
     });
@@ -395,6 +398,9 @@ mod tests {
         assert!(contrast(text, white) >= 4.5);
         // Already readable on a dark page: kept.
         assert_eq!(readable_on(amber, 0x0a0a0a, true, 4.5), amber);
+        // A dim grey is lightened there.
+        let grey = to_hex(readable_on(hsla(0x525252), 0x0a0a0a, true, 4.5));
+        assert!(contrast(grey, 0x0a0a0a) >= 4.5);
     }
 
     #[test]

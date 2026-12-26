@@ -10,7 +10,7 @@
   "missing": "Falta el host",
   "missingOnCard": "Falta el host de salto",
   "missingHelp": "El host de salto se eliminó o se movió. Elige otro o Ninguno.",
-  "via": "a través de {jump}",
+  "via": "vía {jump}",
   "addressVia": "{address} a través de {jump}",
   "connecting": "Conectando a {host} ({n} de {total})",
   "authenticating": "Autenticando en {host} ({n} de {total})",
