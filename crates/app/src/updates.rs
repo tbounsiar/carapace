@@ -585,7 +585,7 @@ pub fn settings_group() -> SettingGroup {
                 status.push(tf(
                     "settings.updates.lastChecked",
                     "Last checked: {when}",
-                    &[("when", when)],
+                    &[("when", &local_time(when))],
                 ));
             }
             if cfg!(debug_assertions) {
@@ -637,9 +637,24 @@ pub fn settings_group() -> SettingGroup {
         }))
 }
 
+/// The saved UTC time of a check as local date and time, minutes precision.
+fn local_time(when: &str) -> String {
+    chrono::DateTime::parse_from_rfc3339(when)
+        .map(|t| crate::files::listing::format_modified(t.timestamp()))
+        .unwrap_or_else(|_| when.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_last_check_shows_as_a_short_local_time() {
+        let shown = local_time("2026-12-26T09:49:12.939Z");
+        assert_eq!(shown.len(), "2026-12-26 10:49".len(), "{shown}");
+        assert!(shown.starts_with("2026-12-2"), "{shown}");
+        assert_eq!(local_time("soon"), "soon");
+    }
 
     #[test]
     fn failure_texts_say_what_to_do() {

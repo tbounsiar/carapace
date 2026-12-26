@@ -8,6 +8,7 @@
   "noHosts": "此项目中没有其他主机",
   "noHostsHome": "主页中没有其他主机",
   "missing": "主机不存在",
+  "missingOnCard": "跳板机不存在",
   "missingHelp": "跳板机已被删除或移动。请选择其他主机或“无”。",
   "via": "经由 {jump}",
   "addressVia": "{address}（经由 {jump}）",

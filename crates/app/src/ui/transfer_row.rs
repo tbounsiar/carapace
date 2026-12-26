@@ -87,7 +87,7 @@ impl RenderOnce for TransferRow {
         };
         let state_color = match self.tone {
             TransferTone::Failed => theme.danger,
-            TransferTone::Waiting => theme.warning,
+            TransferTone::Waiting => crate::theme::status_text(theme.warning, cx),
             _ => theme.muted_foreground,
         };
         let bar = Progress::new(self.id)

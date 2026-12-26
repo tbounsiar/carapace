@@ -8,6 +8,7 @@
   "noHosts": "Aucun autre hôte dans ce projet",
   "noHostsHome": "Aucun autre hôte dans Accueil",
   "missing": "Hôte introuvable",
+  "missingOnCard": "Hôte de rebond introuvable",
   "missingHelp": "L’hôte de rebond a été supprimé ou déplacé. Choisissez-en un autre ou Aucun.",
   "via": "via {jump}",
   "addressVia": "{address} via {jump}",

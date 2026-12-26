@@ -137,6 +137,13 @@ impl Shell {
             crate::theme::apply(Some(window), cx);
         })
         .detach();
+        // Kit reads the reduced-motion preference once at start on Windows and macOS.
+        cx.observe_window_activation(window, |_, window, cx| {
+            if window.is_window_active() {
+                gpui_kit::base::apply_system_reduce_motion(cx);
+            }
+        })
+        .detach();
         Self {
             sidebar: cx.new(|cx| Sidebar::new(window, cx)),
             title_bar: cx.new(|cx| title_bar::AppTitleBar::new(window, cx)),
@@ -320,24 +327,30 @@ impl Render for Shell {
                 .child(page)
                 .into_any_element()
         } else {
-            h_resizable("shell-split")
+            // The split alone would grow with a long page and push the sidebar's end out.
+            div()
+                .flex_1()
+                .min_h_0()
                 .child(
-                    resizable_panel()
-                        .size(px(280.))
-                        .size_range(px(200.)..px(480.))
-                        .child(self.sidebar.clone()),
-                )
-                .child(
-                    resizable_panel().child(
-                        div()
-                            .size_full()
-                            .flex()
-                            .flex_col()
-                            .when(!app_page, |this| {
-                                this.child(tab_strip::TabStrip::new(self.workspace.clone()))
-                            })
-                            .child(div().flex_1().min_h_0().child(page)),
-                    ),
+                    h_resizable("shell-split")
+                        .child(
+                            resizable_panel()
+                                .size(px(280.))
+                                .size_range(px(200.)..px(480.))
+                                .child(self.sidebar.clone()),
+                        )
+                        .child(
+                            resizable_panel().child(
+                                div()
+                                    .size_full()
+                                    .flex()
+                                    .flex_col()
+                                    .when(!app_page, |this| {
+                                        this.child(tab_strip::TabStrip::new(self.workspace.clone()))
+                                    })
+                                    .child(div().flex_1().min_h_0().child(page)),
+                            ),
+                        ),
                 )
                 .into_any_element()
         };
@@ -474,6 +487,45 @@ mod tests {
         wait(cx, |cx| {
             focused(&editor, cx).as_deref() == Some("global_token")
         });
+    }
+
+    #[gpui_kit::test]
+    fn a_long_page_leaves_the_app_links_in_the_window(cx: &mut TestAppContext) {
+        use gpui_kit::test::TestWindowExt as _;
+        cx.executor().allow_parking();
+        let dir = tempfile::tempdir().unwrap();
+        let (backend, _memory) = Backend::for_tests(dir.path().to_path_buf());
+        let mut last = String::new();
+        for i in 0..60 {
+            last = backend.store.create_project(&format!("P{i}")).unwrap().id;
+        }
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_reduce_motion(true);
+            cx.set_global(backend);
+            crate::settings::init(cx);
+            crate::theme::init(cx);
+            crate::model::init(cx);
+            crate::connect::init(cx);
+            crate::shell::init(cx);
+        });
+        let window: gpui_kit::AnyWindowHandle = cx
+            .add_window(|window, cx| {
+                let view = cx.new(|cx| Shell::new(window, cx));
+                gpui_kit::base::Root::new(view, window, cx)
+            })
+            .into();
+        let cx = &mut VisualTestContext::from_window(window, cx);
+        wait(cx, |cx| {
+            cx.read(|cx| AppModel::global(cx).read(cx).project(&last).is_some())
+        });
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+        });
+        let links = cx.debug_bounds("app-links").unwrap();
+        let height = cx.update(|window, _| window.viewport_size().height);
+        assert!(links.bottom() <= height, "{links:?} in {height:?}");
     }
 
     #[gpui_kit::test]

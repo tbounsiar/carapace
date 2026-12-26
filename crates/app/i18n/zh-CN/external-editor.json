@@ -107,7 +107,7 @@
     "discard": "放弃",
     "stop": "停止编辑",
     "emptyTitle": "没有已编辑的文件",
-    "emptyText": "从“文件”标签页打开远程文件：行菜单（…）→ 在外部编辑器中打开，或按 Shift+Enter。",
+    "emptyText": "从“文件”标签页打开远程文件：右键单击 → 在外部编辑器中打开，或按 Shift+Enter。",
     "settings": "设置",
     "deletedHost": "已删除的主机",
     "noChanges": "没有要上传的更改"

@@ -541,6 +541,14 @@ mod tests {
     }
 
     #[test]
+    fn a_host_edited_while_connecting_is_not_called_deleted() {
+        let mut err = CommandError::new("not_found", "web-1 changed while connecting");
+        assert!(error_text(&err).contains("deleted or moved"));
+        err.key = Some("errors.ssh.hostChanged");
+        assert!(!error_text(&err).contains("deleted or moved"));
+    }
+
+    #[test]
     fn long_lists_of_hosts_are_cut() {
         let names: Vec<String> = (1..=7).map(|n| format!("h{n}")).collect();
         assert_eq!(super::super::name_list(&names[..2]), "h1, h2");

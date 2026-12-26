@@ -507,7 +507,8 @@ pub fn node_menu(
     let places = destinations(AppModel::global(cx).read(cx), &id);
     let moving = id.clone();
     edit_items(menu, node)
-        .submenu(
+        .submenu_with_icon(
+            Some(IconName::FolderInput.into()),
             t("manage.moveTo", "Move to"),
             window,
             cx,

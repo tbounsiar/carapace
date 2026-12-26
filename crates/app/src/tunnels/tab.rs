@@ -225,7 +225,7 @@ impl TunnelsTab {
         };
         let line = row.line(host_name).map(|(text, warning)| {
             let color = if warning {
-                theme.warning
+                crate::theme::status_text(theme.warning, cx)
             } else if row.failed() {
                 theme.danger
             } else {
@@ -265,7 +265,7 @@ impl TunnelsTab {
         let theme = cx.theme();
         let warning = preview.as_ref().is_some_and(|(_, w)| *w);
         let color = if warning {
-            theme.warning
+            crate::theme::status_text(theme.warning, cx)
         } else {
             theme.muted_foreground
         };
@@ -368,7 +368,12 @@ impl TunnelsTab {
                 };
                 TableRow::new()
                     .id(SharedString::from(format!("tunnel-row-{id}")))
-                    .child(TableCell::new().child(self.tunnel_cell(tunnel, preview, cx)))
+                    // The addresses need more room than the other cells.
+                    .child(
+                        TableCell::new()
+                            .col_span(2)
+                            .child(self.tunnel_cell(tunnel, preview, cx)),
+                    )
                     .child(TableCell::new().child(self.status_cell(&row, &id, &host.name, cx)))
                     .child(TableCell::new().child(at_connect))
                     .child(
@@ -384,7 +389,7 @@ impl TunnelsTab {
             .child(
                 TableHeader::new().child(
                     TableRow::new()
-                        .child(head("tunnels.columns.tunnel", "Tunnel"))
+                        .child(head("tunnels.columns.tunnel", "Tunnel").col_span(2))
                         .child(head("tunnels.columns.status", "Status"))
                         .child(head("tunnels.columns.atConnect", "At connect"))
                         .child(

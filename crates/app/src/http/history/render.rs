@@ -636,11 +636,14 @@ impl HistoryView {
                     .child(div().child(text))
             }))
             .children(stored.filter(|r| !r.redacted_names.is_empty()).map(|r| {
-                div().text_xs().text_color(theme.warning).child(tf(
-                    "history.body.redacted",
-                    "The server sent back the value of {names}. It is stored as ••••••.",
-                    &[("names", &r.redacted_names.join(", "))],
-                ))
+                div()
+                    .text_xs()
+                    .text_color(crate::theme::status_text(theme.warning, cx))
+                    .child(tf(
+                        "history.body.redacted",
+                        "The server sent back the value of {names}. It is stored as ••••••.",
+                        &[("names", &r.redacted_names.join(", "))],
+                    ))
             }))
             .child(bar)
             .child(div().flex_1().min_h_0().child(content))
@@ -695,7 +698,7 @@ impl HistoryView {
                 .size_full()
                 .gap_1()
                 .when(*cut, |d| {
-                    d.child(div().text_xs().text_color(cx.theme().warning).child(tf(
+                    d.child(div().text_xs().text_color(crate::theme::status_text(cx.theme().warning, cx)).child(tf(
                         "history.body.cut",
                         "Only the first {shown} of {total} was stored.",
                         &[

@@ -8,6 +8,7 @@
   "noHosts": "No hay otros hosts en este proyecto",
   "noHostsHome": "No hay otros hosts en Inicio",
   "missing": "Falta el host",
+  "missingOnCard": "Falta el host de salto",
   "missingHelp": "El host de salto se eliminó o se movió. Elige otro o Ninguno.",
   "via": "a través de {jump}",
   "addressVia": "{address} a través de {jump}",

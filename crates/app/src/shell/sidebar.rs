@@ -16,8 +16,8 @@ use gpui_kit::component::{ActiveTheme as _, Collapsible, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, Context, ElementId, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    WeakEntity, Window, div, px,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, StyleRefinement,
+    Styled as _, WeakEntity, Window, div, px,
 };
 
 /// Room for the App block: its padding, heading and three links.
@@ -179,6 +179,8 @@ impl Sidebar {
                             .id(SharedString::from(format!("node-{id}")))
                             .accessibility_label(format!("{label}, {}", status.word))
                             .icon(IconName::Server)
+                            // The dot lies in the row's drag layer, over the end of the label.
+                            .label_style(StyleRefinement::default().pr_6())
                             .suffix(move |_, _| {
                                 let word = word.clone();
                                 drop_layer(drag.clone()).child(
@@ -601,7 +603,13 @@ impl Render for Sidebar {
             .child(Panel::new(vec![
                 SidebarGroup::new(t("sidebar.app", "App")).child(footer),
             ]));
-        v_flex().size_full().child(tree).child(app)
+        v_flex().size_full().child(tree).child(
+            div()
+                .debug_selector(|| "app-links".into())
+                .w_full()
+                .flex_none()
+                .child(app),
+        )
     }
 }
 

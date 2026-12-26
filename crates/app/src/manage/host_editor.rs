@@ -785,7 +785,11 @@ fn labelled(
 impl Render for HostEditor {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let (muted, danger, warning) = (theme.muted_foreground, theme.danger, theme.warning);
+        let (muted, danger, warning) = (
+            theme.muted_foreground,
+            theme.danger,
+            crate::theme::status_text(theme.warning, cx),
+        );
         let errors = self.draft(cx).check();
         let preview = self.address_preview(cx);
         let show = self.tried;

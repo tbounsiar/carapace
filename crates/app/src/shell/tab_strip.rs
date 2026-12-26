@@ -8,7 +8,7 @@ use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, h_flex};
 use gpui_kit::{
-    App, Entity, IntoElement, ParentElement as _, RenderOnce, SharedString,
+    App, Entity, IntoElement, ParentElement as _, RenderOnce, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 
@@ -31,7 +31,8 @@ impl TabStrip {
 }
 
 impl RenderOnce for TabStrip {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let scroll = reveal_active(&self.workspace, window, cx);
         let workspace = self.workspace.read(cx);
         if workspace.tabs.is_empty() {
             return div().into_any_element();
@@ -81,18 +82,40 @@ impl RenderOnce for TabStrip {
             .collect();
         let selected = workspace.active;
         let workspace = self.workspace.clone();
-        let mut bar =
-            TabBar::new("workspace-tabs")
-                .children(tabs)
-                .on_click(move |index: &usize, _, cx| {
-                    let index = *index;
-                    workspace.update(cx, |w, cx| w.activate(index, cx));
-                });
+        let mut bar = TabBar::new("workspace-tabs")
+            .track_scroll(&scroll)
+            .children(tabs)
+            .on_click(move |index: &usize, _, cx| {
+                let index = *index;
+                workspace.update(cx, |w, cx| w.activate(index, cx));
+            });
         if let Some(selected) = selected {
             bar = bar.selected_index(selected);
         }
         bar.suffix(new_terminal_button(cx)).into_any_element()
     }
+}
+
+/// The strip's scroll position, moved once to the active tab each time another becomes active:
+/// Kit only reveals a clicked tab, not one opened from the tree or reached by a shortcut.
+fn reveal_active(workspace: &Entity<Workspace>, window: &mut Window, cx: &mut App) -> ScrollHandle {
+    let scroll = window
+        .use_keyed_state("workspace-tabs-scroll", cx, |_, _| ScrollHandle::new())
+        .read(cx)
+        .clone();
+    let shown = window.use_keyed_state("workspace-tabs-shown", cx, |_, _| None::<SharedString>);
+    let workspace = workspace.read(cx);
+    let active = workspace
+        .active
+        .and_then(|i| Some((i, workspace.tabs.get(i)?.key.clone())));
+    let key = active.as_ref().map(|(_, key)| key.clone());
+    if *shown.read(cx) != key {
+        if let Some((i, _)) = active {
+            scroll.scroll_to_item(i);
+        }
+        shown.update(cx, |shown, _| *shown = key);
+    }
+    scroll
 }
 
 /// "+": another terminal on the active tab's host.
@@ -396,5 +419,47 @@ mod tests {
             .unwrap();
         assert!(!opened);
         assert_eq!(tab_keys(cx).len(), 3);
+    }
+
+    #[gpui_kit::test]
+    fn a_tab_opened_past_the_end_of_the_strip_is_scrolled_into_view(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = tempfile::tempdir().unwrap();
+        let (backend, _memory) = Backend::for_tests(dir.path().to_path_buf());
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(backend);
+            crate::settings::init(cx);
+            crate::model::init(cx);
+            crate::connect::init(cx);
+            crate::shell::init(cx);
+        });
+        let window: AnyWindowHandle = cx
+            .add_window(|window, cx| {
+                let view = cx.new(|cx| Shell::new(window, cx));
+                Root::new(view, window, cx)
+            })
+            .into();
+        let in_view = |index: usize, cx: &mut TestAppContext| {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.render_frame(cx);
+                let start = window.find("sidebar-show-requests").bounds().right();
+                let end = window.find("new-terminal").bounds().left();
+                let tab = window.within("workspace-tabs").find(index).bounds();
+                tab.left() >= start && tab.right() <= end
+            })
+            .unwrap()
+        };
+        for i in 0..30usize {
+            cx.update(|cx| {
+                Workspace::global(cx).update(cx, |w, cx| {
+                    w.open(format!("plain:{i}"), |cx| cx.new(|_| Plain), cx)
+                })
+            });
+        }
+        assert!(in_view(29, cx) && !in_view(0, cx));
+        cx.update(|cx| Workspace::global(cx).update(cx, |w, cx| w.activate(0, cx)));
+        assert!(in_view(0, cx) && !in_view(29, cx));
     }
 }

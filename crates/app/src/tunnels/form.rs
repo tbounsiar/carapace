@@ -302,7 +302,11 @@ impl TunnelForm {
 impl Render for TunnelForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let (muted, warning, danger) = (theme.muted_foreground, theme.warning, theme.danger);
+        let (muted, warning, danger) = (
+            theme.muted_foreground,
+            crate::theme::status_text(theme.warning, cx),
+            theme.danger,
+        );
         let host = self.host_name(cx);
         let errors = if self.tried {
             self.errors(cx)

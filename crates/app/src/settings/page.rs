@@ -430,7 +430,7 @@ fn colors(cx: &App) -> SettingGroup {
             // The menu names the sets only: with its note, the longest did not fit the button.
             .description(format!(
                 "{}\n{}",
-                palette_note(set),
+                crate::connect::prompts::sentence(&palette_note(set)),
                 t(
                     "settings.colors.note",
                     "Each set has a light and a dark version; Theme picks which one shows. Terminals follow too.",
