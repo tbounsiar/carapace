@@ -602,11 +602,9 @@ impl HostEditor {
                     e.browsed = None;
                     cx.notify();
                 });
-                if let Some(window) = cx.active_window() {
-                    let note = Notification::success(key.key.name.clone())
-                        .title(t("projectTree.hostDialog.keyRegistered", "Key registered"));
-                    let _ = window.update(cx, |_, window, cx| window.push_notification(note, cx));
-                }
+                let note = Notification::success(key.key.name.clone())
+                    .title(t("projectTree.hostDialog.keyRegistered", "Key registered"));
+                crate::ui::notify(note, cx);
             })),
             window,
             cx,

@@ -174,15 +174,11 @@ pub fn subject(kind: SecretKind, target: &Target) -> String {
     }
 }
 
-/// A backend message (a lower-case fragment) as a sentence.
+/// An error text with its full stop. The start is left as it is: `i18n::error_text` already
+/// capitalized what is not a host name or another value.
 pub fn sentence(message: &str) -> String {
-    let raw = message.trim();
-    let mut chars = raw.chars();
-    let mut out: String = match chars.next() {
-        Some(first) => first.to_uppercase().chain(chars).collect(),
-        None => String::new(),
-    };
-    if !out.ends_with(['.', '!', '?']) {
+    let mut out = message.trim().to_owned();
+    if !out.ends_with(['.', '!', '?', '。', '！', '？']) {
         out.push('.');
     }
     out
@@ -275,13 +271,14 @@ pub fn error_text(err: &CommandError) -> String {
             next_step("unknown")
         );
     }
-    format!(
-        "{} {}",
-        sentence(&crate::i18n::error_text(err)),
-        next_step(err.code)
-    )
-    .trim_end()
-    .to_owned()
+    let text = sentence(&crate::i18n::error_text(err));
+    // It says to connect again; its code is the one of a deleted host, which it is not.
+    if err.key == Some("errors.ssh.hostChanged") {
+        return text;
+    }
+    format!("{text} {}", next_step(err.code))
+        .trim_end()
+        .to_owned()
 }
 
 /// The variable names a `missing_variables` error lists, comma separated.

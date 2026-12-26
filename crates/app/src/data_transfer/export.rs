@@ -15,10 +15,11 @@ use gpui_kit::{
     div, px,
 };
 
-use super::{notify, notify_error, pick_save};
+use super::{notify_error, pick_save};
 use crate::backend::{BackendExt, VERSION};
 use crate::i18n::{t, tf};
 use crate::model::AppModel;
+use crate::ui::notify;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Choice {

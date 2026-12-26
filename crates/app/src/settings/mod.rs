@@ -5,7 +5,6 @@ mod page;
 pub use page::page;
 
 use carapace_core::config::{Settings, SettingsPatch};
-use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::{App, Global};
 
@@ -71,13 +70,6 @@ pub fn update(patch: SettingsPatch, cx: &mut App) {
 }
 
 pub(super) fn notify_failure(message: gpui_kit::SharedString, cx: &mut App) {
-    let Some(window) = cx
-        .active_window()
-        .or_else(|| cx.windows().into_iter().next())
-    else {
-        log::warn!("setting not saved");
-        return;
-    };
     let note = Notification::error(message).title(t("settings.notSaved", "Setting not saved"));
-    let _ = window.update(cx, |_, window, cx| window.push_notification(note, cx));
+    crate::ui::notify(note, cx);
 }

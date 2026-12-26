@@ -213,7 +213,7 @@
     "headerValue": "值",
     "sent": {
       "redirects": "已重定向 {count, plural, other {# 次}}：{chain}。",
-      "droppedAuth": "未向 {host} 发送 Authorization 请求头。",
+      "droppedAuth": "未向 {host} 发送凭据。",
       "secrets": "使用的机密：{list}。",
       "secretAt": "{name}（{where}）",
       "where": {

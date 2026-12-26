@@ -11,21 +11,15 @@ use carapace_core::data_transfer::plan::ItemKind;
 use carapace_core::error::CommandError;
 #[cfg(not(feature = "e2e-pickers"))]
 use gpui_kit::PathPromptOptions;
-use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::{App, SharedString};
 
 use crate::i18n::{error_text, t, tf};
+use crate::ui::notify;
 
 pub use export::open as export_data;
 pub use http_import::{import_curl, import_postman};
 pub use import::start as import_data;
-
-fn notify(note: Notification, cx: &mut App) {
-    if let Some(window) = cx.active_window() {
-        let _ = window.update(cx, |_, window, cx| window.push_notification(note, cx));
-    }
-}
 
 fn notify_error(title: SharedString, e: &CommandError, cx: &mut App) {
     notify(Notification::error(error_text(e)).title(title), cx);

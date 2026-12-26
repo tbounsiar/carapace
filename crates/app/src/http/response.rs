@@ -270,7 +270,7 @@ pub(super) fn request_tab(
             muted(
                 tf(
                     "requests.response.sent.droppedAuth",
-                    "Authorization was not sent to {host}.",
+                    "The credentials were not sent to {host}.",
                     &[("host", host)],
                 ),
                 cx,

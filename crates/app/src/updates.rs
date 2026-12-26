@@ -23,6 +23,7 @@ use gpui_kit::{App, Global, ParentElement as _, SharedString, Styled as _, Windo
 use crate::backend::BackendExt;
 use crate::files::listing::format_size;
 use crate::i18n::{error_text, t, tf};
+use crate::ui::notify;
 
 #[derive(Debug, Clone, PartialEq)]
 enum Phase {
@@ -81,15 +82,6 @@ pub fn init(cx: &mut App) {
 /// not read `settings.toml`.
 fn prefs(cx: &App) -> Prefs {
     Prefs::of(crate::settings::try_get(cx))
-}
-
-fn notify(note: Notification, cx: &mut App) {
-    if let Some(window) = cx
-        .active_window()
-        .or_else(|| cx.windows().into_iter().next())
-    {
-        let _ = window.update(cx, |_, window, cx| window.push_notification(note, cx));
-    }
 }
 
 fn notice(info: UpdateInfo, cx: &mut App) {
@@ -158,9 +150,6 @@ fn failure_text(stage: &str, e: &CommandError) -> String {
         }
     };
     let mut text = error_text(e).to_string();
-    if let Some(first) = text.get(..1) {
-        text = format!("{}{}", first.to_uppercase(), &text[1..]);
-    }
     if !text.ends_with('.') {
         text.push('.');
     }
@@ -198,7 +187,7 @@ pub fn check_now(cx: &mut App) {
         cx.update(|cx| match result {
             Some(Ok(Some(info))) => {
                 set_phase(Phase::Idle, cx);
-                if let Some(window) = cx.active_window() {
+                if let Some(window) = crate::ui::any_window(cx) {
                     let _ = window.update(cx, |_, window, cx| open_dialog(info, window, cx));
                 }
             }

@@ -15,15 +15,16 @@ use gpui_kit::component::{WindowExt as _, v_flex};
 use gpui_kit::{App, ParentElement as _, SharedString, Styled as _, Window, div};
 
 use super::view::{MAX_EXTERNAL_BYTES, blocked_type_text};
-use super::{EditedFiles, confirm, editor_setting, push, save_setting};
+use super::{EditedFiles, confirm, editor_setting, save_setting};
 use crate::backend::BackendExt;
 use crate::editor::FileRef;
 use crate::files::listing::format_size;
 use crate::i18n::{error_text, t, tf};
 use crate::shell::workspace::Workspace;
+use crate::ui::notify;
 
 fn fail(message: SharedString, cx: &mut App) {
-    push(
+    notify(
         Notification::error(message).title(t("externalEditor.opener.notOpened", "File not opened")),
         cx,
     );
@@ -38,7 +39,7 @@ fn fail_with_settings(message: SharedString, cx: &mut App) {
                 .label(t("externalEditor.opener.settings", "Settings"))
                 .on_click(|_, _, cx| Workspace::global(cx).update(cx, |w, cx| w.open_settings(cx)))
         });
-    push(note, cx);
+    notify(note, cx);
 }
 
 /// "Download 120 MiB?", before a copy over 20 MiB is downloaded.

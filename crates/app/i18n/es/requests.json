@@ -213,7 +213,7 @@
     "headerValue": "Valor",
     "sent": {
       "redirects": "Redirigida {count, plural, one {una vez} other {# veces}}: {chain}.",
-      "droppedAuth": "El encabezado Authorization no se envió a {host}.",
+      "droppedAuth": "Las credenciales no se enviaron a {host}.",
       "secrets": "Secretos usados: {list}.",
       "secretAt": "{name} ({where})",
       "where": {
