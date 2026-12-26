@@ -539,10 +539,7 @@ fn tell_jump_lost(jump: &str, cx: &mut Context<Connections>) {
         if connections.read(cx).told.contains(&jump) {
             return;
         }
-        let Some(window) = cx
-            .active_window()
-            .or_else(|| cx.windows().into_iter().next())
-        else {
+        let Some(window) = crate::ui::any_window(cx) else {
             return;
         };
         let note = Notification::error(jump_ended_text(&name))

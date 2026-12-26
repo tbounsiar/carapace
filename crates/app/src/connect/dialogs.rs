@@ -118,8 +118,8 @@ fn mono(text: impl Into<SharedString>, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// A fingerprint on one unbroken line, scrolled sideways when it does not fit, with a button
-/// that copies it.
+/// A fingerprint on one unbroken line with a button that copies it. The small text fits a whole
+/// SHA-256 fingerprint in the dialog; anything longer scrolls sideways.
 fn fingerprint(id: &'static str, value: &str, cx: &App) -> AnyElement {
     let value = SharedString::from(value.to_owned());
     let label = t("hostKeyDialog.copyFingerprint", "Copy fingerprint");
@@ -130,6 +130,7 @@ fn fingerprint(id: &'static str, value: &str, cx: &App) -> AnyElement {
             div().id(id).flex_1().min_w_0().overflow_x_scroll().child(
                 div()
                     .whitespace_nowrap()
+                    .text_xs()
                     .font_family(cx.theme().mono_font_family.clone())
                     .child(value.clone()),
             ),
@@ -308,6 +309,7 @@ pub fn confirm_replace(
             .id("host-key-known")
             .w_full()
             .overflow_x_scroll()
+            .text_xs()
             .font_family(cx.theme().mono_font_family.clone())
             .whitespace_nowrap()
             .children(changed.known.iter().map(|f| SharedString::from(f.clone())))

@@ -3,7 +3,7 @@
 
 use carapace_core::error::CommandError;
 use carapace_core::key_edit::{self, FoundKey, KeyView};
-use gpui_kit::{App, AppContext as _, Context, Entity, Global};
+use gpui_kit::{App, AppContext as _, Context, Entity, Global, Task};
 
 use crate::backend::BackendExt;
 
@@ -15,6 +15,8 @@ pub struct KeyStore {
     pub error: Option<CommandError>,
     pub loading: bool,
     pub loaded: bool,
+    /// The read in progress. A newer one replaces it, so an older list never lands last.
+    read: Option<Task<()>>,
 }
 
 struct GlobalKeys(Entity<KeyStore>);
@@ -22,7 +24,7 @@ struct GlobalKeys(Entity<KeyStore>);
 impl Global for GlobalKeys {}
 
 impl KeyStore {
-    /// The store, created and loaded on first use.
+    /// The store, created on first use with its first read started.
     pub fn global(cx: &mut App) -> Entity<KeyStore> {
         if let Some(g) = cx.try_global::<GlobalKeys>() {
             return g.0.clone();
@@ -33,6 +35,7 @@ impl KeyStore {
             error: None,
             loading: false,
             loaded: false,
+            read: None,
         });
         cx.set_global(GlobalKeys(store.clone()));
         store.update(cx, |s, cx| s.reload(cx));
@@ -59,7 +62,7 @@ impl KeyStore {
         });
         self.loading = true;
         cx.notify();
-        cx.spawn(async move |this, cx| {
+        self.read = Some(cx.spawn(async move |this, cx| {
             let result = read.await.unwrap_or_else(|| {
                 Err(CommandError::new(
                     "unknown",
@@ -79,8 +82,7 @@ impl KeyStore {
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 }
 

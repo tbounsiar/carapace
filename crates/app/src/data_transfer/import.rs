@@ -21,11 +21,12 @@ use gpui_kit::{
     Render, SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px, rems,
 };
 
-use super::{count_text, join, kind_label, notify, notify_error, pick_open};
+use super::{count_text, join, kind_label, notify_error, pick_open};
 use crate::backend::BackendExt;
 use crate::i18n::{error_text, t, tf};
 use crate::manage::call;
 use crate::model::AppModel;
+use crate::ui::notify;
 
 pub struct ImportView {
     preview: ImportPreview,
@@ -920,7 +921,7 @@ pub fn start(cx: &mut App) {
                 let result = run.await;
                 cx.update(|cx| match result {
                     Some(Ok(preview)) => {
-                        if let Some(window) = cx.active_window() {
+                        if let Some(window) = crate::ui::any_window(cx) {
                             let _ =
                                 window.update(cx, |_, window, cx| open_dialog(preview, window, cx));
                         }

@@ -99,7 +99,9 @@ pub fn pick_app(cx: &mut App) {
             Ok(Ok(None)) | Err(_) => None,
             Ok(Err(e)) => {
                 log::warn!("file picker failed: {e}");
-                cx.update(|cx| push(Notification::error(not_opened()).title(not_opened()), cx));
+                cx.update(|cx| {
+                    crate::ui::notify(Notification::error(not_opened()).title(not_opened()), cx)
+                });
                 None
             }
         };
@@ -130,7 +132,7 @@ pub fn setting_not_saved(e: &CommandError, cx: &mut App) {
             "settings.externalEditor.notAnEditor",
             "This program runs scripts or commands; it is not an editor. Pick your editor's program file.",
         );
-        push(Notification::error(text).title(title), cx);
+        crate::ui::notify(Notification::error(text).title(title), cx);
     } else {
         notify_error(title, e, cx);
     }
@@ -241,7 +243,7 @@ impl EditedFiles {
                 for key in gone {
                     shown.remove(&key);
                     cx.update(|cx| {
-                        if let Some(window) = cx.active_window() {
+                        if let Some(window) = crate::ui::any_window(cx) {
                             let _ = window.update(cx, |_, window, cx| {
                                 window.remove_notification1::<FileAlert>(key, cx)
                             });
@@ -258,7 +260,7 @@ pub fn init(cx: &mut App) {
         log::warn!("external editor setting not read: {}", e.code);
         let title = t("settings.externalEditor.notRead", "Setting not read");
         let note = Notification::error(error_text(&e)).title(title);
-        cx.defer(move |cx| push(note, cx));
+        cx.defer(move |cx| crate::ui::notify(note, cx));
         ExternalEditor::default()
     });
     cx.set_global(EditorSetting(setting));
@@ -324,13 +326,6 @@ pub fn review(id: Option<String>, window: &mut Window, cx: &mut App) {
     }
 }
 
-fn push(note: Notification, cx: &mut App) {
-    let Some(window) = cx.active_window() else {
-        return;
-    };
-    let _ = window.update(cx, |_, window, cx| window.push_notification(note, cx));
-}
-
 fn review_button(
     id: Option<String>,
 ) -> impl Fn(&mut Notification, &mut Window, &mut Context<Notification>) -> Button {
@@ -354,7 +349,7 @@ fn alert_recovered(count: usize, cx: &mut App) {
         &[("count", &count.to_string())],
     ))
     .action(review_button(None));
-    push(note, cx);
+    crate::ui::notify(note, cx);
 }
 
 struct FileAlert;
@@ -455,12 +450,12 @@ fn alert_file(file: &EditedFile, cx: &mut App) {
     .title(title)
     .id1::<FileAlert>(alert_key(file))
     .action(review_button(Some(file.id.clone())));
-    push(note, cx);
+    crate::ui::notify(note, cx);
 }
 
 /// A failure told to the user: `title` over the error's text.
 pub fn notify_error(title: SharedString, err: &CommandError, cx: &mut App) {
-    push(Notification::error(error_text(err)).title(title), cx);
+    crate::ui::notify(Notification::error(error_text(err)).title(title), cx);
 }
 
 /// A yes/no question; closing the dialog answers no.

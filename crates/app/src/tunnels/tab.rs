@@ -21,7 +21,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Task,
-    Window, div,
+    Window, div, px,
 };
 
 use super::Running;
@@ -31,6 +31,11 @@ use crate::i18n::{t, tf};
 use crate::model::AppModel;
 use crate::shell::workspace::{TabInfo, TabItem, Workspace};
 use crate::ui::{DotStatus, EmptyState, StatusDot};
+
+/// The addresses and the traffic line get twice the room of a switch, and are cut first.
+const TEXT_SPAN: usize = 2;
+/// Room for the longest Start label and the menu, so they never leave the window.
+const ACTIONS_WIDTH: f32 = 144.;
 
 /// How often byte counts refresh while the tab is open: the core does not signal them.
 const BYTES_EVERY: Duration = Duration::from_secs(1);
@@ -225,7 +230,7 @@ impl TunnelsTab {
         };
         let line = row.line(host_name).map(|(text, warning)| {
             let color = if warning {
-                theme.warning
+                crate::theme::status_text(theme.warning, cx)
             } else if row.failed() {
                 theme.danger
             } else {
@@ -265,7 +270,7 @@ impl TunnelsTab {
         let theme = cx.theme();
         let warning = preview.as_ref().is_some_and(|(_, w)| *w);
         let color = if warning {
-            theme.warning
+            crate::theme::status_text(theme.warning, cx)
         } else {
             theme.muted_foreground
         };
@@ -368,11 +373,23 @@ impl TunnelsTab {
                 };
                 TableRow::new()
                     .id(SharedString::from(format!("tunnel-row-{id}")))
-                    .child(TableCell::new().child(self.tunnel_cell(tunnel, preview, cx)))
-                    .child(TableCell::new().child(self.status_cell(&row, &id, &host.name, cx)))
+                    .child(
+                        TableCell::new()
+                            .col_span(TEXT_SPAN)
+                            .min_w_0()
+                            .child(self.tunnel_cell(tunnel, preview, cx)),
+                    )
+                    .child(
+                        TableCell::new()
+                            .col_span(TEXT_SPAN)
+                            .min_w_0()
+                            .child(self.status_cell(&row, &id, &host.name, cx)),
+                    )
                     .child(TableCell::new().child(at_connect))
                     .child(
                         TableCell::new()
+                            .flex_none()
+                            .w(px(ACTIONS_WIDTH))
                             .text_right()
                             .child(h_flex().gap_1().justify_end().child(toggle).child(menu)),
                     )
@@ -384,11 +401,21 @@ impl TunnelsTab {
             .child(
                 TableHeader::new().child(
                     TableRow::new()
-                        .child(head("tunnels.columns.tunnel", "Tunnel"))
-                        .child(head("tunnels.columns.status", "Status"))
+                        .child(
+                            head("tunnels.columns.tunnel", "Tunnel")
+                                .col_span(TEXT_SPAN)
+                                .min_w_0(),
+                        )
+                        .child(
+                            head("tunnels.columns.status", "Status")
+                                .col_span(TEXT_SPAN)
+                                .min_w_0(),
+                        )
                         .child(head("tunnels.columns.atConnect", "At connect"))
                         .child(
                             TableHead::new()
+                                .flex_none()
+                                .w(px(ACTIONS_WIDTH))
                                 .text_right()
                                 .child(t("tunnels.columns.actions", "Actions")),
                         ),

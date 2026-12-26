@@ -71,7 +71,7 @@ pub fn settings_group(cx: &App) -> SettingGroup {
     if mode(cx) == HistoryMode::WithBodies {
         items.push(
             SettingItem::render(|_, _, cx| {
-                div().text_sm().text_color(cx.theme().warning).child(tf(
+                div().text_sm().text_color(crate::theme::status_text(cx.theme().warning, cx)).child(tf(
                     "settings.history.bodiesNote",
                     "Response bodies can hold tokens or personal data that Carapace cannot recognise. The first {size} of each text body is stored.",
                     &[("size", &format::size(MAX_STORED_BODY as u64))],

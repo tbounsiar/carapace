@@ -3,7 +3,7 @@
 
 use gpui_kit::component::IndexPath;
 use gpui_kit::component::form::{field, v_form};
-use gpui_kit::component::select::{Select, SelectItem, SelectState};
+use gpui_kit::component::select::{SearchableVec, Select, SelectItem, SelectState};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, Focusable as _, IntoElement, ParentElement as _, Render,
     SharedString, Window,
@@ -33,7 +33,7 @@ impl SelectItem for Place {
 }
 
 pub struct MoveForm {
-    picker: Entity<SelectState<Vec<Place>>>,
+    picker: Entity<SelectState<SearchableVec<Place>>>,
 }
 
 impl Render for MoveForm {
@@ -63,8 +63,15 @@ pub fn open(node_id: String, window: &mut Window, cx: &mut App) {
             label: d.label.clone().into(),
         })
         .collect();
-    let picker =
-        cx.new(|cx| SelectState::new(items, Some(IndexPath::new(0)), window, cx).searchable(true));
+    let picker = cx.new(|cx| {
+        SelectState::new(
+            SearchableVec::new(items),
+            Some(IndexPath::new(0)),
+            window,
+            cx,
+        )
+        .searchable(true)
+    });
     let focus = picker.focus_handle(cx);
     let form = cx.new(|_| MoveForm {
         picker: picker.clone(),

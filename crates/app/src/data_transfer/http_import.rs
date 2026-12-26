@@ -23,11 +23,12 @@ use gpui_kit::{
     Render, SharedString, Styled as _, Subscription, Task, Window, div, px,
 };
 
-use super::{count_text, join, notify, notify_error, pick_open};
+use super::{count_text, join, notify_error, pick_open};
 use crate::backend::BackendExt;
 use crate::i18n::{t, tf};
 use crate::manage::{call, location};
 use crate::model::AppModel;
+use crate::ui::notify;
 use carapace_core::data_transfer::plan::ItemKind;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -718,7 +719,7 @@ pub fn import_postman(project_id: Option<String>, parent_id: Option<String>, cx:
                         }
                         None => return,
                     };
-                    if let Some(window) = cx.active_window() {
+                    if let Some(window) = crate::ui::any_window(cx) {
                         let _ = window.update(cx, |_, window, cx| {
                             let view = cx.new(|cx| {
                                 HttpImportView::new(

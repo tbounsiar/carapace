@@ -47,7 +47,7 @@ use crate::backend::BackendExt;
 use crate::i18n::{error_text, t, tf};
 use crate::manage::form_dialog::{self, Closer};
 use crate::manage::notify_error;
-use crate::ui::EmptyState;
+use crate::ui::{EmptyState, notify};
 
 fn stopped() -> CommandError {
     CommandError::new("unknown", "the operation stopped before it finished")
@@ -63,12 +63,6 @@ fn clear_inputs(window: gpui_kit::AnyWindowHandle, inputs: Vec<Entity<InputState
         });
     })
     .detach();
-}
-
-fn notify(note: Notification, cx: &mut App) {
-    if let Some(window) = cx.active_window() {
-        let _ = window.update(cx, |_, window, cx| window.push_notification(note, cx));
-    }
 }
 
 pub fn type_label(key: &KeyView) -> String {
@@ -437,7 +431,12 @@ impl KeysPage {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let store = KeyStore::global(cx);
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
-        store.update(cx, |s, cx| s.reload(cx));
+        // Files may have changed since an earlier visit; the first read already runs.
+        store.update(cx, |s, cx| {
+            if !s.loading {
+                s.reload(cx);
+            }
+        });
         Self {
             store,
             menu_open: None,
@@ -755,6 +754,8 @@ impl Render for KeysPage {
                         .justify_between()
                         .child(
                             v_flex()
+                                .flex_1()
+                                .min_w_0()
                                 .gap_1()
                                 .child(
                                     div()
@@ -768,7 +769,7 @@ impl Render for KeysPage {
                                 ))),
                         )
                         .when(has_keys || has_found, |d| {
-                            d.child(h_flex().gap_2().children(action_buttons()))
+                            d.child(h_flex().flex_none().gap_2().children(action_buttons()))
                         }),
                 )
                 .children(body)

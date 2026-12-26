@@ -402,6 +402,9 @@ fn save_checked(patch: serde_json::Value, cx: &mut App) {
 
 fn colors(cx: &App) -> SettingGroup {
     let accent_on = super::try_get(cx).is_some_and(|s| s.accent_color.is_some());
+    let set = super::try_get(cx)
+        .and_then(|s| s.palette)
+        .unwrap_or_default();
     let group = SettingGroup::new()
         .title(t("settings.colors.title", "Colors"))
         .item(theme_item())
@@ -411,16 +414,7 @@ fn colors(cx: &App) -> SettingGroup {
                 SettingField::dropdown(
                     palette::PALETTES
                         .iter()
-                        .map(|p| {
-                            (
-                                SharedString::from(p.name()),
-                                SharedString::from(format!(
-                                    "{} — {}",
-                                    palette_label(*p),
-                                    palette_note(*p)
-                                )),
-                            )
-                        })
+                        .map(|p| (SharedString::from(p.name()), palette_label(*p)))
                         .collect(),
                     |cx| {
                         super::get(cx)
@@ -433,9 +427,14 @@ fn colors(cx: &App) -> SettingGroup {
                 ),
             )
             .id("palette")
-            .description(t(
-                "settings.colors.note",
-                "Each set has a light and a dark version; Theme picks which one shows. Terminals follow too.",
+            // The menu names the sets only: with its note, the longest did not fit the button.
+            .description(format!(
+                "{}\n{}",
+                crate::connect::prompts::sentence(&palette_note(set)),
+                t(
+                    "settings.colors.note",
+                    "Each set has a light and a dark version; Theme picks which one shows. Terminals follow too.",
+                )
             )),
         )
         .item(

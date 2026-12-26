@@ -272,6 +272,35 @@ fn to_hex(c: Hsla) -> u32 {
     (byte(rgba.r) << 16) | (byte(rgba.g) << 8) | byte(rgba.b)
 }
 
+/// A status color as text on the page: darker (or lighter on a dark theme) until it reads at the
+/// set's text contrast. The amber and green of the light theme only suit dots and fills.
+pub fn status_text(color: Hsla, cx: &App) -> Hsla {
+    let theme = Theme::global(cx);
+    let palette = crate::settings::try_get(cx)
+        .and_then(|s| s.palette)
+        .unwrap_or_default();
+    readable_on(
+        color,
+        to_hex(theme.background),
+        theme.is_dark(),
+        text_target(palette),
+    )
+}
+
+fn readable_on(color: Hsla, background: u32, dark: bool, target: f64) -> Hsla {
+    let mut text = to_hex(color);
+    if contrast(text, background) >= target {
+        return color;
+    }
+    let (mut l, c, h) = to_oklch(text);
+    let (step, end) = if dark { (STEP, 1.) } else { (-STEP, 0.) };
+    while contrast(text, background) < target && l != end {
+        l = (l + step).clamp(0., 1.);
+        text = from_oklch(l, c, h);
+    }
+    hsla(text)
+}
+
 /// The text on a filled status color (a "3 done" tag, a danger button): white, unless the
 /// color is light enough that near-black reads better, as the dark themes' greens are.
 fn on_status(fill: Hsla) -> Hsla {
@@ -296,12 +325,18 @@ fn readable_status_text(colors: &mut ThemeColor) {
 pub fn apply(palette: Palette, accent: Option<&str>, cx: &mut App) {
     Theme::update(cx, |theme| {
         let dark = theme.is_dark();
-        readable_status_text(&mut theme.colors);
         let background = if palette == Palette::Default {
             to_hex(theme.colors.background)
         } else {
             variant(palette, dark).surfaces[0]
         };
+        // Kit writes an info alert's text in this color, over a light tint of it.
+        let target = text_target(palette) + 0.5;
+        theme.colors.info = readable_on(theme.colors.info, background, dark, target);
+        // Kit's dark theme writes table headings in a grey that is nearly the background.
+        theme.colors.table_head_foreground =
+            readable_on(theme.colors.table_head_foreground, background, dark, target);
+        readable_status_text(&mut theme.colors);
         theme.colors.switch = hsla(off_track(background, dark));
     });
     let pick = accent.and_then(parse_hex);
@@ -353,6 +388,19 @@ mod tests {
     fn status_text_is_dark_on_a_light_fill_and_white_on_a_dark_one() {
         assert_eq!(to_hex(on_status(hsla(0x4ade80))), 0x111111);
         assert_eq!(to_hex(on_status(hsla(0x15803d))), 0xffffff);
+    }
+
+    #[test]
+    fn status_text_reads_on_the_page() {
+        let (amber, white) = (hsla(0xeab308), 0xffffff);
+        assert!(contrast(to_hex(amber), white) < 4.5);
+        let text = to_hex(readable_on(amber, white, false, 4.5));
+        assert!(contrast(text, white) >= 4.5);
+        // Already readable on a dark page: kept.
+        assert_eq!(readable_on(amber, 0x0a0a0a, true, 4.5), amber);
+        // A dim grey is lightened there.
+        let grey = to_hex(readable_on(hsla(0x525252), 0x0a0a0a, true, 4.5));
+        assert!(contrast(grey, 0x0a0a0a) >= 4.5);
     }
 
     #[test]

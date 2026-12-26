@@ -7,7 +7,6 @@ use carapace_core::config::Node;
 use carapace_core::config::model::AuthMethod;
 use carapace_core::edit;
 use carapace_core::key_edit::{self, DeployResult, KeyView};
-use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::form::{field, v_form};
 use gpui_kit::component::notification::Notification;
@@ -24,6 +23,7 @@ use crate::i18n::{t, tf};
 use crate::manage::form_dialog::{self, Closer};
 use crate::manage::notify_error;
 use crate::model::AppModel;
+use crate::ui::notify;
 
 #[derive(Clone)]
 pub struct HostItem {
@@ -188,12 +188,6 @@ impl Render for DeployForm {
                             }),
                     ),
             )
-    }
-}
-
-fn notify(note: Notification, cx: &mut App) {
-    if let Some(window) = cx.active_window() {
-        let _ = window.update(cx, |_, window, cx| window.push_notification(note, cx));
     }
 }
 

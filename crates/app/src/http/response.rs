@@ -18,6 +18,7 @@ use gpui_kit::{
 
 use super::format;
 use super::view::{Phase, RequestView, ResponseTab};
+use crate::connect::prompts::sentence;
 use crate::i18n::{error_text, t, tf};
 use crate::shell::workspace::Workspace;
 use crate::ui::EmptyState;
@@ -145,7 +146,7 @@ pub(super) fn pairs<'a>(
 }
 
 pub(super) fn redirect_held(host: &str, cx: &App) -> gpui_kit::Div {
-    div().text_sm().text_color(cx.theme().warning).child(tf(
+    div().text_sm().text_color(crate::theme::status_text(cx.theme().warning, cx)).child(tf(
         "requests.response.redirectHeld",
         "Redirect to {host} not followed: a request sent through a host only follows redirects to its own host and port.",
         &[("host", host)],
@@ -196,7 +197,7 @@ fn body_tab(view: &RequestView, result: &HttpResult, cx: &mut Context<RequestVie
             ..
         } => {
             let theme = cx.theme();
-            let warning = theme.warning;
+            let warning = crate::theme::status_text(theme.warning, cx);
             v_flex()
                 .size_full()
                 .gap_1()
@@ -270,7 +271,7 @@ pub(super) fn request_tab(
             muted(
                 tf(
                     "requests.response.sent.droppedAuth",
-                    "Authorization was not sent to {host}.",
+                    "The credentials were not sent to {host}.",
                     &[("host", host)],
                 ),
                 cx,
@@ -473,7 +474,7 @@ fn done(view: &RequestView, result: &HttpResult, cx: &mut Context<RequestView>) 
         })
         .child(history_button(view, cx));
     let redacted = (!result.redacted_names.is_empty()).then(|| {
-        div().text_xs().text_color(theme.warning).child(tf(
+        div().text_xs().text_color(crate::theme::status_text(theme.warning, cx)).child(tf(
             "requests.response.redacted",
             "The server sent back the value of {names}. It is shown as ••••••. Saved bodies contain it.",
             &[("names", &result.redacted_names.join(", "))],
@@ -589,8 +590,8 @@ pub fn panel(view: &RequestView, cx: &mut Context<RequestView>) -> AnyElement {
             let mut state = EmptyState::new(title)
                 .icon(IconName::TriangleAlert)
                 .description(match extra {
-                    Some(extra) => format!("{} {extra}", error_text(e)),
-                    None => error_text(e).to_string(),
+                    Some(extra) => format!("{} {extra}", sentence(&error_text(e))),
+                    None => sentence(&error_text(e)),
                 });
             state = state.size_full();
             if let Some((scope, name, label)) = view.variables_to_open(e, cx) {

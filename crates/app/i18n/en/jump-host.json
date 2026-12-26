@@ -8,6 +8,7 @@
   "noHosts": "No other hosts in this project",
   "noHostsHome": "No other hosts in Home",
   "missing": "Host missing",
+  "missingOnCard": "Jump host missing",
   "missingHelp": "The jump host was deleted or moved. Choose another or None.",
   "via": "via {jump}",
   "addressVia": "{address} via {jump}",

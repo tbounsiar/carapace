@@ -107,7 +107,7 @@
     "discard": "Descartar",
     "stop": "Dejar de editar",
     "emptyTitle": "No hay archivos editados",
-    "emptyText": "Abre un archivo remoto desde una pestaña Archivos: menú de la fila (…) → Abrir en un editor externo, o Mayús+Intro.",
+    "emptyText": "Abre un archivo remoto en una pestaña Archivos: clic derecho → Abrir en un editor externo, o Mayús+Intro.",
     "settings": "Configuración",
     "deletedHost": "Host eliminado",
     "noChanges": "No hay cambios que subir"

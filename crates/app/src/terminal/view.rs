@@ -21,7 +21,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::notification::Notification;
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, WindowExt as _};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _};
 use gpui_kit::{
     App, AppContext as _, Bounds, ClipboardItem, Context, Entity, EntityInputHandler, FocusHandle,
     Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
@@ -956,14 +956,7 @@ fn report_button(button: MouseButton) -> Option<MouseButtonCode> {
 }
 
 fn notify(title: SharedString, message: SharedString, cx: &mut App) {
-    // Deferred: the caller may be inside the window's own update.
-    cx.defer(move |cx| {
-        let Some(window) = cx.active_window() else {
-            return;
-        };
-        let note = Notification::error(message).title(title);
-        let _ = window.update(cx, |_, window, cx| window.push_notification(note, cx));
-    });
+    crate::ui::notify(Notification::error(message).title(title), cx);
 }
 
 impl TabItem for TerminalView {

@@ -84,16 +84,7 @@ pub fn apply<T: Send + 'static>(
 }
 
 pub fn notify_error(title: SharedString, error: &CommandError, cx: &mut App) {
-    let message = error_text(error);
-    let Some(window) = cx
-        .active_window()
-        .or_else(|| cx.windows().into_iter().next())
-    else {
-        log::warn!("{title}: {}", error.code);
-        return;
-    };
-    let note = Notification::error(message).title(title);
-    let _ = window.update(cx, |_, window, cx| window.push_notification(note, cx));
+    crate::ui::notify(Notification::error(error_text(error)).title(title), cx);
 }
 
 fn not_saved(noun: &str) -> SharedString {
@@ -516,7 +507,8 @@ pub fn node_menu(
     let places = destinations(AppModel::global(cx).read(cx), &id);
     let moving = id.clone();
     edit_items(menu, node)
-        .submenu(
+        .submenu_with_icon(
+            Some(IconName::FolderInput.into()),
             t("manage.moveTo", "Move to"),
             window,
             cx,

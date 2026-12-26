@@ -23,6 +23,7 @@ use gpui_kit::{App, Global, ParentElement as _, SharedString, Styled as _, Windo
 use crate::backend::BackendExt;
 use crate::files::listing::format_size;
 use crate::i18n::{error_text, t, tf};
+use crate::ui::notify;
 
 #[derive(Debug, Clone, PartialEq)]
 enum Phase {
@@ -81,15 +82,6 @@ pub fn init(cx: &mut App) {
 /// not read `settings.toml`.
 fn prefs(cx: &App) -> Prefs {
     Prefs::of(crate::settings::try_get(cx))
-}
-
-fn notify(note: Notification, cx: &mut App) {
-    if let Some(window) = cx
-        .active_window()
-        .or_else(|| cx.windows().into_iter().next())
-    {
-        let _ = window.update(cx, |_, window, cx| window.push_notification(note, cx));
-    }
 }
 
 fn notice(info: UpdateInfo, cx: &mut App) {
@@ -158,9 +150,6 @@ fn failure_text(stage: &str, e: &CommandError) -> String {
         }
     };
     let mut text = error_text(e).to_string();
-    if let Some(first) = text.get(..1) {
-        text = format!("{}{}", first.to_uppercase(), &text[1..]);
-    }
     if !text.ends_with('.') {
         text.push('.');
     }
@@ -198,7 +187,7 @@ pub fn check_now(cx: &mut App) {
         cx.update(|cx| match result {
             Some(Ok(Some(info))) => {
                 set_phase(Phase::Idle, cx);
-                if let Some(window) = cx.active_window() {
+                if let Some(window) = crate::ui::any_window(cx) {
                     let _ = window.update(cx, |_, window, cx| open_dialog(info, window, cx));
                 }
             }
@@ -596,7 +585,7 @@ pub fn settings_group() -> SettingGroup {
                 status.push(tf(
                     "settings.updates.lastChecked",
                     "Last checked: {when}",
-                    &[("when", when)],
+                    &[("when", &local_time(when))],
                 ));
             }
             if cfg!(debug_assertions) {
@@ -648,9 +637,24 @@ pub fn settings_group() -> SettingGroup {
         }))
 }
 
+/// The saved UTC time of a check as local date and time, minutes precision.
+fn local_time(when: &str) -> String {
+    chrono::DateTime::parse_from_rfc3339(when)
+        .map(|t| crate::files::listing::format_modified(t.timestamp()))
+        .unwrap_or_else(|_| when.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_last_check_shows_as_a_short_local_time() {
+        let shown = local_time("2026-12-26T09:49:12.939Z");
+        assert_eq!(shown.len(), "2026-12-26 10:49".len(), "{shown}");
+        assert!(shown.starts_with("2026-12-2"), "{shown}");
+        assert_eq!(local_time("soon"), "soon");
+    }
 
     #[test]
     fn failure_texts_say_what_to_do() {

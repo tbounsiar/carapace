@@ -602,11 +602,9 @@ impl HostEditor {
                     e.browsed = None;
                     cx.notify();
                 });
-                if let Some(window) = cx.active_window() {
-                    let note = Notification::success(key.key.name.clone())
-                        .title(t("projectTree.hostDialog.keyRegistered", "Key registered"));
-                    let _ = window.update(cx, |_, window, cx| window.push_notification(note, cx));
-                }
+                let note = Notification::success(key.key.name.clone())
+                    .title(t("projectTree.hostDialog.keyRegistered", "Key registered"));
+                crate::ui::notify(note, cx);
             })),
             window,
             cx,
@@ -787,7 +785,11 @@ fn labelled(
 impl Render for HostEditor {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let (muted, danger, warning) = (theme.muted_foreground, theme.danger, theme.warning);
+        let (muted, danger, warning) = (
+            theme.muted_foreground,
+            theme.danger,
+            crate::theme::status_text(theme.warning, cx),
+        );
         let errors = self.draft(cx).check();
         let preview = self.address_preview(cx);
         let show = self.tried;

@@ -102,27 +102,95 @@ pub fn tf(key: &'static str, english: &'static str, args: &[(&str, &str)]) -> Sh
 }
 
 /// The text of a backend error in the current language: its key and params when the
-/// translation exists, else the English message it carries, as a sentence.
+/// translation exists, else the English message it carries. Starts with a capital, unless it
+/// starts with a value such as a host name or a path, which keeps its spelling.
 pub fn error_text(error: &CommandError) -> SharedString {
     let Some(text) = error.key.and_then(lookup) else {
         return sentence(&error.message).into();
     };
-    let params: Vec<(String, String)> = error
-        .params
+    message_text(text, &error.params, &error.message, true).into()
+}
+
+/// Params that hold a word of the message ("host", "hostname"), not a value of the user.
+const WORD_PARAMS: [&str; 3] = ["what", "field", "kind"];
+
+/// `text` filled with `params`. `english`: the message in English. `whole`: the result stands
+/// on its own, so it starts like a sentence.
+fn message_text(
+    text: &str,
+    params: &serde_json::Map<String, serde_json::Value>,
+    english: &str,
+    whole: bool,
+) -> String {
+    let lang = lang_of(current());
+    let filled: Vec<(&str, String)> = params
         .iter()
         .map(|(name, value)| {
-            let value = match value {
-                serde_json::Value::String(s) => s.clone(),
-                other => other.to_string(),
-            };
-            (name.clone(), value)
+            // A message that starts with another one: that one starts the sentence.
+            let first = whole && text.starts_with(&format!("{{{name}}}"));
+            (name.as_str(), param_text(value, english, first))
         })
         .collect();
-    let args: Vec<(&str, &str)> = params
-        .iter()
-        .map(|(n, v)| (n.as_str(), v.as_str()))
-        .collect();
-    format(text, &args, lang_of(current())).into()
+    let args: Vec<(&str, &str)> = filled.iter().map(|(n, v)| (*n, v.as_str())).collect();
+    let out = format(text, &args, lang);
+    if whole && starts_with_words(text, &args, lang) {
+        capitalized(&out)
+    } else {
+        out
+    }
+}
+
+/// A param as text. The core nests messages (`{ key?, params?, message }`, or a list of them)
+/// inside others: each is translated too. `whole`: as in [`message_text`].
+fn param_text(value: &serde_json::Value, english: &str, whole: bool) -> String {
+    use serde_json::{Map, Value};
+    match value {
+        Value::String(s) => s.clone(),
+        Value::Object(fields) if fields.contains_key("message") => {
+            let message = fields["message"].as_str().unwrap_or_default();
+            let none = Map::new();
+            let params = fields.get("params").and_then(Value::as_object);
+            match fields.get("key").and_then(Value::as_str).and_then(lookup) {
+                Some(text) => message_text(text, params.unwrap_or(&none), message, whole),
+                None if whole => sentence(message),
+                None => message.to_owned(),
+            }
+        }
+        Value::Array(items) => {
+            // One per line when the English has it so (the problems of a data file).
+            let lines = english.contains('\n');
+            items
+                .iter()
+                .enumerate()
+                .map(|(i, v)| param_text(v, english, whole && (i == 0 || lines)))
+                .collect::<Vec<_>>()
+                .join(if lines { "\n" } else { "; " })
+        }
+        other => other.to_string(),
+    }
+}
+
+/// Whether `text`, once filled, starts with words of its own rather than with a value.
+fn starts_with_words(text: &str, args: &[(&str, &str)], lang: Lang) -> bool {
+    if !text.starts_with(['{', '#']) {
+        return true;
+    }
+    let Some(len) = group_len(text) else {
+        return false;
+    };
+    let inner = &text[1..len - 1];
+    match chosen_branch(inner, args, lang) {
+        Some((body, _)) => starts_with_words(body, args, lang),
+        None => WORD_PARAMS.contains(&inner.trim()),
+    }
+}
+
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map(|c| c.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
 }
 
 /// `message` with its first word capitalized: backend messages are lowercase ("the ssh client
@@ -133,14 +201,11 @@ fn sentence(message: &str) -> String {
     let plain_word = message.len() > first.len()
         && first.chars().next().is_some_and(char::is_lowercase)
         && first.chars().all(char::is_alphabetic);
-    if !plain_word {
-        return message.to_owned();
+    if plain_word {
+        capitalized(message)
+    } else {
+        message.to_owned()
     }
-    let mut chars = message.chars();
-    chars
-        .next()
-        .map(|c| c.to_uppercase().chain(chars).collect())
-        .unwrap_or_default()
 }
 
 /// Sets `text` as the placeholder of `input` when it differs. An input keeps the placeholder it
@@ -182,10 +247,31 @@ fn arg<'a>(args: &[(&str, &'a str)], name: &str) -> Option<&'a str> {
 
 /// Writes `text` with its placeholders filled. `count`: what `#` stands for inside a plural
 /// branch.
-fn render(text: &str, args: &[(&str, &str)], lang: Lang, count: Option<&str>, out: &mut String) {
+fn render<'a>(
+    text: &'a str,
+    args: &[(&str, &'a str)],
+    lang: Lang,
+    count: Option<&'a str>,
+    out: &mut String,
+) {
     let mut rest = text;
-    while let Some(start) = rest.find(['{', '#']) {
+    while let Some(start) = rest.find(['{', '#', '\'']) {
         out.push_str(&rest[..start]);
+        if let Some(quoted) = rest[start..].strip_prefix('\'') {
+            // ICU quoting: `'{name}'` is the text "{name}". Any other apostrophe is itself.
+            let end = quoted.find('\'').filter(|_| quoted.starts_with(['{', '}']));
+            match end {
+                Some(end) => {
+                    out.push_str(&quoted[..end]);
+                    rest = &quoted[end + 1..];
+                }
+                None => {
+                    out.push('\'');
+                    rest = quoted;
+                }
+            }
+            continue;
+        }
         if rest[start..].starts_with('#') {
             out.push_str(count.unwrap_or("#"));
             rest = &rest[start + 1..];
@@ -219,18 +305,17 @@ fn group_len(s: &str) -> Option<usize> {
     None
 }
 
-fn placeholder(
-    inner: &str,
-    args: &[(&str, &str)],
+fn placeholder<'a>(
+    inner: &'a str,
+    args: &[(&str, &'a str)],
     lang: Lang,
-    count: Option<&str>,
+    count: Option<&'a str>,
     out: &mut String,
 ) {
     let mut parts = inner.splitn(3, ',');
     let name = parts.next().unwrap_or_default().trim();
-    let value = arg(args, name);
-    let (Some(kind), Some(branches)) = (parts.next(), parts.next()) else {
-        match value {
+    if parts.count() < 2 {
+        match arg(args, name) {
             Some(v) => out.push_str(v),
             None => {
                 out.push('{');
@@ -239,10 +324,24 @@ fn placeholder(
             }
         }
         return;
-    };
-    let branches = parse_branches(branches);
-    let value = value.unwrap_or_default().trim();
-    let chosen = if kind.trim() == "plural" {
+    }
+    if let Some((body, plural)) = chosen_branch(inner, args, lang) {
+        render(body, args, lang, plural.or(count), out);
+    }
+}
+
+/// The branch a `name, plural, ...` or `name, select, ...` placeholder takes, with the count of
+/// a plural.
+fn chosen_branch<'a>(
+    inner: &'a str,
+    args: &[(&str, &'a str)],
+    lang: Lang,
+) -> Option<(&'a str, Option<&'a str>)> {
+    let mut parts = inner.splitn(3, ',');
+    let name = parts.next().unwrap_or_default().trim();
+    let (kind, branches) = (parts.next()?, parse_branches(parts.next()?));
+    let value = arg(args, name).unwrap_or_default().trim();
+    if kind.trim() == "plural" {
         let n: f64 = value.parse().unwrap_or(0.0);
         branch(&branches, &format!("={value}"))
             .or_else(|| branch(&branches, plural_category(lang, n)))
@@ -251,10 +350,7 @@ fn placeholder(
     } else {
         branch(&branches, value)
             .or_else(|| branch(&branches, "other"))
-            .map(|b| (b, count))
-    };
-    if let Some((body, count)) = chosen {
-        render(body, args, lang, count, out);
+            .map(|b| (b, None))
     }
 }
 
@@ -356,6 +452,94 @@ mod tests {
         assert_eq!(error_text(&error), "Fallback text");
         error.key = Some("does.not.exist");
         assert_eq!(error_text(&error), "Fallback text");
+    }
+
+    #[test]
+    fn quoted_braces_are_text() {
+        let text = "{field} has a malformed $'{...}' reference, it's not $'{name}'";
+        assert_eq!(
+            format(text, &[("field", "port"), ("name", "x")], Lang::En),
+            "port has a malformed ${...} reference, it's not ${name}"
+        );
+    }
+
+    /// The text of an error made the way the core makes it.
+    fn core_error(text: carapace_core::text::Text) -> SharedString {
+        error_text(&CommandError::new("x", text))
+    }
+
+    #[test]
+    fn errors_start_with_a_capital_but_keep_the_users_values() {
+        use carapace_core::text;
+        assert_eq!(
+            core_error(text!(
+                "errors.files.notConnected",
+                "the host is not connected"
+            )),
+            "The host is not connected"
+        );
+        assert_eq!(
+            core_error(text!(
+                "errors.config.notFound",
+                "{what} not found",
+                what = "host"
+            )),
+            "Host not found"
+        );
+        assert_eq!(
+            core_error(text!(
+                "errors.http.viaNotConnected",
+                "{host} is not connected.",
+                host = "web-1"
+            )),
+            "web-1 is not connected."
+        );
+        assert_eq!(
+            core_error(text!(
+                "errors.http.missingVariablesNone",
+                "{names} is not defined",
+                names = "token",
+                count = 1
+            )),
+            "token is not defined"
+        );
+    }
+
+    #[test]
+    fn nested_errors_are_translated_not_shown_as_json() {
+        use carapace_core::text;
+        use carapace_core::text::{Text, param};
+        let port = || {
+            text!(
+                "errors.config.portRange",
+                "port must be between {min} and {max}",
+                min = 1,
+                max = 65535
+            )
+        };
+        assert_eq!(
+            core_error(Text::new(
+                "errors.config.invalidFields",
+                "port must be between 1 and 65535; the rest is fine".into(),
+                vec![("errors", param(&[port(), Text::plain("the rest is fine")]))],
+            )),
+            "Port must be between 1 and 65535; the rest is fine"
+        );
+        let who = text!(
+            "errors.dataTransfer.itemNamed",
+            "{kind} “{name}”",
+            kind = "host",
+            name = "web"
+        );
+        assert_eq!(
+            core_error(text!(
+                "errors.dataTransfer.itemError",
+                "{who}: {error}.",
+                who = who,
+                error = port()
+            )),
+            "Host “web”: port must be between 1 and 65535."
+        );
     }
 
     #[test]

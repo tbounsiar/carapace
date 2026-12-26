@@ -44,6 +44,7 @@
   },
   "delete": {
     "label": "删除环境？",
+    "empty": "将删除“{name}”，以及为其保存的密码。",
     "content": "将删除“{name}”及其 {count, plural, other {# 个变量}}，以及其密钥值和为其保存的密码。",
     "connections": "{count, plural, other {# 个打开的连接正在使用它：将被关闭。}}",
     "failed": "环境未删除"

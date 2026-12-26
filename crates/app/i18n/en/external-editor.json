@@ -107,7 +107,7 @@
     "discard": "Discard",
     "stop": "Stop editing",
     "emptyTitle": "No edited files",
-    "emptyText": "Open a remote file from a Files tab: row menu (…) → Open in external editor, or Shift+Enter.",
+    "emptyText": "Open a remote file from a Files tab: right-click it → Open in external editor, or press Shift+Enter.",
     "settings": "Settings",
     "deletedHost": "Deleted host",
     "noChanges": "No changes to upload"

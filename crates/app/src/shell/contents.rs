@@ -206,7 +206,7 @@ fn host_card(host: &Host, cx: &App) -> AnyElement {
     .max_w(px(CARD_MAX_WIDTH))
     .status(status.dot, status.word.clone())
     .details(details.join(" · "))
-    .problem((jump == Some(None)).then(|| t("jumpHost.missing", "Host missing")))
+    .problem((jump == Some(None)).then(|| t("jumpHost.missingOnCard", "Jump host missing")))
     .menu(
         tf(
             "dashboard.card.actionsFor",

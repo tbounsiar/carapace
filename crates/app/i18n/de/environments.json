@@ -44,6 +44,7 @@
   },
   "delete": {
     "label": "Umgebung löschen?",
+    "empty": "„{name}“ wird gelöscht, mit den dafür gespeicherten Passwörtern.",
     "content": "„{name}“ und {count, plural, one {seine # Variable werden} other {seine # Variablen werden}} gelöscht, mit den geheimen Werten und den dafür gespeicherten Passwörtern.",
     "connections": "{count, plural, one {1 offene Verbindung nutzt sie: Sie wird geschlossen.} other {# offene Verbindungen nutzen sie: Sie werden geschlossen.}}",
     "failed": "Umgebung nicht gelöscht"

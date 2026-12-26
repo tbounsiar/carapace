@@ -24,6 +24,7 @@ use gpui_kit::{
 
 use crate::backend::BackendExt;
 use crate::i18n::{error_text, t};
+use crate::ui::notify;
 
 /// The last state read or returned by a change.
 struct Current(Option<AnalyticsState>);
@@ -158,12 +159,6 @@ pub fn open_privacy_page(cx: &mut App) {
         }
     })
     .detach();
-}
-
-fn notify(note: Notification, cx: &mut App) {
-    if let Some(window) = cx.active_window() {
-        let _ = window.update(cx, |_, window, cx| window.push_notification(note, cx));
-    }
 }
 
 fn privacy_link() -> Button {

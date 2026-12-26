@@ -107,7 +107,7 @@
     "discard": "Abandonner",
     "stop": "Arrêter la modification",
     "emptyTitle": "Aucun fichier édité",
-    "emptyText": "Ouvrez un fichier distant depuis un onglet Fichiers : menu de la ligne (…) → « Ouvrir dans un éditeur externe », ou Maj+Entrée.",
+    "emptyText": "Ouvrez un fichier distant dans un onglet Fichiers : clic droit → « Ouvrir dans un éditeur externe », ou Maj+Entrée.",
     "settings": "Paramètres",
     "deletedHost": "Hôte supprimé",
     "noChanges": "Aucune modification à envoyer"

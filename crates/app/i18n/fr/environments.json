@@ -44,6 +44,7 @@
   },
   "delete": {
     "label": "Supprimer l’environnement ?",
+    "empty": "« {name} » sera supprimé, avec les mots de passe enregistrés pour lui.",
     "content": "« {name} » et {count, plural, one {sa # variable seront supprimés} other {ses # variables seront supprimés}}, avec ses valeurs secrètes et les mots de passe enregistrés pour lui.",
     "connections": "{count, plural, one {1 connexion ouverte l’utilise : elle est fermée.} other {# connexions ouvertes l’utilisent : elles sont fermées.}}",
     "failed": "Environnement non supprimé"

@@ -44,6 +44,7 @@
   },
   "delete": {
     "label": "¿Eliminar el entorno?",
+    "empty": "Se eliminará «{name}», con las contraseñas guardadas para él.",
     "content": "Se eliminarán «{name}» y {count, plural, one {su # variable} other {sus # variables}}, con sus valores secretos y las contraseñas guardadas para él.",
     "connections": "{count, plural, one {1 conexión abierta lo usa: se cierra.} other {# conexiones abiertas lo usan: se cierran.}}",
     "failed": "Entorno no eliminado"

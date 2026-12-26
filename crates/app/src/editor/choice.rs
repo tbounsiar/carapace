@@ -9,7 +9,7 @@ use futures::channel::oneshot;
 use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
-use gpui_kit::component::{WindowExt as _, v_flex};
+use gpui_kit::component::{ActiveTheme as _, WindowExt as _, v_flex};
 use gpui_kit::{App, IntoElement, ParentElement as _, SharedString, Styled as _, Window, div};
 
 use crate::i18n::{t, tf};
@@ -244,7 +244,7 @@ pub fn ask(
     let answer: Answer = Rc::new(RefCell::new(Some(tx)));
     let title = title(kind, name);
     let (text, detail) = text(kind, name, host);
-    window.open_dialog(cx, move |dialog, _, _| {
+    window.open_dialog(cx, move |dialog, _, cx| {
         let buttons = buttons(kind);
         // A hint names its button: it sits above all of them.
         let hints: Vec<(SharedString, SharedString)> = buttons
@@ -252,7 +252,11 @@ pub fn ask(
             .filter_map(|b| Some((b.label.clone(), b.hint.clone()?)))
             .collect();
         let body = if kind == ChoiceKind::Unsaved {
-            div().child(text.clone()).into_any_element()
+            div()
+                .text_sm()
+                .text_color(cx.theme().muted_foreground)
+                .child(text.clone())
+                .into_any_element()
         } else {
             let mut alert = Alert::warning("editor-choice-text", text.clone());
             if let Some(detail) = &detail {

@@ -836,7 +836,11 @@ fn views_of(
 impl Render for VariablesEditor {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let (muted, danger, warning) = (theme.muted_foreground, theme.danger, theme.warning);
+        let (muted, danger, warning) = (
+            theme.muted_foreground,
+            theme.danger,
+            crate::theme::status_text(theme.warning, cx),
+        );
         let checks = self.checks(cx);
         let valid = checks.iter().all(RowCheck::is_ok);
         let dirty = self.is_dirty(cx);

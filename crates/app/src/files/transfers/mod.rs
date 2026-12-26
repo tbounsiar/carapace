@@ -83,19 +83,9 @@ fn newer(previous: Option<&TransferView>, next: TransferView) -> Option<Transfer
     }
 }
 
-fn window_of(cx: &App) -> Option<AnyWindowHandle> {
-    cx.active_window()
-        .or_else(|| cx.windows().into_iter().next())
-}
-
 /// Shows an error notification in the main window.
 pub fn notify_error(title: SharedString, message: SharedString, cx: &mut App) {
-    let Some(window) = window_of(cx) else {
-        return;
-    };
-    let _ = window.update(cx, |_, window, cx| {
-        window.push_notification(Notification::error(message).title(title), cx);
-    });
+    crate::ui::notify(Notification::error(message).title(title), cx);
 }
 
 impl TransferQueue {
@@ -299,7 +289,7 @@ impl TransferQueue {
             return;
         }
         // Without a window the conflict stays queued for the next call.
-        let Some(window) = window_of(cx) else {
+        let Some(window) = crate::ui::any_window(cx) else {
             return;
         };
         while let Some(conflict) = self.conflicts.pop_front() {

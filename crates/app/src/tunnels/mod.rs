@@ -407,7 +407,7 @@ pub fn start_at_connect(info: &ConnectionInfo, began: std::time::Instant, cx: &m
                         &[("count", &failed.to_string()), ("host", &host.name)],
                     ))
                     .title(t("tunnels.notStarted.title", "Tunnels not started"));
-                    push(note, cx);
+                    crate::ui::notify(note, cx);
                 });
             }
             // Last: removing the entry drops this task's own handle.
@@ -415,15 +415,6 @@ pub fn start_at_connect(info: &ConnectionInfo, began: std::time::Instant, cx: &m
         });
         r.starts.insert(task_key, (n, task));
     });
-}
-
-fn push(note: Notification, cx: &mut App) {
-    if let Some(window) = cx
-        .active_window()
-        .or_else(|| cx.windows().into_iter().next())
-    {
-        let _ = window.update(cx, |_, window, cx| window.push_notification(note, cx));
-    }
 }
 
 /// Rewrites the saved tunnels of `host_id` with `change` applied to the list as saved, read and

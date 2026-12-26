@@ -653,6 +653,8 @@ impl Render for HomePage {
                     .gap_4()
                     .child(
                         v_flex()
+                            .flex_1()
+                            .min_w_0()
                             .gap_1()
                             .when_some(place, |col, place| {
                                 col.child(
@@ -668,7 +670,7 @@ impl Render for HomePage {
                             .child(div().text_xl().font_semibold().child(title))
                             .child(div().text_sm().text_color(muted).child(summary)),
                     )
-                    .child(h_flex().gap_2().child(actions).children(menu))
+                    .child(h_flex().flex_none().gap_2().child(actions).children(menu))
                     .into_any_element()
             }
         };

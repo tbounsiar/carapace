@@ -182,8 +182,8 @@ fn state_cell(row: &Row, cx: &App) -> impl IntoElement + use<> {
     let look = view::state_look(&row.file);
     let color = match look.tone {
         Tone::Busy | Tone::Neutral => theme.muted_foreground,
-        Tone::Positive => theme.success,
-        Tone::Warning => theme.warning,
+        Tone::Positive => crate::theme::status_text(theme.success, cx),
+        Tone::Warning => crate::theme::status_text(theme.warning, cx),
         Tone::Negative => theme.danger,
     };
     let reason = view::failure_reason(&row.file, row.host.as_deref())
@@ -195,6 +195,7 @@ fn state_cell(row: &Row, cx: &App) -> impl IntoElement + use<> {
             h_flex()
                 .gap_1()
                 .items_center()
+                .text_sm()
                 .text_color(color)
                 .when(look.tone == Tone::Busy, |r| {
                     r.child(Spinner::new().xsmall())
@@ -359,7 +360,7 @@ impl Render for EditedFilesPage {
         if files.is_empty() {
             return v_flex()
                 .size_full()
-                .p_4()
+                .p_6()
                 .gap_4()
                 .child(header)
                 .child(
@@ -367,7 +368,7 @@ impl Render for EditedFilesPage {
                         .icon(IconName::ExternalLink)
                         .description(t(
                             "externalEditor.page.emptyText",
-                            "Open a remote file from a Files tab: row menu (…) → Open in external editor, or Shift+Enter.",
+                            "Open a remote file from a Files tab: right-click it → Open in external editor, or press Shift+Enter.",
                         ))
                         .flex_1()
                         .child(
@@ -389,7 +390,7 @@ impl Render for EditedFilesPage {
             .collect();
         v_flex()
             .size_full()
-            .p_4()
+            .p_6()
             .gap_4()
             .child(header)
             .child(Alert::info(

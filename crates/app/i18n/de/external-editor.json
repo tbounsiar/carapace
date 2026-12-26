@@ -107,7 +107,7 @@
     "discard": "Verwerfen",
     "stop": "Bearbeitung beenden",
     "emptyTitle": "Keine bearbeiteten Dateien",
-    "emptyText": "Öffnen Sie eine entfernte Datei in einem Dateien-Tab: Zeilenmenü (…) → „In externem Editor öffnen“ oder Umschalt+Eingabe.",
+    "emptyText": "Öffnen Sie eine entfernte Datei in einem Dateien-Tab: Rechtsklick → „In externem Editor öffnen“ oder Umschalt+Eingabe.",
     "settings": "Einstellungen",
     "deletedHost": "Gelöschter Host",
     "noChanges": "Keine Änderungen zum Hochladen"

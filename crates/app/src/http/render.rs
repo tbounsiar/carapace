@@ -264,7 +264,11 @@ impl RequestView {
 
     fn preview_line(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let theme = cx.theme();
-        let (muted, danger, warning) = (theme.muted_foreground, theme.danger, theme.warning);
+        let (muted, danger, warning) = (
+            theme.muted_foreground,
+            theme.danger,
+            crate::theme::status_text(theme.warning, cx),
+        );
         let preview = self.preview(cx);
         let env = self.environment(cx).map(|(_, name)| name);
         let via = self.via(cx);
@@ -691,7 +695,7 @@ impl RequestView {
                         d.child(
                             div()
                                 .text_xs()
-                                .text_color(cx.theme().warning)
+                                .text_color(crate::theme::status_text(cx.theme().warning, cx))
                                 .child(message),
                         )
                     })
@@ -727,11 +731,19 @@ impl RequestView {
                                     }),
                             )
                             .when_some(error, |d, line| {
-                                d.child(div().text_xs().text_color(cx.theme().warning).child(tf(
-                                    "requests.body.invalidJson",
-                                    "Not valid JSON at line {line}. It is sent as typed.",
-                                    &[("line", &line.to_string())],
-                                )))
+                                d.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(crate::theme::status_text(
+                                            cx.theme().warning,
+                                            cx,
+                                        ))
+                                        .child(tf(
+                                            "requests.body.invalidJson",
+                                            "Not valid JSON at line {line}. It is sent as typed.",
+                                            &[("line", &line.to_string())],
+                                        )),
+                                )
                             }),
                     )
                     .child(self.body_editor(cx))

@@ -107,7 +107,7 @@
     "discard": "Descartar",
     "stop": "Parar de editar",
     "emptyTitle": "Nenhum arquivo editado",
-    "emptyText": "Abra um arquivo remoto em uma aba Arquivos: menu da linha (…) → Abrir no editor externo, ou Shift+Enter.",
+    "emptyText": "Abra um arquivo remoto em uma aba Arquivos: clique com o botão direito → Abrir no editor externo, ou Shift+Enter.",
     "settings": "Configurações",
     "deletedHost": "Host excluído",
     "noChanges": "Nenhuma alteração para enviar"

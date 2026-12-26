@@ -153,7 +153,7 @@ fn apply_choice(
             let _ = cx.update(|_, cx| {
                 if e.code == "blocked_type" {
                     let text = view::blocked_type_text(&file.name);
-                    super::push(
+                    crate::ui::notify(
                         gpui_kit::component::notification::Notification::error(text).title(title),
                         cx,
                     );

@@ -29,7 +29,7 @@ Limits: the URL is at most 8 KB, the body text at most 1 MB, and each table at m
 
 Every text field accepts `${name}`, with the rules described in [Variables](variables.md). A project request looks a name up in the active environment, then the project, then the global variables. A request at Home uses global variables only.
 
-The line under the request bar shows the resolved URL and the environment the request will be sent in. Switching the active environment updates it at once. A missing variable is named there, with a link to add it. Sending with a missing variable, or with a secret that has no value on this computer, sends nothing. The error has a button that opens the variables to fill in; the request tab stays open with your edits.
+The line under the request bar shows the resolved URL and the environment the request will be sent in. Switching the active environment updates it at once. A missing variable is named there. Sending with a missing variable, or with a secret that has no value on this computer, sends nothing. The error has a button that opens the variables to fill in; the request tab stays open with your edits.
 
 There is no confirmation before sending in a production environment. The production marker (red, with a shield) is shown next to the URL and on the response.
 

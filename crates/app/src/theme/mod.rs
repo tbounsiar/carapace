@@ -8,6 +8,8 @@ use crate::backend::BackendExt;
 
 pub mod palette;
 
+pub use palette::status_text;
+
 /// The user's choice; `System` follows the window appearance.
 pub struct ThemeChoice(pub Choice);
 
