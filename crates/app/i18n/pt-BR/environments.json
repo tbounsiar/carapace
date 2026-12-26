@@ -44,6 +44,7 @@
   },
   "delete": {
     "label": "Excluir o ambiente?",
+    "empty": "“{name}” será excluído, com as senhas salvas para ele.",
     "content": "“{name}” e {count, plural, one {sua # variável serão excluídos} other {suas # variáveis serão excluídos}}, com seus valores secretos e as senhas salvas para ele.",
     "connections": "{count, plural, one {1 conexão aberta o usa: ela é fechada.} other {# conexões abertas o usam: elas são fechadas.}}",
     "failed": "Ambiente não excluído"

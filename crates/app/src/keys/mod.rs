@@ -754,6 +754,8 @@ impl Render for KeysPage {
                         .justify_between()
                         .child(
                             v_flex()
+                                .flex_1()
+                                .min_w_0()
                                 .gap_1()
                                 .child(
                                     div()
@@ -767,7 +769,7 @@ impl Render for KeysPage {
                                 ))),
                         )
                         .when(has_keys || has_found, |d| {
-                            d.child(h_flex().gap_2().children(action_buttons()))
+                            d.child(h_flex().flex_none().gap_2().children(action_buttons()))
                         }),
                 )
                 .children(body)

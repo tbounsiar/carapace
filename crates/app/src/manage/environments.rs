@@ -326,14 +326,16 @@ pub fn delete_environment(
                 .collect()
         })
         .unwrap_or_default();
-    let mut content = tf(
+    let mut content = if env.variables.is_empty() {
+ tf("environments.delete.empty", "“{name}” will be deleted, with the passwords saved for it.", &[("name", &env.name)])
+ } else { tf(
         "environments.delete.content",
         "“{name}” and its {count, plural, one {# variable} other {# variables}} will be deleted, with its secret values and the passwords saved for it.",
         &[
             ("name", &env.name),
             ("count", &env.variables.len().to_string()),
         ],
-    )
+    ) }
     .to_string();
     content.push_str(&crate::external::view::delete_lines(&affected));
     let content = SharedString::from(content);

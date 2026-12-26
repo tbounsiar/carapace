@@ -179,7 +179,8 @@ pub fn subject(kind: SecretKind, target: &Target) -> String {
 pub fn sentence(message: &str) -> String {
     let mut out = message.trim().to_owned();
     if !out.ends_with(['.', '!', '?', '。', '！', '？']) {
-        out.push('.');
+        let chinese = out.ends_with(|c| matches!(c, '\u{4e00}'..='\u{9fff}'));
+        out.push(if chinese { '。' } else { '.' });
     }
     out
 }
@@ -538,6 +539,14 @@ mod tests {
         );
         let err = CommandError::new("host_unreachable", "no route");
         assert!(unresolved(&place, &err).starts_with("Stopped at app-gw (2 of 3): "));
+    }
+
+    #[test]
+    fn a_sentence_ends_with_the_full_stop_of_its_script() {
+        assert_eq!(sentence("Timed out"), "Timed out.");
+        assert_eq!(sentence("Really?"), "Really?");
+        assert_eq!(sentence("文字清晰易读"), "文字清晰易读。");
+        assert_eq!(sentence("已连接。"), "已连接。");
     }
 
     #[test]

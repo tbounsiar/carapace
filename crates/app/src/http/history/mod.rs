@@ -14,14 +14,14 @@ use carapace_core::config::HistoryMode;
 use carapace_core::http::format as pretty;
 use carapace_core::http::history::{Detail, HistoryError, Row, StoredBody};
 use chrono::{Local, TimeZone as _};
-use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::input::EditorState;
 use gpui_kit::component::notification::Notification;
+use gpui_kit::component::{ActiveTheme as _, WindowExt as _};
 use gpui_kit::{
     App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Focusable, Global,
-    KeyBinding, ParentElement as _, ScrollStrategy, SharedString, Subscription, Task,
+    KeyBinding, ParentElement as _, ScrollStrategy, SharedString, Styled as _, Subscription, Task,
     UniformListScrollHandle, WeakEntity, Window, actions, div,
 };
 
@@ -658,7 +658,12 @@ pub(super) fn confirm(
         let (clicked, entered, on_yes) = (act.clone(), act.clone(), go.clone());
         dialog
             .title(title.clone())
-            .child(div().child(text.clone()))
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(text.clone()),
+            )
             .footer(
                 DialogFooter::new()
                     .child(

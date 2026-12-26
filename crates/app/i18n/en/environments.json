@@ -44,6 +44,7 @@
   },
   "delete": {
     "label": "Delete environment?",
+    "empty": "“{name}” will be deleted, with the passwords saved for it.",
     "content": "“{name}” and its {count, plural, one {# variable} other {# variables}} will be deleted, with its secret values and the passwords saved for it.",
     "connections": "{count, plural, one {1 open connection uses it: it is closed.} other {# open connections use it: they are closed.}}",
     "failed": "Environment not deleted"
