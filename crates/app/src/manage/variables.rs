@@ -5,7 +5,7 @@
 //! eye is pressed, and dropped from the input when it is masked again unchanged; a changed value
 //! travels to the core as a `SecretString`.
 
-use carapace_core::config::{VariableKind, VariableScope};
+use carapace_core::config::{ConfigFile, Variable, VariableKind, VariableScope};
 use carapace_core::edit::{self, VariableInput, VariableView};
 use carapace_core::error::CommandError;
 use gpui_kit::assets::IconName;
@@ -26,7 +26,7 @@ use secrecy::{ExposeSecret as _, SecretString};
 use super::validate;
 use crate::backend::BackendExt;
 use crate::i18n::{error_text, t, tf};
-use crate::model::AppModel;
+use crate::model::{AppModel, ModelEvent};
 use crate::shell::workspace::Workspace;
 
 struct Row {
@@ -98,12 +98,29 @@ pub struct VariablesEditor {
     task: Task<()>,
     /// The variable whose value takes the focus once the rows are loaded.
     wanted: Option<String>,
+    /// The saved list the rows were made from.
+    base: Vec<Variable>,
+    /// The saved list is no longer `base` and the rows hold edits: saving would drop what was
+    /// added elsewhere.
+    changed_elsewhere: bool,
+    /// The config changed during a load, which may have read it before.
+    recheck: bool,
+    _config: Subscription,
     /// The eye's read, apart from `task` so it never cancels a load or a save.
     read_task: Task<()>,
 }
 
 impl VariablesEditor {
     pub fn new(scope: VariableScope, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let config = cx.subscribe_in(
+            &AppModel::global(cx),
+            window,
+            |this: &mut Self, _, event: &ModelEvent, window, cx| {
+                if let ModelEvent::ConfigChanged = event {
+                    this.follow_config(window, cx);
+                }
+            },
+        );
         let mut editor = Self {
             scope,
             rows: Vec::new(),
@@ -115,6 +132,10 @@ impl VariablesEditor {
             loaded_rows: 0,
             task: Task::ready(()),
             wanted: None,
+            base: Vec::new(),
+            changed_elsewhere: false,
+            recheck: false,
+            _config: config,
             read_task: Task::ready(()),
         };
         editor.load(window, cx);
@@ -141,17 +162,66 @@ impl VariablesEditor {
             let _ = this.update_in(cx, |this, window, cx| {
                 this.loading = false;
                 match result {
+                    // Typed while the list was read.
+                    Some(Ok(views)) if this.is_dirty(cx) => {
+                        this.changed_elsewhere = list_of(&views) != this.base;
+                    }
                     Some(Ok(views)) => {
                         this.set_rows(&views, window, cx);
+                        this.error = None;
                         this.focus_wanted(window, cx);
                         this.wanted = None;
                     }
                     Some(Err(e)) => this.error = Some(error_text(&e)),
                     None => {}
                 }
+                if std::mem::take(&mut this.recheck) {
+                    this.follow_config(window, cx);
+                }
                 cx.notify();
             });
         });
+    }
+
+    /// Follows a list saved elsewhere (an import, another view): reads it again when the rows
+    /// hold no edits, else blocks the save until [`Self::reload`].
+    fn follow_config(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.loading || self.saving {
+            self.recheck = true;
+            return;
+        }
+        let model = AppModel::global(cx);
+        let Some(saved) = model
+            .read(cx)
+            .config
+            .as_ref()
+            .and_then(|c| variables_of(c, &self.scope))
+        else {
+            return;
+        };
+        let differs = saved != self.base.as_slice();
+        if differs && !self.is_dirty(cx) {
+            self.saved = false;
+            self.load(window, cx);
+            return;
+        }
+        if self.changed_elsewhere != differs {
+            self.changed_elsewhere = differs;
+            cx.notify();
+        }
+    }
+
+    /// Drops the edits and shows the saved list.
+    fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.saving {
+            return;
+        }
+        self.rows.clear();
+        self.loaded_rows = 0;
+        self.base.clear();
+        self.changed_elsewhere = false;
+        self.load(window, cx);
+        cx.notify();
     }
 
     /// Puts the focus on the value of variable `name`, reading the scope again when it has no
@@ -193,6 +263,8 @@ impl VariablesEditor {
     fn set_rows(&mut self, views: &[VariableView], window: &mut Window, cx: &mut Context<Self>) {
         self.rows.clear();
         self.loaded_rows = views.len();
+        self.base = list_of(views);
+        self.changed_elsewhere = false;
         for v in views {
             let row = self.new_row(Some(v), window, cx);
             self.rows.push(row);
@@ -458,7 +530,11 @@ impl VariablesEditor {
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.saving || self.loading || !self.checks(cx).iter().all(RowCheck::is_ok) {
+        if self.saving
+            || self.loading
+            || self.changed_elsewhere
+            || !self.checks(cx).iter().all(RowCheck::is_ok)
+        {
             return;
         }
         if !validate::variable_count(self.rows.len()) {
@@ -472,19 +548,32 @@ impl VariablesEditor {
             backend.analytics.clone(),
         );
         let scope = self.scope.clone();
+        let base = self.base.clone();
+        let given: Vec<Variable> = inputs
+            .iter()
+            .map(|i| Variable {
+                name: i.name.clone(),
+                kind: i.kind,
+                value: i.value.clone(),
+            })
+            .collect();
         let save = backend.blocking(move || {
-            let views = edit::set_variables_in(&store, &secrets, Some(&analytics), &scope, inputs)?;
-            Ok(views)
+            let result =
+                edit::set_variables_in(&store, &secrets, Some(&analytics), &scope, &base, inputs);
+            // The keychain can fail once the list is written: a retry then starts from it.
+            let written = result.is_err()
+                && store
+                    .snapshot()
+                    .is_ok_and(|c| variables_of(&c, &scope) == Some(given.as_slice()));
+            (result, written.then_some(given))
         });
         self.saving = true;
         self.error = None;
         cx.notify();
         self.task = cx.spawn_in(window, async move |this, cx| {
-            let result = save.await.unwrap_or_else(|| {
-                Err(CommandError::new(
-                    "unknown",
-                    "the save stopped before it finished",
-                ))
+            let (result, written) = save.await.unwrap_or_else(|| {
+                let stopped = CommandError::new("unknown", "the save stopped before it finished");
+                (Err(stopped), None)
             });
             let _ = this.update_in(cx, |this, window, cx| {
                 this.saving = false;
@@ -494,8 +583,23 @@ impl VariablesEditor {
                         this.saved = true;
                         AppModel::global(cx).update(cx, |m, cx| m.reload(cx));
                     }
-                    Err(e) => this.error = Some(error_text(&e)),
+                    // The list changed and the model does not know it yet.
+                    Err(e) if e.code == "conflict" => {
+                        this.changed_elsewhere = true;
+                        AppModel::global(cx).update(cx, |m, cx| m.reload(cx));
+                    }
+                    Err(e) => {
+                        this.error = Some(error_text(&e));
+                        if let Some(written) = written {
+                            this.base = written;
+                            AppModel::global(cx).update(cx, |m, cx| m.reload(cx));
+                        } else if this.recheck {
+                            this.recheck = false;
+                            this.follow_config(window, cx);
+                        }
+                    }
                 }
+                this.recheck = false;
                 cx.notify();
             });
         });
@@ -672,6 +776,36 @@ impl OpenEditors {
     }
 }
 
+/// The variables of `scope` in the saved config, `None` when the scope is gone.
+fn variables_of<'a>(config: &'a ConfigFile, scope: &VariableScope) -> Option<&'a [Variable]> {
+    match scope {
+        VariableScope::Global => Some(&config.variables),
+        VariableScope::Project { project_id } => {
+            config.project(project_id).map(|p| p.variables.as_slice())
+        }
+        VariableScope::Environment {
+            project_id,
+            environment_id,
+        } => config
+            .project(project_id)?
+            .environments
+            .iter()
+            .find(|e| &e.id == environment_id)
+            .map(|e| e.variables.as_slice()),
+    }
+}
+
+fn list_of(views: &[VariableView]) -> Vec<Variable> {
+    views
+        .iter()
+        .map(|v| Variable {
+            name: v.name.clone(),
+            kind: v.kind,
+            value: v.value.clone(),
+        })
+        .collect()
+}
+
 /// The variables of `scope` in a config view.
 fn views_of(
     view: edit::ConfigView,
@@ -712,6 +846,7 @@ impl Render for VariablesEditor {
             .collect();
         let this = cx.entity().downgrade();
         let add = this.clone();
+        let reload = this.clone();
         v_flex()
             .id("variables-editor")
             .gap_3()
@@ -749,6 +884,24 @@ impl Render for VariablesEditor {
                         .child(format!("{}: {e}", t("variables.editor.saveFailed", "Variables not saved"))),
                 )
             })
+            .when(self.changed_elsewhere, |d| {
+                d.child(
+                    h_flex()
+                        .gap_3()
+                        .child(div().flex_1().min_w_0().text_sm().text_color(warning).child(t(
+                            "variables.editor.changedElsewhere",
+                            "These variables were changed elsewhere, for example by an import. Reload to see them; your unsaved changes here will be dropped.",
+                        )))
+                        .child(
+                            Button::new("variables-reload")
+                                .small()
+                                .label(t("variables.editor.reload", "Reload"))
+                                .on_click(move |_, window, cx| {
+                                    let _ = reload.update(cx, |this, cx| this.reload(window, cx));
+                                }),
+                        ),
+                )
+            })
             .child(
                 h_flex()
                     .gap_2()
@@ -768,7 +921,13 @@ impl Render for VariablesEditor {
                             .primary()
                             .label(t("common.save", "Save"))
                             .loading(self.saving)
-                            .disabled(!dirty || !valid || self.loading || self.saving)
+                            .disabled(
+                                !dirty
+                                    || !valid
+                                    || self.loading
+                                    || self.saving
+                                    || self.changed_elsewhere,
+                            )
                             .on_click(move |_, window, cx| {
                                 let _ = this.update(cx, |this, cx| this.save(window, cx));
                             }),
@@ -1069,6 +1228,174 @@ mod tests {
             let file = std::fs::read_to_string(dir.path().join("data.json")).unwrap();
             assert!(file.contains("db.example"));
             assert!(!file.contains("s3cret"), "no secret value in the file");
+        }
+
+        fn plain(name: &str, value: &str) -> Variable {
+            Variable {
+                name: name.into(),
+                kind: VariableKind::Plain,
+                value: Some(value.into()),
+            }
+        }
+
+        /// A project and an environment, as scopes next to the global one.
+        fn scopes(cx: &mut TestAppContext) -> [VariableScope; 3] {
+            let store = cx.read(|cx| cx.backend().store.clone());
+            let project_id = store.create_project("p").unwrap().id;
+            let kind = carapace_core::config::EnvironmentKind::Development;
+            let environment_id = store
+                .create_environment(&project_id, "dev", kind)
+                .unwrap()
+                .id;
+            [
+                VariableScope::Global,
+                VariableScope::Project {
+                    project_id: project_id.clone(),
+                },
+                VariableScope::Environment {
+                    project_id,
+                    environment_id,
+                },
+            ]
+        }
+
+        fn names(e: &VariablesEditor, cx: &App) -> Vec<String> {
+            e.rows
+                .iter()
+                .map(|r| r.name.read(cx).value().to_string())
+                .collect()
+        }
+
+        fn start(cx: &mut TestAppContext) -> tempfile::TempDir {
+            cx.executor().allow_parking();
+            let dir = tempfile::tempdir().unwrap();
+            let (backend, _memory) = Backend::for_tests(dir.path().to_path_buf());
+            cx.update(|cx| {
+                gpui_kit::init(cx);
+                cx.set_global(backend);
+                crate::model::init(cx);
+            });
+            dir
+        }
+
+        #[gpui_kit::test]
+        fn a_list_saved_elsewhere_shows_without_a_reload(cx: &mut TestAppContext) {
+            let _dir = start(cx);
+            for scope in scopes(cx) {
+                let store = cx.read(|cx| cx.backend().store.clone());
+                let (editor, cx) = cx
+                    .add_window_view(|window, cx| VariablesEditor::new(scope.clone(), window, cx));
+                wait(cx, |cx| !editor.read_with(cx, |e, _| e.loading));
+                store
+                    .set_variables(&scope, &[plain("imported", "1")])
+                    .unwrap();
+                cx.update(|_, cx| AppModel::global(cx).update(cx, |m, cx| m.reload(cx)));
+                wait(cx, |cx| {
+                    editor.read_with(cx, |e, cx| names(e, cx) == ["imported"])
+                });
+                editor.read_with(cx, |e, cx| {
+                    assert!(!e.is_dirty(cx) && !e.changed_elsewhere);
+                });
+
+                // A save made from the new list keeps it.
+                cx.update(|window, cx| {
+                    editor.update(cx, |e, cx| {
+                        e.add(window, cx);
+                        let name = e.rows[1].name.clone();
+                        name.update(cx, |i, cx| i.set_value("mine", window, cx));
+                        e.save(window, cx);
+                    })
+                });
+                wait(cx, |cx| editor.read_with(cx, |e, _| e.saved));
+                let config = store.snapshot().unwrap();
+                let saved = variables_of(&config, &scope).unwrap();
+                assert_eq!(saved, [plain("imported", "1"), plain("mine", "")]);
+            }
+        }
+
+        #[gpui_kit::test]
+        fn a_save_the_keychain_refused_can_be_tried_again(cx: &mut TestAppContext) {
+            cx.executor().allow_parking();
+            let dir = tempfile::tempdir().unwrap();
+            let (backend, memory) = Backend::for_tests(dir.path().to_path_buf());
+            cx.update(|cx| {
+                gpui_kit::init(cx);
+                cx.set_global(backend);
+                crate::model::init(cx);
+            });
+            let (editor, cx) = cx.add_window_view(|window, cx| {
+                VariablesEditor::new(VariableScope::Global, window, cx)
+            });
+            wait(cx, |cx| !editor.read_with(cx, |e, _| e.loading));
+            memory.set_failing(true);
+            cx.update(|window, cx| {
+                editor.update(cx, |e, cx| {
+                    e.add(window, cx);
+                    let row = &e.rows[0];
+                    let (id, name, secret) = (row.id, row.name.clone(), row.secret.clone());
+                    name.update(cx, |i, cx| i.set_value("pw", window, cx));
+                    secret.update(cx, |i, cx| i.set_value("typed", window, cx));
+                    e.set_kind(id, VariableKind::Secret, cx);
+                    e.save(window, cx);
+                })
+            });
+            wait(cx, |cx| editor.read_with(cx, |e, _| e.error.is_some()));
+            memory.set_failing(false);
+            cx.run_until_parked();
+            cx.update(|window, cx| editor.update(cx, |e, cx| e.save(window, cx)));
+            wait(cx, |cx| {
+                editor.read_with(cx, |e, _| e.saved || e.changed_elsewhere)
+            });
+            editor.read_with(cx, |e, _| assert!(e.saved && !e.changed_elsewhere));
+            assert_eq!(memory.raw("var/global/pw").as_deref(), Some("typed"));
+        }
+
+        #[gpui_kit::test]
+        fn unsaved_edits_never_overwrite_a_list_saved_elsewhere(cx: &mut TestAppContext) {
+            let _dir = start(cx);
+            let scopes = scopes(cx);
+            // Whether the editor hears of the change before the save, or from the refused save.
+            for told in [true, false] {
+                for scope in &scopes {
+                    let store = cx.read(|cx| cx.backend().store.clone());
+                    store.set_variables(scope, &[]).unwrap();
+                    cx.update(|cx| AppModel::global(cx).update(cx, |m, cx| m.reload(cx)));
+                    let (editor, cx) = cx.add_window_view(|window, cx| {
+                        VariablesEditor::new(scope.clone(), window, cx)
+                    });
+                    wait(cx, |cx| !editor.read_with(cx, |e, _| e.loading));
+                    cx.update(|window, cx| {
+                        editor.update(cx, |e, cx| {
+                            e.add(window, cx);
+                            let name = e.rows[0].name.clone();
+                            name.update(cx, |i, cx| i.set_value("mine", window, cx));
+                        })
+                    });
+                    let imported = [plain("imported", "1")];
+                    store.set_variables(scope, &imported).unwrap();
+                    if told {
+                        cx.update(|_, cx| AppModel::global(cx).update(cx, |m, cx| m.reload(cx)));
+                        wait(cx, |cx| editor.read_with(cx, |e, _| e.changed_elsewhere));
+                    }
+                    cx.update(|window, cx| editor.update(cx, |e, cx| e.save(window, cx)));
+                    wait(cx, |cx| {
+                        editor.read_with(cx, |e, _| e.changed_elsewhere && !e.saving)
+                    });
+                    editor.read_with(cx, |e, cx| {
+                        assert_eq!(names(e, cx), ["mine"], "the edits stay");
+                    });
+                    let config = store.snapshot().unwrap();
+                    assert_eq!(variables_of(&config, scope).unwrap(), imported);
+
+                    cx.update(|window, cx| editor.update(cx, |e, cx| e.reload(window, cx)));
+                    wait(cx, |cx| {
+                        editor.read_with(cx, |e, cx| names(e, cx) == ["imported"])
+                    });
+                    editor.read_with(cx, |e, cx| {
+                        assert!(!e.is_dirty(cx) && !e.changed_elsewhere);
+                    });
+                }
+            }
         }
     }
 }

@@ -193,10 +193,34 @@ fn is_secret_named(list: &[Variable], name: &str) -> bool {
 /// Saves the config first, then deletes the keychain values that no longer belong to a secret
 /// of that name, then stores the new values. Deleting first matters where account names are
 /// case-insensitive (Windows): a case-only rename would otherwise delete the value just set.
-pub fn save_variables(
+///
+/// Refused with `conflict` when the scope no longer holds `expected`, the list the inputs were
+/// made from: they replace it whole, so what was added meanwhile would be lost.
+pub fn save_variables_over(
     store: &ConfigStore,
     secrets: &SecretStore,
     scope: &VariableScope,
+    expected: &[Variable],
+    inputs: Vec<VariableInput>,
+) -> Res<Vec<VariableView>> {
+    write_variables(store, secrets, scope, Some(expected), inputs)
+}
+
+#[cfg(test)]
+pub(crate) fn save_variables(
+    store: &ConfigStore,
+    secrets: &SecretStore,
+    scope: &VariableScope,
+    inputs: Vec<VariableInput>,
+) -> Res<Vec<VariableView>> {
+    write_variables(store, secrets, scope, None, inputs)
+}
+
+fn write_variables(
+    store: &ConfigStore,
+    secrets: &SecretStore,
+    scope: &VariableScope,
+    expected: Option<&[Variable]>,
     inputs: Vec<VariableInput>,
 ) -> Res<Vec<VariableView>> {
     let mut values = Vec::new();
@@ -249,7 +273,7 @@ pub fn save_variables(
         .map(|(name, v)| scope_key(scope, &name).map(|k| (k, v)))
         .collect::<Result<_, _>>()?;
     let _lifecycle = secrets.lifecycle();
-    let (old, new) = store.set_variables(scope, &list)?;
+    let (old, new) = store.replace_variables(scope, expected, &list)?;
 
     let mut stale: Vec<VarKey> = Vec::new();
     for v in old.iter().chain(new.iter()) {
@@ -458,9 +482,10 @@ pub fn set_variables_in(
     secrets: &SecretStore,
     analytics: Option<&Analytics>,
     scope: &VariableScope,
+    expected: &[Variable],
     variables: Vec<VariableInput>,
 ) -> Res<Vec<VariableView>> {
-    let saved = save_variables(store, secrets, scope, variables)?;
+    let saved = save_variables_over(store, secrets, scope, expected, variables)?;
     if let Some(analytics) = analytics {
         analytics.record(Event::VariablesSaved {
             // The catalogue has no environment scope.

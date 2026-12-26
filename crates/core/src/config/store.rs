@@ -682,6 +682,17 @@ impl ConfigStore {
         scope: &VariableScope,
         variables: &[Variable],
     ) -> Result<(Vec<Variable>, Vec<Variable>), ConfigError> {
+        self.replace_variables(scope, None, variables)
+    }
+
+    /// Like [`Self::set_variables`], refused with [`ConfigError::Changed`] when the saved list is
+    /// no longer `expected`, the one the caller edited.
+    pub fn replace_variables(
+        &self,
+        scope: &VariableScope,
+        expected: Option<&[Variable]>,
+        variables: &[Variable],
+    ) -> Result<(Vec<Variable>, Vec<Variable>), ConfigError> {
         let new = validate::variables(variables)?;
         self.mutate(|cfg| {
             let slot = match scope {
@@ -697,6 +708,9 @@ impl ConfigStore {
                         .variables
                 }
             };
+            if expected.is_some_and(|e| e != slot.as_slice()) {
+                return Err(ConfigError::Changed);
+            }
             let old = std::mem::replace(slot, new.clone());
             Ok((old, new))
         })

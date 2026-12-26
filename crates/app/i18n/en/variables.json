@@ -29,6 +29,8 @@
       "value": "value"
     },
     "renameWarning": "Renaming a secret drops its stored value: {names}. Type the value again or keep the old name.",
+    "changedElsewhere": "These variables were changed elsewhere, for example by an import. Reload to see them; your unsaved changes here will be dropped.",
+    "reload": "Reload",
     "add": "Add variable",
     "saveFailed": "Variables not saved",
     "saved": "Saved"

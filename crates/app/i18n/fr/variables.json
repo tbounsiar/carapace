@@ -29,6 +29,8 @@
       "value": "valeur"
     },
     "renameWarning": "Renommer une variable secrète supprime sa valeur enregistrée : {names}. Saisissez à nouveau la valeur ou gardez l’ancien nom.",
+    "changedElsewhere": "Ces variables ont été modifiées ailleurs, par exemple par un import. Rechargez pour les voir ; vos modifications non enregistrées ici seront perdues.",
+    "reload": "Recharger",
     "add": "Ajouter une variable",
     "saveFailed": "Variables non enregistrées",
     "saved": "Enregistré"

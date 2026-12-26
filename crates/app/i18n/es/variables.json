@@ -29,6 +29,8 @@
       "value": "valor"
     },
     "renameWarning": "Cambiar el nombre de un secreto descarta su valor guardado: {names}. Vuelve a escribir el valor o conserva el nombre anterior.",
+    "changedElsewhere": "Estas variables se modificaron en otro lugar, por ejemplo con una importación. Recarga para verlas; se perderán los cambios que no hayas guardado aquí.",
+    "reload": "Recargar",
     "add": "Agregar variable",
     "saveFailed": "Variables no guardadas",
     "saved": "Guardado"

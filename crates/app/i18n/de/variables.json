@@ -29,6 +29,8 @@
       "value": "Wert"
     },
     "renameWarning": "Beim Umbenennen eines Secrets geht sein gespeicherter Wert verloren: {names}. Geben Sie den Wert erneut ein oder behalten Sie den alten Namen.",
+    "changedElsewhere": "Diese Variablen wurden an anderer Stelle geändert, zum Beispiel durch einen Import. Laden Sie sie neu, um sie zu sehen; Ihre nicht gespeicherten Änderungen hier gehen verloren.",
+    "reload": "Neu laden",
     "add": "Variable hinzufügen",
     "saveFailed": "Variablen nicht gespeichert",
     "saved": "Gespeichert"
