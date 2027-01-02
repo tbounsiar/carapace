@@ -13,7 +13,8 @@ use gpui_kit::{
     ParentElement, RenderOnce, SharedString, StyleRefinement, Styled, Window, div,
 };
 
-const CONTEXT: &str = "DialogButtons";
+/// For a row of buttons that is not the footer of a dialog.
+pub const CONTEXT: &str = "DialogButtons";
 const CHOICE_CONTEXT: &str = "DialogChoice";
 
 pub fn init(cx: &mut App) {

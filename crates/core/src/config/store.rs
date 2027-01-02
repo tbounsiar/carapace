@@ -22,7 +22,7 @@ mod replace;
 mod settings;
 pub(crate) use hosts::{AddedHosts, NewHost, NewHosts, NewJump};
 pub(crate) use nodes::Names;
-pub use nodes::{Moved, TreeNode};
+pub use nodes::{Moved, Removed, TreeNode};
 pub use replace::Revision;
 pub use settings::peek_settings;
 
@@ -41,6 +41,9 @@ const WITH_JUMPS: u32 = 6;
 /// The same shape with at least one request that authenticates with an API key (and maybe jump
 /// hosts). Written only then, for the same reason.
 const WITH_API_KEYS: u32 = 7;
+/// The same shape with at least one saved command (and maybe the above). Written only then: a
+/// build that does not know the node kind cannot read the file, and says so.
+const WITH_COMMANDS: u32 = 8;
 /// Read only: the same shape without request nodes, written back as `VERSION`.
 const V4: u32 = 4;
 /// Read only: loads as projects without environments and is written back as `VERSION`.
@@ -176,7 +179,9 @@ fn backup_names(stem: &str) -> impl Iterator<Item = String> + '_ {
 fn serialize(cfg: &ConfigFile) -> Result<Vec<u8>, ConfigError> {
     let mut hosts = cfg.nodes.iter().filter_map(Node::as_host);
     let mut requests = cfg.nodes.iter().filter_map(Node::as_request);
-    let version = if requests.any(|r| matches!(r.definition.auth, RequestAuth::ApiKey { .. })) {
+    let version = if cfg.nodes.iter().any(|n| n.as_command().is_some()) {
+        WITH_COMMANDS
+    } else if requests.any(|r| matches!(r.definition.auth, RequestAuth::ApiKey { .. })) {
         WITH_API_KEYS
     } else if hosts.any(|h| h.jump_host_id.is_some()) {
         WITH_JUMPS
@@ -191,7 +196,7 @@ fn serialize(cfg: &ConfigFile) -> Result<Vec<u8>, ConfigError> {
     if json.len() as u64 > MAX_FILE_BYTES {
         return Err(ConfigError::InvalidInput(crate::text!(
             "errors.config.fileTooLarge",
-            "Your data would be larger than {max}. Remove or shorten some requests.",
+            "Your data would be larger than {max}. Remove or shorten some requests or commands.",
             max = format!("{} MiB", MAX_FILE_BYTES / (1024 * 1024))
         )));
     }
@@ -270,16 +275,32 @@ fn parse_v3(raw: &[u8]) -> Result<ConfigFile, ConfigError> {
     }
     let mut cfg: ConfigFile = serde_json::from_value(value).map_err(|_| ConfigError::Corrupt)?;
     cfg.version = VERSION;
+    clean_commands(&mut cfg.nodes);
     Ok(cfg)
+}
+
+/// Commands read from a file are cleaned as typed ones are: what is shown must be what a
+/// terminal gets, also after an edit by hand.
+pub(crate) fn clean_commands(nodes: &mut [Node]) {
+    use crate::commands::{clean, clean_line};
+    for node in nodes {
+        if let Node::Command(c) = node {
+            c.name = clean_line(&c.name);
+            c.text = clean(&c.text);
+            c.description = c.description.as_deref().map(clean_line);
+            c.description.take_if(|d| d.is_empty());
+        }
+    }
 }
 
 /// A data file of the current version, a version 4 one, or a version 3 one (see `parse_v3`).
 fn parse_data(raw: &[u8], version: u32) -> Result<ConfigFile, ConfigError> {
     match version {
-        WITH_API_KEYS | WITH_JUMPS | VERSION | V4 => {
+        WITH_COMMANDS | WITH_API_KEYS | WITH_JUMPS | VERSION | V4 => {
             let mut cfg: ConfigFile =
                 serde_json::from_slice(raw).map_err(|_| ConfigError::Corrupt)?;
             cfg.version = VERSION;
+            clean_commands(&mut cfg.nodes);
             Ok(cfg)
         }
         V3 => parse_v3(raw),
@@ -656,7 +677,7 @@ impl ConfigStore {
         })
     }
 
-    /// Removes the project and every node of it, requests included. Returns the project (with
+    /// Removes the project and every node of it, requests and commands included. Returns the project (with
     /// its environments) and its hosts, so their keychain entries can be cleaned up.
     pub fn delete_project(&self, project_id: &str) -> Result<(Project, Vec<Host>), ConfigError> {
         self.mutate(|cfg| {

@@ -1,0 +1,84 @@
+{
+  "title": "Befehle",
+  "new": "Neuer Befehl",
+  "newHere": "Neuer Befehl hier",
+  "none": "Noch keine Befehle",
+  "noneText": "Speichern Sie die Befehle, die Sie auf Ihren Hosts immer wieder eintippen, und fügen Sie sie in einem Terminal mit {shortcut} ein.",
+  "card": {
+    "lines": "{line} (+{count, plural, one {# Zeile} other {# Zeilen}})"
+  },
+  "menu": {
+    "edit": "Bearbeiten",
+    "duplicate": "Duplizieren",
+    "delete": "Löschen"
+  },
+  "duplicate": {
+    "name": "{name} Kopie",
+    "nameN": "{name} Kopie {n}",
+    "failed": "Befehl nicht dupliziert"
+  },
+  "delete": {
+    "title": "Befehl löschen?",
+    "body": "„{name}“ wird gelöscht. Dies kann nicht rückgängig gemacht werden.",
+    "failed": "Befehl nicht gelöscht"
+  },
+  "editor": {
+    "newTitle": "Neuer Befehl",
+    "editTitle": "Befehl bearbeiten",
+    "name": "Name",
+    "namePlaceholder": "App-Protokoll verfolgen",
+    "text": "Befehl",
+    "textPlaceholder": "journalctl -u app -f",
+    "syntax": "Schreiben Sie {example} für eine Variable. {shell} bleibt der Shell überlassen.",
+    "description": "Beschreibung",
+    "plainText": "Wird als Klartext in data.json gespeichert. Geben Sie keine Passwörter darin ein.",
+    "hint": "Drücken Sie in einem Terminal {shortcut}, um ihn einzufügen oder auszuführen.",
+    "textRequired": "Geben Sie einen Befehl ein",
+    "textTooLong": "Der Befehl ist länger als {max} Zeichen",
+    "descriptionTooLong": "Die Beschreibung ist länger als {max} Zeichen",
+    "secret": "{names} {count, plural, one {ist eine geheime Variable} other {sind geheime Variablen}}. Ein Befehl ist auf dem Bildschirm sichtbar und bleibt im Shell-Verlauf, daher sind geheime Werte darin nicht erlaubt. Lassen Sie das Programm nach dem Wert fragen oder den Befehl ihn aus einer geschützten Datei auf dem Host lesen.",
+    "undefined": "Noch kein Wert: {names}. Um {example} als normalen Text zu behalten, schreiben Sie {escaped}.",
+    "escaped": "{example} bleibt wegen des Backslashs normaler Text. Um die Variable nach einem Backslash zu verwenden, schreiben Sie {doubled}.",
+    "dollar": "{shell} wird unverändert an die Shell gesendet. Für die Carapace-Variable schreiben Sie {example}.",
+    "discardTitle": "Nicht gespeicherte Änderungen verwerfen?",
+    "discardText": "Ihre Änderungen an diesem Befehl sind nicht gespeichert.",
+    "discard": "Verwerfen",
+    "keep": "Weiter bearbeiten"
+  },
+  "picker": {
+    "notSent": "Befehl nicht gesendet",
+    "title": "Befehle für {host}",
+    "search": "Befehle suchen",
+    "environment": "Umgebung: {name}",
+    "noMatch": "Kein Befehl entspricht „{query}“.",
+    "emptyText": "Speichern Sie die Befehle, die Sie auf {host} immer wieder eintippen. Sie erscheinen hier und in der Seitenleiste.",
+    "preview": "Zu sendender Text",
+    "edit": "Bearbeiten",
+    "insert": "Einfügen",
+    "run": "Ausführen",
+    "openVariables": "Variablen öffnen"
+  },
+  "status": {
+    "ready": "Bereit. Werte aus {project}.",
+    "readyEnvironment": "Bereit. Werte aus {environment}.",
+    "readyPlain": "Bereit.",
+    "lines": "{count, plural, one {# Zeile} other {# Zeilen}}. Vor dem Ausführen wird gefragt.",
+    "empty": "{names} {count, plural, one {ist leer} other {sind leer}}. Vor dem Ausführen wird gefragt.",
+    "noInsert": "Diese Shell führt jede Zeile sofort aus, {count, plural, one {# Zeile kann} other {# Zeilen können}} daher nicht eingefügt werden, ohne zu laufen. Verwenden Sie „Ausführen“.",
+    "tabs": "Diese Shell vervollständigt bei Tab, was den Text ändern kann; ein Befehl mit Tabs kann daher nicht eingefügt werden. Vor dem Ausführen wird gefragt.",
+    "connecting": "Verbindung zu {host} wird hergestellt. Warten Sie auf die Eingabeaufforderung.",
+    "ended": "Dieses Terminal ist nicht verbunden. Öffnen Sie es erneut, um einen Befehl einzufügen oder auszuführen.",
+    "environmentDeleted": "Die Umgebung dieses Terminals wurde gelöscht. Öffnen Sie das Terminal erneut, um Befehle mit Variablen zu verwenden.",
+    "secret": "{names} {count, plural, one {ist eine geheime Variable} other {sind geheime Variablen}}. Der Wert wäre auf dem Bildschirm sichtbar und bliebe im Shell-Verlauf. Bearbeiten Sie den Befehl: Lassen Sie das Programm nach dem Wert fragen oder lesen Sie ihn aus einer geschützten Datei auf dem Host.",
+    "missing": "Kein Wert für {names} in {place}.",
+    "tooLong": "Mit seinen Werten ist der Befehl länger als {max} KiB."
+  },
+  "run": {
+    "title": "{count, plural, one {# Zeile auf {host} ausführen?} other {# Zeilen auf {host} ausführen?}}",
+    "single": "Diesen Befehl auf {host} ausführen?",
+    "environment": "Umgebung: {name}",
+    "empty": "{names} {count, plural, one {ist leer} other {sind leer}}.",
+    "tabs": "Diese Shell vervollständigt bei Tab: Was sie ausführt, kann von diesem Text abweichen.",
+    "submit": "Ausführen"
+  }
+}

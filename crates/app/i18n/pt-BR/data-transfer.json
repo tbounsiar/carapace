@@ -10,6 +10,7 @@
     "collection": "{count, plural, one {# coleção} other {# coleções}}",
     "host": "{count, plural, one {# host} other {# hosts}}",
     "request": "{count, plural, one {# requisição} other {# requisições}}",
+    "command": "{count, plural, one {# comando} other {# comandos}}",
     "variable": "{count, plural, one {# variável} other {# variáveis}}",
     "key": "{count, plural, one {# chave SSH} other {# chaves SSH}}",
     "globalVariable": "{count, plural, one {# variável global} other {# variáveis globais}}",
@@ -21,6 +22,7 @@
     "collection": "Coleções",
     "host": "Hosts",
     "request": "Requisições",
+    "command": "Comandos",
     "variable": "Variáveis",
     "key": "Chaves SSH"
   },
@@ -117,7 +119,7 @@
     "auth": "Autenticação: {from} → {to}",
     "kind": "Tipo: {from} → {to}",
     "sameId": "Mesmo ID",
-    "sameName": "Mesmo nome de {kind, select, project {um projeto} collection {uma coleção} host {um host} request {uma requisição} variable {uma variável} environment {um ambiente} other {uma chave SSH}} daqui",
+    "sameName": "Mesmo nome de {kind, select, project {um projeto} collection {uma coleção} host {um host} request {uma requisição} command {um comando} variable {uma variável} environment {um ambiente} other {uma chave SSH}} daqui",
     "keptSecret": "Continua secreta neste computador",
     "becomesSecret": "Passa a ser secreta, sem valor",
     "variableExists": "Ignorada: já existe uma variável com este nome aqui",
@@ -153,6 +155,7 @@
     "includeShared": "Incluir as variáveis globais e as chaves SSH usadas pelos hosts dele",
     "notIncluded": "Não incluído",
     "notIncludedText": "Senhas e frases secretas (incluindo as salvas), valores de variáveis secretas e arquivos de chave. As variáveis secretas são exportadas pelo nome: defina os valores delas depois de importar. O arquivo lista seus hosts e nomes de usuário; compartilhe-o apenas com pessoas que possam vê-los.",
+    "commandsNote": "Os comandos são exportados como você os escreveu. Verifique se nenhum contém uma senha.",
     "error": "Arquivo não salvo",
     "submit": "Exportar…"
   },

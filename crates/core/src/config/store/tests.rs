@@ -113,7 +113,7 @@ fn corrupt_file_is_reported_and_preserved() {
 #[test]
 fn unsupported_version_is_corrupt() {
     let (d, s) = store();
-    for raw in [r#"{"version":8,"projects":[]}"#, r#"{"projects":[]}"#] {
+    for raw in [r#"{"version":9,"projects":[]}"#, r#"{"projects":[]}"#] {
         fs::write(d.path().join(FILE_NAME), raw).unwrap();
         assert!(matches!(s.snapshot(), Err(ConfigError::Corrupt)));
         assert_eq!(fs::read_to_string(d.path().join(FILE_NAME)).unwrap(), raw);
@@ -1609,4 +1609,51 @@ fn an_unknown_request_body_or_auth_kind_is_corrupt() {
         }
         assert!(matches!(s.snapshot(), Err(ConfigError::Corrupt)), "{raw}");
     }
+}
+
+#[test]
+fn commands_edited_by_hand_are_cleaned_and_bounded() {
+    let (d, s) = store();
+    let path = d.path().join(FILE_NAME);
+    let write = |name: &str, text: &str, description: &str| {
+        let file = serde_json::json!({"version": 8, "nodes": [{
+            "kind": "command", "id": P1, "name": name, "projectId": null, "parentId": null,
+            "text": text, "description": description,
+        }]});
+        fs::write(&path, file.to_string()).unwrap();
+    };
+    write("a\u{202e}b", "ls\r\u{1b}[201~\u{200b}\u{202e}-la \n", " ");
+    let cfg = s.snapshot().unwrap();
+    let c = cfg.command(P1).unwrap();
+    assert_eq!((c.name.as_str(), c.text.as_str()), ("ab", "ls\n[201~-la"));
+    assert_eq!(c.description, None);
+
+    let (long, described) = ("x".repeat(8193), "x".repeat(501));
+    for (text, description) in [("", ""), (long.as_str(), ""), ("x", described.as_str())] {
+        write("a", text, description);
+        assert!(matches!(s.snapshot(), Err(ConfigError::Corrupt)));
+    }
+}
+
+/// `data-0.8.0.json` was written by 0.8.0. An older version must keep reading a file without
+/// commands, and a backup stay comparable.
+#[test]
+fn a_file_without_commands_is_written_as_0_8_0_wrote_it() {
+    let golden = include_str!("../../../tests/fixtures/data-0.8.0.json").replace("\r\n", "\n");
+    let (d, s) = store();
+    let path = d.path().join(FILE_NAME);
+    fs::write(&path, &golden).unwrap();
+    let input = crate::config::CommandInput {
+        name: "a".into(),
+        text: "df -h".into(),
+        description: None,
+    };
+    let c = s.create_command(None, None, &input).unwrap();
+    assert!(
+        fs::read_to_string(&path)
+            .unwrap()
+            .contains("\"version\": 8")
+    );
+    s.delete_command(&c.id).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), golden);
 }

@@ -1,4 +1,4 @@
-//! Dashboards: Home, a project's Hosts and Requests tabs, and a collection's page. Each shows
+//! Dashboards: Home, a project's Hosts, Requests and Commands tabs, and a collection's page. Each shows
 //! what it holds as cards grouped by collection (see [`super::contents`]), with a search and a
 //! kind filter, and the actions to add more.
 
@@ -27,25 +27,61 @@ use crate::ui::{DotStatus, EmptyState, StatusDot};
 /// What a dashboard shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Mode {
-    /// Home: hosts and requests.
+    /// Home: hosts, requests and commands.
     Home,
     /// A project's Hosts tab.
     ProjectHosts(String),
     /// A project's Requests tab.
     ProjectRequests(String),
+    /// A project's Commands tab.
+    ProjectCommands(String),
     /// A collection's page, with everything under it.
     Collection(String),
 }
 
+/// For each kind, whether a page shows it, or holds one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct Kinds {
+    hosts: bool,
+    requests: bool,
+    commands: bool,
+}
+
 impl Mode {
+    fn kinds(&self) -> Kinds {
+        match self {
+            Self::Home | Self::Collection(_) => Kinds {
+                hosts: true,
+                requests: true,
+                commands: true,
+            },
+            Self::ProjectHosts(_) => Kinds {
+                hosts: true,
+                ..Kinds::default()
+            },
+            Self::ProjectRequests(_) => Kinds {
+                requests: true,
+                ..Kinds::default()
+            },
+            Self::ProjectCommands(_) => Kinds {
+                commands: true,
+                ..Kinds::default()
+            },
+        }
+    }
+
     /// The kinds the filter offers, in order.
     fn choices(&self) -> &'static [Show] {
         match self {
-            Self::Home | Self::Collection(_) => {
-                &[Show::All, Show::Hosts, Show::Requests, Show::Connected]
-            }
+            Self::Home | Self::Collection(_) => &[
+                Show::All,
+                Show::Hosts,
+                Show::Requests,
+                Show::Commands,
+                Show::Connected,
+            ],
             Self::ProjectHosts(_) => &[Show::Hosts, Show::Connected],
-            Self::ProjectRequests(_) => &[],
+            Self::ProjectRequests(_) | Self::ProjectCommands(_) => &[],
         }
     }
 }
@@ -80,6 +116,7 @@ impl HomePage {
         let show = match mode {
             Mode::ProjectHosts(_) => Show::Hosts,
             Mode::ProjectRequests(_) => Show::Requests,
+            Mode::ProjectCommands(_) => Show::Commands,
             Mode::Home | Mode::Collection(_) => Show::All,
         };
         Self {
@@ -100,9 +137,11 @@ fn search_placeholder(mode: &Mode) -> SharedString {
     match mode {
         Mode::ProjectHosts(_) => t("dashboard.toolbar.search", "Search hosts"),
         Mode::ProjectRequests(_) => t("dashboard.toolbar.searchRequests", "Search requests"),
-        Mode::Home | Mode::Collection(_) => {
-            t("dashboard.toolbar.searchAll", "Search hosts and requests")
-        }
+        Mode::ProjectCommands(_) => t("dashboard.toolbar.searchCommands", "Search commands"),
+        Mode::Home | Mode::Collection(_) => t(
+            "dashboard.toolbar.searchAll",
+            "Search hosts, requests and commands",
+        ),
     }
 }
 
@@ -111,19 +150,30 @@ fn show_label(show: Show) -> SharedString {
         Show::All => t("dashboard.toolbar.all", "All"),
         Show::Hosts => t("projectHome.hosts", "Hosts"),
         Show::Requests => t("sidebar.requests", "Requests"),
+        Show::Commands => t("commands.title", "Commands"),
         Show::Connected => t("dashboard.toolbar.connected", "Connected"),
     }
 }
 
 /// The add buttons of a place: `parent` is a collection, `None` the scope's top level.
-fn add_buttons(
-    project: Option<String>,
-    parent: Option<String>,
-    request: bool,
-    host: bool,
-) -> impl IntoElement {
-    let (p1, p2, p3, p4) = (project.clone(), project.clone(), project.clone(), project);
-    let (c1, c2, c3, c4) = (parent.clone(), parent.clone(), parent.clone(), parent);
+fn add_buttons(project: Option<String>, parent: Option<String>, kinds: Kinds) -> impl IntoElement {
+    let Kinds {
+        hosts: host,
+        requests: request,
+        commands: command,
+    } = kinds;
+    let (p1, p2, p3, p4) = (
+        project.clone(),
+        project.clone(),
+        project.clone(),
+        project.clone(),
+    );
+    let (c1, c2, c3, c4) = (
+        parent.clone(),
+        parent.clone(),
+        parent.clone(),
+        parent.clone(),
+    );
     h_flex()
         .flex_wrap()
         .gap_2()
@@ -148,6 +198,18 @@ fn add_buttons(
                     .label(t("requests.new", "New request"))
                     .on_click(move |_, window, cx| {
                         crate::http::new_request(p2.clone(), c2.clone(), window, cx)
+                    }),
+            )
+        })
+        .when(command, |row| {
+            row.child(
+                Button::new("home-new-command")
+                    .small()
+                    .when(!host && !request, |b| b.primary())
+                    .icon(IconName::SquareChevronRight)
+                    .label(t("commands.new", "New command"))
+                    .on_click(move |_, window, cx| {
+                        crate::commands::new_command(project.clone(), parent.clone(), window, cx)
                     }),
             )
         })
@@ -182,18 +244,13 @@ fn add_buttons(
         )
 }
 
-/// "4 hosts · 1 connected · 3 requests · 2 collections"; a kind the page does not show, or with
-/// none, is left out.
-fn summary(
-    nodes: &[&Node],
-    hosts: bool,
-    requests: bool,
-    projects: usize,
-    cx: &App,
-) -> SharedString {
+/// "4 hosts · 1 connected · 3 requests · 2 commands · 2 collections"; a kind the page does not
+/// show, or with none, is left out.
+fn summary(nodes: &[&Node], kinds: Kinds, projects: usize, cx: &App) -> SharedString {
     let count = |f: fn(&Node) -> bool| nodes.iter().filter(|n| f(n)).count();
     let host_count = count(|n| matches!(n, Node::Host(_)));
     let request_count = count(|n| matches!(n, Node::Request(_)));
+    let command_count = count(|n| matches!(n, Node::Command(_)));
     let collection_count = count(|n| matches!(n, Node::Collection(_)));
     let connected = nodes
         .iter()
@@ -202,7 +259,7 @@ fn summary(
         })
         .count();
     let mut parts = Vec::new();
-    if hosts {
+    if kinds.hosts {
         parts.push(tf(
             "dashboard.stats.hosts",
             "{count, plural, one {# host} other {# hosts}}",
@@ -214,11 +271,18 @@ fn summary(
             &[("count", &connected.to_string())],
         ));
     }
-    if requests && (request_count > 0 || !hosts) {
+    if kinds.requests && (request_count > 0 || !kinds.hosts) {
         parts.push(tf(
             "projectTree.counts.requests",
             "{count, plural, one {# request} other {# requests}}",
             &[("count", &request_count.to_string())],
+        ));
+    }
+    if kinds.commands && (command_count > 0 || !(kinds.hosts || kinds.requests)) {
+        parts.push(tf(
+            "projectTree.counts.commands",
+            "{count, plural, one {# command} other {# commands}}",
+            &[("count", &command_count.to_string())],
         ));
     }
     if collection_count > 0 {
@@ -251,15 +315,16 @@ struct ProjectEntry {
     name: String,
     hosts: usize,
     requests: usize,
+    commands: usize,
     connected: usize,
 }
 
 impl ProjectEntry {
-    /// "20 hosts · 2 connected · 5 requests", the parts at 0 left out. A project with only
-    /// requests does not count its hosts.
+    /// "20 hosts · 2 connected · 5 requests · 1 command", the parts at 0 left out. A project
+    /// with only requests or commands does not count its hosts.
     fn stats(&self) -> SharedString {
         let mut parts = Vec::new();
-        if self.hosts > 0 || self.requests == 0 {
+        if self.hosts > 0 || self.requests + self.commands == 0 {
             parts.push(tf(
                 "dashboard.stats.hosts",
                 "{count, plural, one {# host} other {# hosts}}",
@@ -280,16 +345,23 @@ impl ProjectEntry {
                 &[("count", &self.requests.to_string())],
             ));
         }
+        if self.commands > 0 {
+            parts.push(tf(
+                "projectTree.counts.commands",
+                "{count, plural, one {# command} other {# commands}}",
+                &[("count", &self.commands.to_string())],
+            ));
+        }
         parts.join(" · ").into()
     }
 
     /// Whether the card shows under `filter`: its name matches, and with Connected, it has an
-    /// open connection. The Hosts and Requests views have no projects.
+    /// open connection. The views of one kind have no projects.
     fn shown(&self, filter: &Filter) -> bool {
         let kind = match filter.show {
             Show::All => true,
             Show::Connected => self.connected > 0,
-            Show::Hosts | Show::Requests => false,
+            Show::Hosts | Show::Requests | Show::Commands => false,
         };
         kind && (filter.query.is_empty() || self.name.to_lowercase().contains(&filter.query))
     }
@@ -299,14 +371,15 @@ impl ProjectEntry {
 /// hides cards or projects the current kind could show, otherwise why the list is empty.
 fn no_result(
     filter: &Filter,
-    (has_hosts, has_requests): (bool, bool),
+    has: Kinds,
     projects: &[ProjectEntry],
     has_collections: bool,
 ) -> (SharedString, IconName) {
     let has_cards = match filter.show {
-        Show::All => has_hosts || has_requests,
-        Show::Hosts | Show::Connected => has_hosts,
-        Show::Requests => has_requests,
+        Show::All => has != Kinds::default(),
+        Show::Hosts | Show::Connected => has.hosts,
+        Show::Requests => has.requests,
+        Show::Commands => has.commands,
     };
     let any_kind = Filter {
         show: filter.show,
@@ -333,30 +406,33 @@ fn no_result(
             t("requests.dashboard.noRequests", "No requests yet"),
             IconName::Globe,
         ),
+        Show::Commands => (
+            t("commands.none", "No commands yet"),
+            IconName::SquareChevronRight,
+        ),
         Show::All | Show::Connected => (t("sidebar.noMatch", "Nothing matches"), IconName::Search),
     }
 }
 
-/// Every project with its host and request counts, in the model's order.
+/// Every project with the counts of what it holds, in the model's order.
 fn project_entries(model: &AppModel, cx: &App) -> Vec<ProjectEntry> {
     model
         .projects()
         .iter()
         .map(|p| {
-            let (hosts, requests): (Vec<&Node>, Vec<&Node>) =
-                contents::descendants(model, Some(&p.id), None)
-                    .into_iter()
-                    .filter(|n| !matches!(n, Node::Collection(_)))
-                    .partition(|n| matches!(n, Node::Host(_)));
-            let connected = hosts
+            let nodes = contents::descendants(model, Some(&p.id), None);
+            let counts = manage::Counts::of(nodes.iter().copied());
+            let connected = nodes
                 .iter()
-                .filter(|n| connect::connection_status(n.id(), cx).dot == DotStatus::Connected)
+                .filter_map(|n| n.as_host())
+                .filter(|h| connect::connection_status(&h.id, cx).dot == DotStatus::Connected)
                 .count();
             ProjectEntry {
                 id: p.id.clone(),
                 name: p.name.clone(),
-                hosts: hosts.len(),
-                requests: requests.len(),
+                hosts: counts.hosts,
+                requests: counts.requests,
+                commands: counts.commands,
                 connected,
             }
         })
@@ -466,6 +542,7 @@ impl HomePage {
         let choices = self.mode.choices();
         let show = self.show;
         h_flex()
+            .flex_wrap()
             .gap_3()
             .items_center()
             .child(
@@ -523,7 +600,7 @@ impl Render for HomePage {
         let (project, root, title): (Option<String>, Option<Node>, SharedString) = match &self.mode
         {
             Mode::Home => (None, None, t("common.home", "Home")),
-            Mode::ProjectHosts(id) | Mode::ProjectRequests(id) => {
+            Mode::ProjectHosts(id) | Mode::ProjectRequests(id) | Mode::ProjectCommands(id) => {
                 let name = model
                     .project(id)
                     .map(|p| p.name.clone())
@@ -549,17 +626,14 @@ impl Render for HomePage {
             },
         };
         let root_id = root.as_ref().map(|n| n.id().to_owned());
-        let (hosts, requests) = match self.mode {
-            Mode::ProjectHosts(_) => (true, false),
-            Mode::ProjectRequests(_) => (false, true),
-            Mode::Home | Mode::Collection(_) => (true, true),
-        };
+        let kinds = self.mode.kinds();
         let nodes: Vec<&Node> =
             contents::descendants(model, project.as_deref(), root_id.as_deref())
                 .into_iter()
                 .filter(|n| match n {
-                    Node::Host(_) => hosts,
-                    Node::Request(_) => requests,
+                    Node::Host(_) => kinds.hosts,
+                    Node::Request(_) => kinds.requests,
+                    Node::Command(_) => kinds.commands,
                     Node::Collection(_) => true,
                 })
                 .collect();
@@ -568,8 +642,8 @@ impl Render for HomePage {
         } else {
             Vec::new()
         };
-        let summary = summary(&nodes, hosts, requests, projects.len(), cx);
-        let actions = add_buttons(project.clone(), root_id.clone(), requests, hosts);
+        let summary = summary(&nodes, kinds, projects.len(), cx);
+        let actions = add_buttons(project.clone(), root_id.clone(), kinds);
         let collection = matches!(self.mode, Mode::Collection(_));
         // A collection keeps its header (path, title, actions) even when empty.
         if nodes.is_empty() && projects.is_empty() && !collection {
@@ -597,6 +671,11 @@ impl Render for HomePage {
                         "Add HTTP requests next to your hosts. They use the same variables and environments.",
                     ),
                     IconName::Globe,
+                ),
+                Mode::ProjectCommands(_) => (
+                    t("commands.none", "No commands yet"),
+                    crate::commands::none_text(),
+                    IconName::SquareChevronRight,
                 ),
                 Mode::Collection(_) => unreachable!("a collection keeps its page"),
             };
@@ -632,15 +711,16 @@ impl Render for HomePage {
                 .icon(IconName::Folder)
                 .description(t(
                     "dashboard.collection.emptyHint",
-                    "Add a host, a request or a collection to it.",
+                    "Add a host, a request, a command or a collection to it.",
                 ))
                 .into_any_element()
         } else if sections.is_empty() && projects_section.is_none() {
             let has_collections = nodes.iter().any(|n| matches!(n, Node::Collection(_)));
-            let cards = (
-                nodes.iter().any(|n| matches!(n, Node::Host(_))),
-                nodes.iter().any(|n| matches!(n, Node::Request(_))),
-            );
+            let cards = Kinds {
+                hosts: nodes.iter().any(|n| matches!(n, Node::Host(_))),
+                requests: nodes.iter().any(|n| matches!(n, Node::Request(_))),
+                commands: nodes.iter().any(|n| matches!(n, Node::Command(_))),
+            };
             let (text, icon) = no_result(&filter, cards, &projects, has_collections);
             EmptyState::new(text).icon(icon).into_any_element()
         } else {
@@ -652,11 +732,13 @@ impl Render for HomePage {
         };
         let header: AnyElement = match (&self.mode, &root) {
             // The project page shows the name and the add actions above its tabs.
-            (Mode::ProjectHosts(_) | Mode::ProjectRequests(_), _) => div()
-                .text_sm()
-                .text_color(muted)
-                .child(summary)
-                .into_any_element(),
+            (Mode::ProjectHosts(_) | Mode::ProjectRequests(_) | Mode::ProjectCommands(_), _) => {
+                div()
+                    .text_sm()
+                    .text_color(muted)
+                    .child(summary)
+                    .into_any_element()
+            }
             (_, root) => {
                 let place = root.as_ref().map(|node| {
                     crate::manage::location::path(model, node.project_id(), node.parent_id())
@@ -730,7 +812,7 @@ mod tests {
     use gpui_kit::{AnyWindowHandle, AppContext as _, ElementId, TestAppContext, px, size};
 
     use super::super::contents::{Filter, Show};
-    use super::{HomePage, Mode, ProjectEntry, no_result};
+    use super::{HomePage, Kinds, Mode, ProjectEntry, no_result};
     use crate::backend::Backend;
     use crate::model::{AppModel, Scope};
     use crate::shell::workspace::{Route, Workspace};
@@ -752,6 +834,7 @@ mod tests {
             name: "Payments".into(),
             hosts: 0,
             requests: 0,
+            commands: 0,
             connected: 0,
         }];
         let filter = |show, query: &str| Filter {
@@ -763,13 +846,20 @@ mod tests {
                 .0
                 .to_string()
         };
-        let none = (false, false);
-        let hosts = (true, false);
-        let requests = (false, true);
+        let none = Kinds::default();
+        let hosts = Mode::ProjectHosts(String::new()).kinds();
+        let requests = Mode::ProjectRequests(String::new()).kinds();
+        let commands = Mode::ProjectCommands(String::new()).kinds();
         assert_eq!(text(Show::Hosts, "", none, false), "No hosts yet");
         assert_eq!(text(Show::Requests, "", none, false), "No requests yet");
         assert_eq!(text(Show::Hosts, "", requests, false), "No hosts yet");
         assert_eq!(text(Show::Requests, "", hosts, false), "No requests yet");
+        assert_eq!(text(Show::Commands, "", hosts, false), "No commands yet");
+        assert_eq!(
+            text(Show::Commands, "zzz", commands, false),
+            "Nothing matches"
+        );
+        assert_eq!(text(Show::All, "zzz", commands, false), "Nothing matches");
         assert_eq!(text(Show::Hosts, "", none, true), "Only collections here");
         assert_eq!(text(Show::All, "zzz", none, false), "Nothing matches");
         assert_eq!(text(Show::Hosts, "zzz", hosts, false), "Nothing matches");
@@ -786,6 +876,7 @@ mod tests {
             name: "Payments".into(),
             hosts: 3,
             requests: 0,
+            commands: 0,
             connected,
         };
         let filter = |show, query: &str| Filter {
@@ -802,6 +893,13 @@ mod tests {
         assert_eq!(with_requests(3, 1).stats(), "3 hosts · 1 request");
         assert_eq!(with_requests(0, 2).stats(), "2 requests");
         assert_eq!(with_requests(0, 0).stats(), "0 hosts");
+        let with_commands = |hosts, commands| ProjectEntry {
+            hosts,
+            commands,
+            ..project(0)
+        };
+        assert_eq!(with_commands(0, 1).stats(), "1 command");
+        assert_eq!(with_commands(2, 3).stats(), "2 hosts · 3 commands");
         assert!(project(0).shown(&filter(Show::All, "")));
         assert!(project(0).shown(&filter(Show::All, "pay")));
         assert!(!project(0).shown(&filter(Show::All, "billing")));
@@ -809,6 +907,7 @@ mod tests {
         assert!(project(1).shown(&filter(Show::Connected, "")));
         assert!(!project(1).shown(&filter(Show::Hosts, "")));
         assert!(!project(1).shown(&filter(Show::Requests, "")));
+        assert!(!project(1).shown(&filter(Show::Commands, "")));
     }
 
     /// Home lists the projects as cards that open them, and a host card's menu has the host's

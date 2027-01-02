@@ -857,8 +857,11 @@ impl Render for VariablesEditor {
             .when(!self.loading && self.rows.is_empty(), |d| {
                 d.child(div().text_sm().text_color(muted).child(tf(
                     "variables.editor.empty",
-                    "No variables yet. Add one to use it in host and request fields as {example}.",
-                    &[("example", "${name}")],
+                    "No variables yet. Add one to use it in host and request fields as {example} and in saved commands as {command}.",
+                    &[
+                        ("example", "${name}"),
+                        ("command", &crate::commands::reference("name")),
+                    ],
                 )))
             })
             .when(!self.rows.is_empty(), |d| {
@@ -982,8 +985,11 @@ impl Render for GlobalVariablesPage {
                 )
                 .child(div().text_sm().text_color(muted).child(tf(
                     "variables.page.globalOverride",
-                    "Host and request fields use them as {example}. Projects and their environments can override them.",
-                    &[("example", "${name}")],
+                    "Host and request fields use them as {example}, saved commands as {command}. Projects and their environments can override them.",
+                    &[
+                        ("example", "${name}"),
+                        ("command", &crate::commands::reference("name")),
+                    ],
                 )))
                 .child(self.editor.clone()),
         )

@@ -26,8 +26,9 @@
     "show": "显示",
     "all": "全部",
     "connected": "已连接",
-    "searchAll": "搜索主机和请求",
-    "searchRequests": "搜索请求"
+    "searchAll": "搜索主机、请求和命令",
+    "searchRequests": "搜索请求",
+    "searchCommands": "搜索命令"
   },
   "emptyHint": "添加主机以通过 SSH 连接，或添加请求以调用 HTTP API。",
   "emptyHostsHint": "添加主机以通过 SSH 连接。",
@@ -35,7 +36,7 @@
   "collection": {
     "notFound": "未找到集合",
     "empty": "此集合为空",
-    "emptyHint": "向其中添加主机、请求或集合。",
+    "emptyHint": "向其中添加主机、请求、命令或集合。",
     "onlyCollections": "这里只有集合",
     "actions": "集合操作"
   },

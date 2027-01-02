@@ -23,6 +23,8 @@
     "paste": "Colar",
     "selectAll": "Selecionar tudo",
     "find": "Localizar",
+    "insertCommand": "Inserir comando…",
+    "saveCommand": "Salvar como comando…",
     "clear": "Limpar histórico de rolagem",
     "noSelection": "Nenhum texto selecionado",
     "sessionEnded": "Sessão encerrada",

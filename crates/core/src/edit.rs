@@ -66,6 +66,7 @@ pub struct DeletedNodes {
     pub collection_ids: Vec<String>,
     pub host_ids: Vec<String>,
     pub request_ids: Vec<String>,
+    pub command_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -367,6 +368,7 @@ pub fn remove_collection(
         collection_ids: removed.collections.into_iter().map(|c| c.id).collect(),
         host_ids: removed.hosts.into_iter().map(|h| h.id).collect(),
         request_ids: removed.requests.into_iter().map(|r| r.id).collect(),
+        command_ids: removed.commands.into_iter().map(|c| c.id).collect(),
     })
 }
 
@@ -500,7 +502,7 @@ pub fn set_variables_in(
 }
 
 /// A nullable id that is given must not be blank.
-fn given<'a>(name: &str, value: Option<&'a str>) -> Res<Option<&'a str>> {
+pub(crate) fn given<'a>(name: &str, value: Option<&'a str>) -> Res<Option<&'a str>> {
     match value {
         Some(v) => required(name, v).map(|()| Some(v)),
         None => Ok(None),

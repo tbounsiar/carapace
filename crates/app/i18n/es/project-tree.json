@@ -4,6 +4,7 @@
     "collections": "{count, plural, one {# colección} other {# colecciones}}",
     "hosts": "{count, plural, one {# host} other {# hosts}}",
     "requests": "{count, plural, one {# solicitud} other {# solicitudes}}",
+    "commands": "{count, plural, one {# comando} other {# comandos}}",
     "list": "{head} y {last}"
   },
   "validation": {
@@ -101,7 +102,8 @@
       "contentToHome": "Todo lo que hay en {name} ({content}) solo usará variables globales.",
       "hostsClosed": "Las conexiones abiertas de sus hosts se cierran y sus contraseñas guardadas se olvidan."
     },
-    "requestFailed": "Solicitud no movida"
+    "requestFailed": "Solicitud no movida",
+    "commandFailed": "Comando no movido"
   },
   "actions": {
     "newProject": "Nuevo proyecto",
@@ -124,6 +126,7 @@
     "deleteCollection": {
       "label": "¿Eliminar la colección?",
       "full": "“{name}” contiene {content}. Se eliminará todo, con sus contraseñas guardadas. Las conexiones abiertas a estos hosts se cierran. No se puede deshacer. Para conservar los hosts, muévelos fuera antes.",
+      "noHosts": "“{name}” contiene {content}. Se eliminará todo. No se puede deshacer.",
       "empty": "“{name}” está vacía.",
       "failed": "Colección no eliminada"
     },

@@ -841,3 +841,86 @@ fn an_api_key_value_is_one_secret_reference() {
     assert!(s.update_request(&r.id, &with("X", "typed-key")).is_err());
     assert!(s.update_request(&r.id, &with("X-${", "${token}")).is_err());
 }
+
+fn command(name: &str, text: &str) -> CommandInput {
+    CommandInput {
+        name: name.into(),
+        text: text.into(),
+        description: None,
+    }
+}
+
+#[test]
+fn commands_have_their_own_names_and_go_with_their_collection_and_project() {
+    let w = world();
+    let (pay, backend) = (Some(w.pay.as_str()), Some(w.backend.as_str()));
+    host(&w, pay, backend, "logs");
+    request(&w, pay, backend, "logs");
+    let c = w.s.create_command(pay, backend, &command("logs", "x"));
+    let c = c.unwrap();
+    conflict(w.s.create_command(pay, backend, &command("LOGS", "y")));
+    let d =
+        w.s.create_command(pay, backend, &command("disk", "df"))
+            .unwrap();
+    conflict(w.s.update_command(&d.id, &command("Logs", "df")));
+    conflict(w.s.duplicate_command(&d.id, "logs"));
+    not_found(w.s.update_command(&w.api, &command("a", "b")), "command");
+    invalid(w.s.create_command(pay, Some(&c.id), &command("a", "b")));
+
+    w.s.create_command(None, None, &command("disk", "df"))
+        .unwrap();
+    match w.s.move_node(&d.id, None, None, |_| panic!("refused")) {
+        Err(ConfigError::NameTaken(t)) => {
+            assert_eq!(t.key, Some("errors.config.commandTakenInHome"));
+        }
+        other => panic!("{other:?}"),
+    }
+    name_taken(
+        {
+            w.s.create_command(pay, None, &command("logs", "x"))
+                .unwrap();
+            w.s.move_node(&c.id, pay, None, |_| ())
+        },
+        "a command named \"logs\" already exists in Payments",
+    );
+    let moved = w.s.move_node(&d.id, None, Some(&w.tools), |_| ()).unwrap();
+    assert!(moved.scope_changed);
+
+    let removed = w.s.delete_collection(&w.backend).unwrap();
+    assert_eq!(removed.commands, vec![c]);
+    w.s.delete_project(&w.pay).unwrap();
+    let left = w.s.snapshot().unwrap();
+    assert_eq!(left.nodes.iter().filter_map(Node::as_command).count(), 2);
+}
+
+#[test]
+fn only_a_file_with_a_command_has_the_version_older_builds_refuse() {
+    let w = world();
+    assert_eq!(version(&w.d), 5);
+    let gw = w.s.create_host(None, None, &input("gw")).unwrap();
+    w.s.create_host(None, None, &through("db", &gw.id)).unwrap();
+    assert_eq!(version(&w.d), 6);
+    let a = w.s.create_command(None, None, &command("a", "x")).unwrap();
+    let b = w.s.create_command(None, None, &command("b", "x")).unwrap();
+    assert_eq!(version(&w.d), 8);
+    assert!(
+        !String::from_utf8(raw(&w.d))
+            .unwrap()
+            .contains("description")
+    );
+    w.s.delete_command(&a.id).unwrap();
+    assert_eq!(version(&w.d), 8);
+    w.s.delete_command(&b.id).unwrap();
+    assert_eq!(version(&w.d), 6);
+}
+
+#[test]
+fn saving_a_command_unchanged_does_not_rewrite_the_file() {
+    let w = world();
+    let c = w.s.create_command(None, None, &command("a", "x")).unwrap();
+    let file = w.d.path().join(FILE_NAME);
+    let compact: serde_json::Value = serde_json::from_slice(&raw(&w.d)).unwrap();
+    fs::write(&file, compact.to_string()).unwrap();
+    w.s.update_command(&c.id, &command(" a ", "x\n")).unwrap();
+    assert_eq!(raw(&w.d), compact.to_string().into_bytes());
+}

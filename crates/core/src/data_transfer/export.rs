@@ -23,6 +23,7 @@ pub struct Counts {
     pub collections: usize,
     pub hosts: usize,
     pub requests: usize,
+    pub commands: usize,
     /// Plain and secret, every scope (environments included).
     pub variables: usize,
     pub secret_variables: usize,
@@ -52,6 +53,7 @@ pub fn counts(file: &DataFile) -> Counts {
         collections: file.nodes.iter().filter(|n| n.is_collection()).count(),
         hosts: file.nodes.iter().filter_map(Node::as_host).count(),
         requests: file.nodes.iter().filter_map(Node::as_request).count(),
+        commands: file.nodes.iter().filter_map(Node::as_command).count(),
         variables,
         secret_variables,
         keys: file.keys.len(),
@@ -220,10 +222,12 @@ pub fn build(cfg: &ConfigFile, input: &ExportInput<'_>) -> Option<DataFile> {
             let (variables, used_keys) = if input.include_shared {
                 let hosts: Vec<&Host> = nodes.iter().filter_map(Node::as_host).collect();
                 let requests = nodes.iter().filter_map(Node::as_request);
+                let commands = nodes.iter().filter_map(Node::as_command);
                 let names: HashSet<&str> = hosts
                     .iter()
                     .flat_map(|h| references(h))
                     .chain(requests.flat_map(|r| vars::request_references(&r.definition, true)))
+                    .chain(commands.flat_map(|c| crate::commands::references(&c.text)))
                     .filter(|r| !p.variables.iter().any(|v| v.name == *r))
                     .collect();
                 let globals: Vec<_> = cfg

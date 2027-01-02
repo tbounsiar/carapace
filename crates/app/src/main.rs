@@ -5,6 +5,7 @@ mod analytics;
 mod assets;
 mod backend;
 use backend::BackendExt as _;
+mod commands;
 mod connect;
 mod data_transfer;
 mod editor;
@@ -68,6 +69,7 @@ fn main() {
             connect::init(cx);
             shell::init(cx);
             terminal::init(cx);
+            commands::init(cx);
             files::init(cx);
             http::init(cx);
             tunnels::init(cx);

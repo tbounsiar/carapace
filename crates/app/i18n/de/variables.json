@@ -22,7 +22,7 @@
       "plain": "Einfach",
       "secret": "Geheim"
     },
-    "empty": "Noch keine Variablen. Fügen Sie eine hinzu, um sie in Host- und Anfragefeldern als {example} zu verwenden.",
+    "empty": "Noch keine Variablen. Fügen Sie eine hinzu, um sie in Host- und Anfragefeldern als {example} und in gespeicherten Befehlen als {command} zu verwenden.",
     "rowError": "Zeile {row}, {field}: {message}",
     "fields": {
       "name": "Name",
@@ -44,7 +44,7 @@
   },
   "page": {
     "projectWins": "Host- und Anfragefelder verwenden sie als {example}. Projektvariablen haben Vorrang vor globalen.",
-    "globalOverride": "Host- und Anfragefelder verwenden sie als {example}. Projekte und ihre Umgebungen können sie überschreiben.",
+    "globalOverride": "Host- und Anfragefelder verwenden sie als {example}, gespeicherte Befehle als {command}. Projekte und ihre Umgebungen können sie überschreiben.",
     "globalTitle": "Globale Variablen",
     "projectSection": "Projektvariablen",
     "discard": {
@@ -62,9 +62,9 @@
     "newEnvironment": "Neue Umgebung",
     "active": "Aktiv",
     "projectTitle": "Projektvariablen",
-    "projectSubtitle": "Gelten für alle Hosts und Anfragen von {project}. Umgebungen können sie überschreiben.",
+    "projectSubtitle": "Gelten für alle Hosts, Anfragen und gespeicherten Befehle von {project}. In einem Befehl schreiben Sie {command}. Umgebungen können sie überschreiben.",
     "kindActive": "{kind} · aktiv",
-    "envSubtitle": "Diese Werte haben für alle Hosts und Anfragen Vorrang vor Projekt- und globalen Variablen, wenn {name} aktiv ist.",
+    "envSubtitle": "Diese Werte haben für alle Hosts, Anfragen und gespeicherten Befehle Vorrang vor Projekt- und globalen Variablen, wenn {name} aktiv ist.",
     "envSection": "Variablen von {name}",
     "makeActive": "Aktivieren",
     "menu": "Aktionen für {name}",

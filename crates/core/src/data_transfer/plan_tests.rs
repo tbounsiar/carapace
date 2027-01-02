@@ -1292,6 +1292,9 @@ mod environments;
 #[path = "plan_request_tests.rs"]
 mod requests;
 
+#[path = "plan_command_tests.rs"]
+mod commands;
+
 fn with_tunnel(mut n: Node, tunnel: u32, remote_host: &str, start_at_connect: bool) -> Node {
     if let Node::Host(h) = &mut n {
         h.tunnels.push(crate::config::Tunnel {

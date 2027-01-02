@@ -91,7 +91,7 @@ In the data folder: `~/.carapace` by default, `%USERPROFILE%\.carapace` on Windo
 
 | Path | Content |
 | - | - |
-| `data.json` | Projects, collections, hosts, variables (secret ones without value), registered key paths |
+| `data.json` | Projects, collections, hosts, requests, commands, variables (secret ones without value), registered key paths |
 | `settings.toml` | App settings: theme, language, default key type, terminal font size, last key folder, external editor, usage data choices, sidebar filter |
 | `transfers.jsonl` | Paths of the temporary files of transfers under way or interrupted, to remove them later. `transfers.lock` next to it is always empty |
 | `known_hosts` | Host keys you accepted in Carapace |

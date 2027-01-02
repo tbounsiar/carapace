@@ -22,7 +22,7 @@
       "plain": "Simple",
       "secret": "Secrète"
     },
-    "empty": "Aucune variable pour l’instant. Ajoutez-en une pour l’utiliser dans les champs des hôtes et des requêtes sous la forme {example}.",
+    "empty": "Aucune variable pour l’instant. Ajoutez-en une pour l’utiliser dans les champs des hôtes et des requêtes sous la forme {example}, et dans les commandes enregistrées sous la forme {command}.",
     "rowError": "Ligne {row}, {field} : {message}",
     "fields": {
       "name": "nom",
@@ -44,7 +44,7 @@
   },
   "page": {
     "projectWins": "Les champs des hôtes et des requêtes les utilisent sous la forme {example}. Les variables du projet l’emportent sur les variables globales.",
-    "globalOverride": "Les champs des hôtes et des requêtes les utilisent sous la forme {example}. Les projets et leurs environnements peuvent les redéfinir.",
+    "globalOverride": "Les champs des hôtes et des requêtes les utilisent sous la forme {example}, les commandes enregistrées sous la forme {command}. Les projets et leurs environnements peuvent les redéfinir.",
     "globalTitle": "Variables globales",
     "projectSection": "Variables du projet",
     "discard": {
@@ -62,9 +62,9 @@
     "newEnvironment": "Nouvel environnement",
     "active": "Actif",
     "projectTitle": "Variables du projet",
-    "projectSubtitle": "Utilisées par tous les hôtes et toutes les requêtes de {project}. Les environnements peuvent les redéfinir.",
+    "projectSubtitle": "Utilisées par tous les hôtes, toutes les requêtes et toutes les commandes enregistrées de {project}. Dans une commande, écrivez {command}. Les environnements peuvent les redéfinir.",
     "kindActive": "{kind} · actif",
-    "envSubtitle": "Ces valeurs l’emportent sur les variables du projet et les variables globales pour tous les hôtes et toutes les requêtes quand {name} est actif.",
+    "envSubtitle": "Ces valeurs l’emportent sur les variables du projet et les variables globales pour tous les hôtes, toutes les requêtes et toutes les commandes enregistrées quand {name} est actif.",
     "envSection": "Variables de {name}",
     "makeActive": "Activer",
     "menu": "Actions pour {name}",

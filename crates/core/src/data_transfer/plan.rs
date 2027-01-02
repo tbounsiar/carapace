@@ -53,17 +53,19 @@ pub enum ItemKind {
     Collection,
     Host,
     Request,
+    Command,
     Variable,
     Key,
 }
 
 impl ItemKind {
-    const ALL: [ItemKind; 7] = [
+    const ALL: [ItemKind; 8] = [
         ItemKind::Project,
         ItemKind::Environment,
         ItemKind::Collection,
         ItemKind::Host,
         ItemKind::Request,
+        ItemKind::Command,
         ItemKind::Variable,
         ItemKind::Key,
     ];
@@ -73,6 +75,7 @@ impl ItemKind {
             Node::Collection(_) => Self::Collection,
             Node::Host(_) => Self::Host,
             Node::Request(_) => Self::Request,
+            Node::Command(_) => Self::Command,
         }
     }
 }
@@ -121,6 +124,8 @@ pub enum Field {
     Url,
     /// Query, headers, body, auth or settings of a request; `from` and `to` are empty.
     Definition,
+    /// The text or the description of a saved command; `from` and `to` are empty.
+    Command,
     /// The saved tunnels of a host; `from` and `to` are empty.
     Tunnels,
     /// The jump host of a host, as `ChangeValue::Jump`.
@@ -1737,6 +1742,15 @@ impl<'a> Builder<'a> {
                 });
             }
         }
+        if let (Node::Command(a), Node::Command(b)) = (before, after)
+            && (&a.text, &a.description) != (&b.text, &b.description)
+        {
+            out.push(Change {
+                field: Field::Command,
+                from: String::new().into(),
+                to: String::new().into(),
+            });
+        }
         out
     }
 
@@ -2014,7 +2028,7 @@ impl<'a> Builder<'a> {
                     self.request_sent(node, r, &links, &local_links, &places, &deleted, &mut sent);
                     continue;
                 }
-                Node::Collection(_) => continue,
+                Node::Collection(_) | Node::Command(_) => continue,
             };
             let before = local.host(&h.id);
             for env in connections(&snapshot, h) {
@@ -2101,7 +2115,7 @@ impl<'a> Builder<'a> {
         if r.nodes.len() > MAX_NODES {
             out.push(crate::text!(
                 "errors.dataTransfer.wouldHaveTooManyNodes",
-                "there would be {count} hosts and collections (max {max})",
+                "there would be {count} hosts, requests, commands and collections (max {max})",
                 count = r.nodes.len(),
                 max = MAX_NODES
             ));
@@ -2568,6 +2582,7 @@ struct NodeNames {
     collections: SiblingNames,
     hosts: SiblingNames,
     requests: SiblingNames,
+    commands: SiblingNames,
 }
 
 impl NodeNames {
@@ -2576,6 +2591,7 @@ impl NodeNames {
             Node::Collection(_) => &mut self.collections,
             Node::Host(_) => &mut self.hosts,
             Node::Request(_) => &mut self.requests,
+            Node::Command(_) => &mut self.commands,
         };
         names
             .entry((

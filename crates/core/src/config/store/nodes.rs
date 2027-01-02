@@ -2,8 +2,8 @@ use std::collections::{HashMap, HashSet};
 
 use super::super::jump;
 use super::super::model::{
-    AuthMethod, Collection, ConfigFile, Host, HostInput, Node, Request, RequestDefinition, Tunnel,
-    TunnelInput,
+    AuthMethod, Collection, CommandInput, ConfigFile, Host, HostInput, Node, Request,
+    RequestDefinition, SavedCommand, Tunnel, TunnelInput,
 };
 use super::super::validate::{self, MAX_DEPTH, MAX_NODES, collection_chain, same_name};
 use super::{ConfigError, ConfigStore, new_id};
@@ -15,6 +15,7 @@ pub struct Removed {
     pub collections: Vec<Collection>,
     pub hosts: Vec<Host>,
     pub requests: Vec<Request>,
+    pub commands: Vec<SavedCommand>,
 }
 
 /// `nodes` is the moved node and its subtree, after the move.
@@ -93,6 +94,22 @@ fn request_taken_in(name: &str, target: Option<&str>) -> ConfigError {
     })
 }
 
+fn command_taken_in(name: &str, target: Option<&str>) -> ConfigError {
+    ConfigError::NameTaken(match target {
+        Some(target) => crate::text!(
+            "errors.config.commandTakenIn",
+            "a command named \"{name}\" already exists in {target}",
+            name = name,
+            target = target
+        ),
+        None => crate::text!(
+            "errors.config.commandTakenInHome",
+            "a command named \"{name}\" already exists in Home",
+            name = name
+        ),
+    })
+}
+
 /// Checks that `parent_id` can hold nodes of `project_id`; returns how many collections deep
 /// that location is.
 pub(super) fn location_depth(
@@ -139,7 +156,7 @@ pub(super) fn too_deep() -> ConfigError {
 pub(super) fn too_many_nodes() -> ConfigError {
     ConfigError::InvalidInput(crate::text!(
         "errors.config.tooManyNodes",
-        "the configuration holds at most {max} hosts and collections",
+        "the configuration holds at most {max} hosts, requests, commands and collections",
         max = MAX_NODES
     ))
 }
@@ -194,6 +211,21 @@ fn request_taken(
             && r.project_id.as_deref() == project_id
             && r.parent_id.as_deref() == parent_id
             && same_name(&r.name, name)
+    })
+}
+
+fn command_taken(
+    cfg: &ConfigFile,
+    project_id: Option<&str>,
+    parent_id: Option<&str>,
+    name: &str,
+    except: Option<&str>,
+) -> bool {
+    cfg.nodes.iter().filter_map(Node::as_command).any(|c| {
+        Some(c.id.as_str()) != except
+            && c.project_id.as_deref() == project_id
+            && c.parent_id.as_deref() == parent_id
+            && same_name(&c.name, name)
     })
 }
 
@@ -266,6 +298,16 @@ fn request_mut<'a>(cfg: &'a mut ConfigFile, id: &str) -> Result<&'a mut Request,
         .ok_or(ConfigError::NotFound("request"))
 }
 
+fn command_mut<'a>(cfg: &'a mut ConfigFile, id: &str) -> Result<&'a mut SavedCommand, ConfigError> {
+    cfg.nodes
+        .iter_mut()
+        .find_map(|n| match n {
+            Node::Command(c) if c.id == id => Some(c),
+            _ => None,
+        })
+        .ok_or(ConfigError::NotFound("command"))
+}
+
 /// Applies the move to `cfg`; the bool is false for a move to the current location.
 fn apply_move(
     cfg: &mut ConfigFile,
@@ -321,6 +363,10 @@ fn apply_move(
         Node::Request(r) if request_taken(cfg, project_id, parent_id, &r.name, Some(node_id)) => {
             let target = location_name(cfg, project_id, parent_id);
             return Err(request_taken_in(&r.name, target));
+        }
+        Node::Command(c) if command_taken(cfg, project_id, parent_id, &c.name, Some(node_id)) => {
+            let target = location_name(cfg, project_id, parent_id);
+            return Err(command_taken_in(&c.name, target));
         }
         _ => {}
     }
@@ -415,12 +461,14 @@ impl ConfigStore {
                 collections: Vec::new(),
                 hosts: Vec::new(),
                 requests: Vec::new(),
+                commands: Vec::new(),
             };
             for n in gone {
                 match n {
                     Node::Collection(c) => removed.collections.push(c),
                     Node::Host(h) => removed.hosts.push(h),
                     Node::Request(r) => removed.requests.push(r),
+                    Node::Command(c) => removed.commands.push(c),
                 }
             }
             Ok(removed)
@@ -662,6 +710,94 @@ impl ConfigStore {
         })
     }
 
+    /// Refused when the text uses a variable that is secret somewhere in the scope; checked
+    /// under the store lock, on the variables as saved.
+    pub fn create_command(
+        &self,
+        project_id: Option<&str>,
+        parent_id: Option<&str>,
+        input: &CommandInput,
+    ) -> Result<SavedCommand, ConfigError> {
+        let input = validate::command(input)?;
+        self.mutate(|cfg| {
+            location_depth(cfg, project_id, parent_id)?;
+            check_room(cfg)?;
+            validate::command_secrets(cfg, project_id, &input.text)?;
+            if command_taken(cfg, project_id, parent_id, &input.name, None) {
+                return Err(ConfigError::Conflict("command"));
+            }
+            let command = SavedCommand {
+                id: new_id(),
+                name: input.name,
+                project_id: project_id.map(str::to_owned),
+                parent_id: parent_id.map(str::to_owned),
+                text: input.text,
+                description: input.description,
+            };
+            cfg.nodes.push(Node::Command(command.clone()));
+            Ok(command)
+        })
+    }
+
+    /// Replaces the name, the text and the description. No change does not rewrite the file.
+    pub fn update_command(
+        &self,
+        command_id: &str,
+        input: &CommandInput,
+    ) -> Result<SavedCommand, ConfigError> {
+        let input = validate::command(input)?;
+        self.transact(|cfg| {
+            let before = command_mut(cfg, command_id)?.clone();
+            let (project, parent) = (before.project_id.as_deref(), before.parent_id.as_deref());
+            validate::command_secrets(cfg, project, &input.text)?;
+            if command_taken(cfg, project, parent, &input.name, Some(command_id)) {
+                return Err(ConfigError::Conflict("command"));
+            }
+            let after = SavedCommand {
+                name: input.name,
+                text: input.text,
+                description: input.description,
+                ..before.clone()
+            };
+            *command_mut(cfg, command_id)? = after.clone();
+            let changed = after != before;
+            Ok((after, changed))
+        })
+    }
+
+    /// A copy of the saved command, with a new id, next to it.
+    pub fn duplicate_command(
+        &self,
+        command_id: &str,
+        name: &str,
+    ) -> Result<SavedCommand, ConfigError> {
+        self.mutate(|cfg| {
+            let source = command_mut(cfg, command_id)?.clone();
+            let name = validate::name(&crate::commands::clean_line(name))?;
+            check_room(cfg)?;
+            let (project, parent) = (source.project_id.as_deref(), source.parent_id.as_deref());
+            validate::command_secrets(cfg, project, &source.text)?;
+            if command_taken(cfg, project, parent, &name, None) {
+                return Err(ConfigError::Conflict("command"));
+            }
+            let copy = SavedCommand {
+                id: new_id(),
+                name,
+                ..source
+            };
+            cfg.nodes.push(Node::Command(copy.clone()));
+            Ok(copy)
+        })
+    }
+
+    pub fn delete_command(&self, command_id: &str) -> Result<SavedCommand, ConfigError> {
+        self.mutate(|cfg| {
+            let command = command_mut(cfg, command_id)?.clone();
+            cfg.nodes.retain(|n| n.id() != command_id);
+            Ok(command)
+        })
+    }
+
     /// Validates a move without saving it.
     pub fn plan_move(
         &self,
@@ -784,7 +920,7 @@ fn place_tree(
             match n {
                 Node::Collection(c) => collections.taken.insert(c.name.to_lowercase()),
                 Node::Request(r) => requests.taken.insert(r.name.to_lowercase()),
-                Node::Host(_) => false,
+                Node::Host(_) | Node::Command(_) => false,
             };
         }
     }

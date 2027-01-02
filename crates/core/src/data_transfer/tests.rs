@@ -552,3 +552,85 @@ fn an_export_is_version_4_only_with_an_api_key_in_it() {
     apply_all(&target, &file, Strategy::Merge).unwrap();
     assert_eq!(target.snapshot().unwrap(), store.snapshot().unwrap());
 }
+
+fn command(name: &str, text: &str) -> crate::config::CommandInput {
+    crate::config::CommandInput {
+        name: name.into(),
+        text: text.into(),
+        description: Some("what it does".into()),
+    }
+}
+
+#[test]
+fn an_export_is_version_5_only_with_a_command_in_it_and_reads_back_the_same() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = seeded(dir.path());
+    assert_eq!(export_all(&store).version, 2);
+    let text = "docker ps --format '{{.Names}}' \\{{end}}\n\t${HOME} $$ \"{{addr}}\"";
+    let c = store
+        .create_command(None, None, &command("ps", text))
+        .unwrap();
+    let file = export_all(&store);
+    assert_eq!((file.version, counts(&file).commands), (5, 1));
+
+    for strategy in Strategy::ALL {
+        let other = tempfile::tempdir().unwrap();
+        let target = ConfigStore::new(other.path().to_path_buf());
+        apply_all(&target, &file, strategy).unwrap();
+        assert_eq!(target.snapshot().unwrap(), store.snapshot().unwrap());
+    }
+    store.delete_command(&c.id).unwrap();
+    assert_eq!(export_all(&store).version, 2);
+}
+
+#[test]
+fn a_project_export_carries_the_globals_its_commands_use() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ConfigStore::new(dir.path().to_path_buf());
+    let p = store.create_project("Shop").unwrap().id;
+    let plain = |name: &str| Variable {
+        name: name.into(),
+        kind: VariableKind::Plain,
+        value: Some("x".into()),
+    };
+    let globals = [plain("used"), plain("escaped"), plain("home")];
+    store
+        .set_variables(&VariableScope::Global, &globals)
+        .unwrap();
+    let text = command("a", "{{used}} \\{{escaped}} ${escaped}");
+    store.create_command(Some(&p), None, &text).unwrap();
+    store
+        .create_command(None, None, &command("b", "{{home}}"))
+        .unwrap();
+    let input = ExportInput {
+        scope: &ExportScope::Project(p),
+        include_shared: true,
+        home: None,
+        exported_at: String::new(),
+        app_version: "0",
+    };
+    let file = build(&store.snapshot().unwrap(), &input).unwrap();
+    let names: Vec<&str> = file.variables.iter().map(|v| v.name.as_str()).collect();
+    assert_eq!(names, ["used"]);
+    assert_eq!(counts(&file).commands, 1);
+}
+
+/// Both fixtures were written by 0.8.0, the export from the data.
+#[test]
+fn an_export_without_commands_is_what_0_8_0_wrote() {
+    let fixture = |text: &str| text.replace("\r\n", "\n");
+    let data = fixture(include_str!("../../tests/fixtures/data-0.8.0.json"));
+    let export = fixture(include_str!("../../tests/fixtures/export-0.8.0.json"));
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("data.json"), data).unwrap();
+    let store = ConfigStore::new(dir.path().to_path_buf());
+    let input = ExportInput {
+        scope: &ExportScope::All,
+        include_shared: false,
+        home: None,
+        exported_at: Stamp::of(at(NOV_5)).rfc3339(),
+        app_version: "0.8.0",
+    };
+    let file = build(&store.snapshot().unwrap(), &input).unwrap();
+    assert_eq!(String::from_utf8(format::to_bytes(&file)).unwrap(), export);
+}

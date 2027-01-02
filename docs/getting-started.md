@@ -5,7 +5,7 @@ This page walks through organizing hosts and opening a first connection.
 ## The window
 
 - **Title bar**: the app name and the **Settings** button (theme, language and the other preferences).
-- **Sidebar**: at the top, the scope selector (Home or a project) and, in a project, the environment selector. Below, the tree of the current scope, where collections hold hosts and requests, with a **Filter** box (Ctrl+K) and an **All** / **Hosts** / **Requests** switch that shows only one kind with the collections that hold it. Carapace remembers the switch. At the bottom, the **App** block: **Global variables**, **SSH keys** and **Edited files**.
+- **Sidebar**: at the top, the scope selector (Home or a project) and, in a project, the environment selector. Below, the tree of the current scope, where collections hold hosts, requests and [commands](commands.md), with a **Filter** box (Ctrl+K) and an **All** / **Hosts** / **Requests** / **Commands** switch that shows only one kind with the collections that hold it. In a narrow sidebar the kinds are shown as icons. Carapace remembers the switch. At the bottom, the **App** block: **Global variables**, **SSH keys** and **Edited files**.
 - **Main area**: the open tabs, when there are any, and the current page.
 - **Notifications**: at the bottom right. Errors, warnings and notifications with a button stay until you close them or until their cause is solved, for example when the host connects; the others go after 5 seconds. Ctrl+Shift+X (Cmd+Shift+X on macOS) closes the newest one.
 
@@ -17,19 +17,19 @@ This page walks through organizing hosts and opening a first connection.
 
 A **project** groups hosts that share variables: for example one project per customer or per application. A project host uses the project's variables first, then the global ones. Create a project with **New project** in the scope selector at the top of the sidebar, which also switches between Home and projects.
 
-**Collections** are folders. They can be nested, exist both at Home and inside projects, and hold hosts and requests together: for example a collection per service, with its servers and its API calls. They only organize the tree; they do not change how variables resolve.
+**Collections** are folders. They can be nested, exist both at Home and inside projects, and hold hosts, requests and commands together: for example a collection per service, with its servers and its API calls. They only organize the tree; they do not change how variables resolve.
 
-Home shows the cards of its hosts and requests, grouped by collection, with a search box (host names and addresses, request names and URLs) and an **All** / **Hosts** / **Requests** / **Connected** filter. A project's page has the same cards in a **Hosts** tab and a **Requests** tab, and a **Variables** tab.
+Home shows the cards of its hosts, requests and commands, grouped by collection, with a search box (host names and addresses, request names and URLs, command names, texts and descriptions) and an **All** / **Hosts** / **Requests** / **Commands** / **Connected** filter. A project's page has the same cards in a **Hosts** tab, a **Requests** tab and a **Commands** tab, and a **Variables** tab.
 
 Click a collection in the sidebar, or a group heading on a dashboard, to open its page: its path, everything under it at any depth, the same search and filter, the add buttons, and a **...** menu to rename, move or delete it.
 
 ### Moving and deleting
 
-Drag a host, a request or a collection in the sidebar onto a collection to move it there, or onto a row at the top level of the tree to move it to the top level. **Move to…**, in the right-click menu of a sidebar row or in a host card's **…** menu, does the same and also reaches other projects.
+Drag a host, a request, a command or a collection in the sidebar onto a collection to move it there, or onto a row at the top level of the tree to move it to the top level. **Move to…**, in the right-click menu of a sidebar row or in a host card's **…** menu, does the same and also reaches other projects.
 
-Moving a host, a request or a collection to another scope (Home to a project, or between projects) changes the variables they resolve with, and Carapace asks first. The open connections of the moved hosts are closed and their saved passwords are forgotten.
+Moving a host, a request or a collection to another scope (Home to a project, or between projects) changes the variables they resolve with, and Carapace asks first. The open connections of the moved hosts are closed and their saved passwords are forgotten. A command moves without a question.
 
-Deleting a collection or a project deletes everything in it. The confirmation says how many collections, hosts and requests that is. Saved secrets of the deleted hosts are removed from the keychain.
+Deleting a collection or a project deletes everything in it. The confirmation says how many collections, hosts, requests and commands that is. Saved secrets of the deleted hosts are removed from the keychain.
 
 ## Add a host
 

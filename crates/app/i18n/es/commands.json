@@ -1,0 +1,84 @@
+{
+  "title": "Comandos",
+  "new": "Nuevo comando",
+  "newHere": "Nuevo comando aquí",
+  "none": "Aún no hay comandos",
+  "noneText": "Guarda los comandos que repites en tus hosts e insértalos desde un terminal con {shortcut}.",
+  "card": {
+    "lines": "{line} (+{count, plural, one {# línea} other {# líneas}})"
+  },
+  "menu": {
+    "edit": "Editar",
+    "duplicate": "Duplicar",
+    "delete": "Eliminar"
+  },
+  "duplicate": {
+    "name": "{name} copia",
+    "nameN": "{name} copia {n}",
+    "failed": "Comando no duplicado"
+  },
+  "delete": {
+    "title": "¿Eliminar el comando?",
+    "body": "Se eliminará “{name}”. No se puede deshacer.",
+    "failed": "Comando no eliminado"
+  },
+  "editor": {
+    "newTitle": "Nuevo comando",
+    "editTitle": "Editar comando",
+    "name": "Nombre",
+    "namePlaceholder": "Seguir el registro de la app",
+    "text": "Comando",
+    "textPlaceholder": "journalctl -u app -f",
+    "syntax": "Escribe {example} para una variable. {shell} se deja al shell.",
+    "description": "Descripción",
+    "plainText": "Se guarda como texto sin cifrar en data.json. No pongas contraseñas en él.",
+    "hint": "En un terminal, pulsa {shortcut} para insertarlo o ejecutarlo.",
+    "textRequired": "Escribe un comando",
+    "textTooLong": "El comando supera los {max} caracteres",
+    "descriptionTooLong": "La descripción supera los {max} caracteres",
+    "secret": "{names} {count, plural, one {es una variable secreta} other {son variables secretas}}. Un comando se ve en pantalla y queda en el historial del shell, así que no se permiten secretos en él. Deja que el programa pida el valor, o haz que el comando lo lea de un archivo protegido en el host.",
+    "undefined": "Aún sin valor: {names}. Para conservar {example} como texto normal, escribe {escaped}.",
+    "escaped": "{example} se queda como texto normal por la barra invertida. Para usar la variable después de una barra invertida, escribe {doubled}.",
+    "dollar": "{shell} se envía al shell tal cual. Para la variable de Carapace, escribe {example}.",
+    "discardTitle": "¿Descartar los cambios sin guardar?",
+    "discardText": "Los cambios de este comando no están guardados.",
+    "discard": "Descartar",
+    "keep": "Seguir editando"
+  },
+  "picker": {
+    "notSent": "Comando no enviado",
+    "title": "Comandos para {host}",
+    "search": "Buscar comandos",
+    "environment": "Entorno: {name}",
+    "noMatch": "Ningún comando coincide con “{query}”.",
+    "emptyText": "Guarda los comandos que repites en {host}. Aparecen aquí y en la barra lateral.",
+    "preview": "Texto que se enviará",
+    "edit": "Editar",
+    "insert": "Insertar",
+    "run": "Ejecutar",
+    "openVariables": "Abrir variables"
+  },
+  "status": {
+    "ready": "Listo. Valores de {project}.",
+    "readyEnvironment": "Listo. Valores de {environment}.",
+    "readyPlain": "Listo.",
+    "lines": "{count, plural, one {# línea} other {# líneas}}. Ejecutar pregunta antes.",
+    "empty": "{names} {count, plural, one {no tiene contenido} other {no tienen contenido}}. Ejecutar pregunta antes.",
+    "noInsert": "Este shell ejecuta cada línea al recibirla, así que {count, plural, one {# línea no se puede} other {# líneas no se pueden}} insertar sin ejecutar. Usa Ejecutar.",
+    "tabs": "Este shell completa con Tab, lo que puede cambiar el texto, así que un comando con tabulaciones no se puede insertar. Ejecutar pregunta antes.",
+    "connecting": "Conectando a {host}. Espera al símbolo del sistema.",
+    "ended": "Este terminal no está conectado. Vuelve a abrirlo para insertar o ejecutar un comando.",
+    "environmentDeleted": "Se eliminó el entorno de este terminal. Vuelve a abrir el terminal para usar comandos con variables.",
+    "secret": "{names} {count, plural, one {es una variable secreta} other {son variables secretas}}. El valor se vería en pantalla y quedaría en el historial del shell. Edita el comando: deja que el programa pida el valor, o léelo de un archivo protegido en el host.",
+    "missing": "No hay valor para {names} en {place}.",
+    "tooLong": "Con sus valores, el comando supera los {max} KiB."
+  },
+  "run": {
+    "title": "{count, plural, one {¿Ejecutar # línea en {host}?} other {¿Ejecutar # líneas en {host}?}}",
+    "single": "¿Ejecutar este comando en {host}?",
+    "environment": "Entorno: {name}",
+    "empty": "{names} {count, plural, one {no tiene contenido} other {no tienen contenido}}.",
+    "tabs": "Este shell completa con Tab: lo que ejecute puede diferir de este texto.",
+    "submit": "Ejecutar"
+  }
+}

@@ -4,13 +4,15 @@ use std::path::{Component, Path, Prefix};
 use uuid::Uuid;
 
 use super::model::{
-    AuthMethod, ConfigFile, HostInput, Node, Project, Template, TunnelInput, Variable, VariableKind,
+    AuthMethod, CommandInput, ConfigFile, HostInput, Node, Project, Template, TunnelInput,
+    Variable, VariableKind,
 };
 use super::store::ConfigError;
 use crate::text;
 use crate::text::Text;
 use crate::vars::{self, Segment};
 
+pub const MAX_NAME_CHARS: usize = 100;
 pub const MAX_VARIABLES: usize = 200;
 pub const MAX_PLAIN_VALUE_CHARS: usize = 4096;
 pub const MAX_NODES: usize = 5000;
@@ -29,11 +31,11 @@ pub(crate) fn same_name(a: &str, b: &str) -> bool {
 pub(crate) fn name(raw: &str) -> Result<String, ConfigError> {
     let trimmed = raw.trim();
     let len = trimmed.chars().count();
-    if !(1..=100).contains(&len) {
+    if !(1..=MAX_NAME_CHARS).contains(&len) {
         return Err(invalid(text!(
             "errors.config.nameLength",
             "name must be 1 to {max} characters",
-            max = 100
+            max = MAX_NAME_CHARS
         )));
     }
     Ok(trimmed.to_string())
@@ -486,6 +488,60 @@ pub fn request_definition(d: &crate::config::model::RequestDefinition) -> Result
     Ok(())
 }
 
+pub const MAX_COMMAND_CHARS: usize = 8192;
+pub const MAX_COMMAND_DESCRIPTION_CHARS: usize = 500;
+
+/// A command as it is stored: cleaned, then checked.
+pub(crate) fn command(input: &CommandInput) -> Result<CommandInput, ConfigError> {
+    let clean = CommandInput {
+        name: name(&crate::commands::clean_line(&input.name))?,
+        text: crate::commands::clean(&input.text),
+        description: input
+            .description
+            .as_deref()
+            .map(crate::commands::clean_line)
+            .filter(|d| !d.is_empty()),
+    };
+    command_limits(&clean.text, clean.description.as_deref())?;
+    Ok(clean)
+}
+
+/// The limits of cleaned texts.
+pub(crate) fn command_limits(text: &str, description: Option<&str>) -> Result<(), ConfigError> {
+    if !(1..=MAX_COMMAND_CHARS).contains(&text.chars().count()) {
+        return Err(invalid(text!(
+            "errors.config.commandText",
+            "the command is empty or longer than {max} characters",
+            max = MAX_COMMAND_CHARS
+        )));
+    }
+    if description.is_some_and(|d| d.chars().count() > MAX_COMMAND_DESCRIPTION_CHARS) {
+        return Err(invalid(text!(
+            "errors.config.commandDescription",
+            "the description is longer than {max} characters",
+            max = MAX_COMMAND_DESCRIPTION_CHARS
+        )));
+    }
+    Ok(())
+}
+
+/// A command shows on screen and stays in the history of the shell, so it takes no secret.
+pub(crate) fn command_secrets(
+    cfg: &ConfigFile,
+    project_id: Option<&str>,
+    text: &str,
+) -> Result<(), ConfigError> {
+    let names = crate::commands::check(cfg, project_id, text).secret;
+    if names.is_empty() {
+        return Ok(());
+    }
+    Err(invalid(text!(
+        "errors.config.commandSecret",
+        "secret variables cannot be used in a command: {names}",
+        names = names.join(", ")
+    )))
+}
+
 /// Normalizes a whole scope: plain values default to "", secrets never carry a value.
 pub(crate) fn variables(list: &[Variable]) -> Result<Vec<Variable>, ConfigError> {
     if list.len() > MAX_VARIABLES {
@@ -644,6 +700,10 @@ pub(crate) fn structure(cfg: &ConfigFile) -> Result<(), Text> {
         add(n.id())?;
         if let Some(h) = n.as_host() {
             saved_tunnels(h).map_err(|e| crate::text::Localized::text(&e))?;
+        }
+        if let Some(c) = n.as_command() {
+            command_limits(&c.text, c.description.as_deref())
+                .map_err(|e| crate::text::Localized::text(&e))?;
         }
     }
     let by_id: HashMap<&str, &Node> = cfg.nodes.iter().map(|n| (n.id(), n)).collect();

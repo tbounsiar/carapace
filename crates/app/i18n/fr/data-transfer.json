@@ -10,6 +10,7 @@
     "collection": "{count, plural, one {# collection} other {# collections}}",
     "host": "{count, plural, one {# hôte} other {# hôtes}}",
     "request": "{count, plural, one {# requête} other {# requêtes}}",
+    "command": "{count, plural, one {# commande} other {# commandes}}",
     "variable": "{count, plural, one {# variable} other {# variables}}",
     "key": "{count, plural, one {# clé SSH} other {# clés SSH}}",
     "globalVariable": "{count, plural, one {# variable globale} other {# variables globales}}",
@@ -21,6 +22,7 @@
     "collection": "Collections",
     "host": "Hôtes",
     "request": "Requêtes",
+    "command": "Commandes",
     "variable": "Variables",
     "key": "Clés SSH"
   },
@@ -117,7 +119,7 @@
     "auth": "Authentification : {from} → {to}",
     "kind": "Type : {from} → {to}",
     "sameId": "Même identifiant",
-    "sameName": "{kind, select, project {Un projet} collection {Une collection} host {Un hôte} request {Une requête} variable {Une variable} environment {Un environnement} other {Une clé SSH}} porte déjà ce nom ici",
+    "sameName": "{kind, select, project {Un projet} collection {Une collection} host {Un hôte} request {Une requête} command {Une commande} variable {Une variable} environment {Un environnement} other {Une clé SSH}} porte déjà ce nom ici",
     "keptSecret": "Reste secrète sur cet ordinateur",
     "becomesSecret": "Devient secrète, sans valeur",
     "variableExists": "Ignorée : une variable de ce nom existe ici",
@@ -153,6 +155,7 @@
     "includeShared": "Inclure les variables globales et les clés SSH utilisées par ses hôtes",
     "notIncluded": "Non inclus",
     "notIncludedText": "Mots de passe et phrases secrètes (y compris ceux enregistrés), valeurs des variables secrètes et fichiers de clé. Les variables secrètes sont exportées par leur nom : définissez leurs valeurs après l’importation. Le fichier liste vos hôtes et noms d’utilisateur ; ne le partagez qu’avec des personnes autorisées à les voir.",
+    "commandsNote": "Les commandes sont exportées telles que vous les avez écrites. Vérifiez qu’aucune ne contient de mot de passe.",
     "error": "Fichier non enregistré",
     "submit": "Exporter…"
   },

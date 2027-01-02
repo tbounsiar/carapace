@@ -10,6 +10,7 @@
     "collection": "{count, plural, one {# Sammlung} other {# Sammlungen}}",
     "host": "{count, plural, one {# Host} other {# Hosts}}",
     "request": "{count, plural, one {# Anfrage} other {# Anfragen}}",
+    "command": "{count, plural, one {# Befehl} other {# Befehle}}",
     "variable": "{count, plural, one {# Variable} other {# Variablen}}",
     "key": "{count, plural, one {# SSH-Schlüssel} other {# SSH-Schlüssel}}",
     "globalVariable": "{count, plural, one {# globale Variable} other {# globale Variablen}}",
@@ -21,6 +22,7 @@
     "collection": "Sammlungen",
     "host": "Hosts",
     "request": "Anfragen",
+    "command": "Befehle",
     "variable": "Variablen",
     "key": "SSH-Schlüssel"
   },
@@ -117,7 +119,7 @@
     "auth": "Authentifizierung: {from} → {to}",
     "kind": "Art: {from} → {to}",
     "sameId": "Gleiche ID",
-    "sameName": "Gleicher Name wie {kind, select, project {ein Projekt} collection {eine Sammlung} host {ein Host} request {eine Anfrage} variable {eine Variable} environment {eine Umgebung} other {ein SSH-Schlüssel}} hier",
+    "sameName": "Gleicher Name wie {kind, select, project {ein Projekt} collection {eine Sammlung} host {ein Host} request {eine Anfrage} command {ein Befehl} variable {eine Variable} environment {eine Umgebung} other {ein SSH-Schlüssel}} hier",
     "keptSecret": "Bleibt auf diesem Computer geheim",
     "becomesSecret": "Wird geheim, ohne Wert",
     "variableExists": "Übersprungen: Eine Variable mit diesem Namen existiert hier",
@@ -153,6 +155,7 @@
     "includeShared": "Die globalen Variablen und SSH-Schlüssel einbeziehen, die seine Hosts verwenden",
     "notIncluded": "Nicht enthalten",
     "notIncludedText": "Passwörter und Passphrasen (auch gespeicherte), Werte geheimer Variablen und Schlüsseldateien. Geheime Variablen werden mit ihrem Namen exportiert: Legen Sie ihre Werte nach dem Import fest. Die Datei listet Ihre Hosts und Benutzernamen auf; teilen Sie sie nur mit Personen, die diese sehen dürfen.",
+    "commandsNote": "Befehle werden so exportiert, wie Sie sie geschrieben haben. Prüfen Sie, dass keiner ein Passwort enthält.",
     "error": "Datei nicht gespeichert",
     "submit": "Exportieren…"
   },

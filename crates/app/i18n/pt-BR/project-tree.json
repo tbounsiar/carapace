@@ -4,6 +4,7 @@
     "collections": "{count, plural, one {# coleção} other {# coleções}}",
     "hosts": "{count, plural, one {# host} other {# hosts}}",
     "requests": "{count, plural, one {# requisição} other {# requisições}}",
+    "commands": "{count, plural, one {# comando} other {# comandos}}",
     "list": "{head} e {last}"
   },
   "validation": {
@@ -101,7 +102,8 @@
       "contentToHome": "Tudo em {name} ({content}) usará apenas variáveis globais.",
       "hostsClosed": "As conexões abertas dos hosts serão fechadas e as senhas salvas deles serão esquecidas."
     },
-    "requestFailed": "Requisição não movida"
+    "requestFailed": "Requisição não movida",
+    "commandFailed": "Comando não movido"
   },
   "actions": {
     "newProject": "Novo projeto",
@@ -124,6 +126,7 @@
     "deleteCollection": {
       "label": "Excluir coleção?",
       "full": "“{name}” contém {content}. Tudo será excluído, com as senhas salvas. As conexões abertas com esses hosts serão fechadas. Não é possível desfazer. Para manter os hosts, mova-os para fora antes.",
+      "noHosts": "“{name}” contém {content}. Tudo será excluído. Não é possível desfazer.",
       "empty": "“{name}” está vazia.",
       "failed": "Coleção não excluída"
     },

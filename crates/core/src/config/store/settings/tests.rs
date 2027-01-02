@@ -535,3 +535,12 @@ fn a_peek_reads_the_settings_and_writes_nothing() {
     assert_eq!(peek_settings(dir.path()), None);
     assert_eq!(names(), [LEGACY_NAME, SETTINGS_NAME]);
 }
+
+#[test]
+fn the_commands_filter_is_saved() {
+    let (dir, s) = store();
+    s.set_sidebar_filter(Some(SidebarFilter::Commands)).unwrap();
+    assert!(text(dir.path(), "settings.toml").contains("sidebar_filter = \"commands\""));
+    let read = s.settings().unwrap().sidebar_filter;
+    assert_eq!(read, Some(SidebarFilter::Commands));
+}

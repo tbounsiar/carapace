@@ -10,6 +10,7 @@
     "collection": "{count, plural, other {# 个集合}}",
     "host": "{count, plural, other {# 个主机}}",
     "request": "{count, plural, other {# 个请求}}",
+    "command": "{count, plural, other {# 个命令}}",
     "variable": "{count, plural, other {# 个变量}}",
     "key": "{count, plural, other {# 个 SSH 密钥}}",
     "globalVariable": "{count, plural, other {# 个全局变量}}",
@@ -21,6 +22,7 @@
     "collection": "集合",
     "host": "主机",
     "request": "请求",
+    "command": "命令",
     "variable": "变量",
     "key": "SSH 密钥"
   },
@@ -117,7 +119,7 @@
     "auth": "认证：{from} → {to}",
     "kind": "类型：{from} → {to}",
     "sameId": "ID 相同",
-    "sameName": "与此处的{kind, select, project {某个项目} collection {某个集合} host {某个主机} request {某个请求} variable {某个变量} environment {某个环境} other {某个 SSH 密钥}}同名",
+    "sameName": "与此处的{kind, select, project {某个项目} collection {某个集合} host {某个主机} request {某个请求} command {某个命令} variable {某个变量} environment {某个环境} other {某个 SSH 密钥}}同名",
     "keptSecret": "在此电脑上保留为机密",
     "becomesSecret": "变为机密，无值",
     "variableExists": "已跳过：此处已存在同名变量",
@@ -153,6 +155,7 @@
     "includeShared": "包含其主机使用的全局变量和 SSH 密钥",
     "notIncluded": "不包含",
     "notIncludedText": "密码和密码短语（包括已保存的）、机密变量的值以及密钥文件。机密变量只按名称导出：导入后请设置它们的值。该文件会列出您的主机和用户名；请只与可以看到这些信息的人分享。",
+    "commandsNote": "命令会按您编写的原样导出。请确认其中没有密码。",
     "error": "文件未保存",
     "submit": "导出…"
   },

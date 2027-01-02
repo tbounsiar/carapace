@@ -24,6 +24,13 @@ pub fn paste_payload(text: &str, bracketed: bool) -> String {
     }
 }
 
+/// The bytes that run a command: its paste, then Enter, after the closing bracket.
+pub fn run_payload(text: &str, bracketed: bool) -> String {
+    let mut payload = paste_payload(text, bracketed);
+    payload.push('\r');
+    payload
+}
+
 /// `text` in pieces of at most `max` bytes, cut on character boundaries.
 pub fn chunks(text: &str, max: usize) -> Vec<&str> {
     let mut out = Vec::new();
@@ -64,6 +71,14 @@ mod tests {
             paste_payload("x\x1b[201~y", true),
             "\x1b[200~x[201~y\x1b[201~"
         );
+    }
+
+    #[test]
+    fn enter_follows_the_closing_bracket() {
+        assert_eq!(run_payload("df -h", false), "df -h\r");
+        assert_eq!(run_payload("df -h", true), "\x1b[200~df -h\x1b[201~\r");
+        assert_eq!(run_payload("a\nb", false), "a\rb\r");
+        assert_eq!(run_payload("a\nb", true), "\x1b[200~a\rb\x1b[201~\r");
     }
 
     #[test]

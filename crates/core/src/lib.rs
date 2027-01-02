@@ -1,4 +1,5 @@
 pub mod analytics;
+pub mod commands;
 pub mod config;
 pub mod data_transfer;
 pub mod edit;

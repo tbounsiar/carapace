@@ -1,0 +1,84 @@
+{
+  "title": "命令",
+  "new": "新建命令",
+  "newHere": "在此新建命令",
+  "none": "还没有命令",
+  "noneText": "保存您在主机上反复输入的命令，然后在终端中按 {shortcut} 插入。",
+  "card": {
+    "lines": "{line}（+{count, plural, other {# 行}}）"
+  },
+  "menu": {
+    "edit": "编辑",
+    "duplicate": "复制",
+    "delete": "删除"
+  },
+  "duplicate": {
+    "name": "{name} 副本",
+    "nameN": "{name} 副本 {n}",
+    "failed": "命令未复制"
+  },
+  "delete": {
+    "title": "删除命令？",
+    "body": "将删除“{name}”。此操作无法撤销。",
+    "failed": "命令未删除"
+  },
+  "editor": {
+    "newTitle": "新建命令",
+    "editTitle": "编辑命令",
+    "name": "名称",
+    "namePlaceholder": "跟踪应用日志",
+    "text": "命令",
+    "textPlaceholder": "journalctl -u app -f",
+    "syntax": "用 {example} 表示变量。{shell} 留给 shell 处理。",
+    "description": "说明",
+    "plainText": "以纯文本保存在 data.json 中。请勿在其中写入密码。",
+    "hint": "在终端中按 {shortcut} 可插入或运行它。",
+    "textRequired": "请输入命令",
+    "textTooLong": "命令超过 {max} 个字符",
+    "descriptionTooLong": "说明超过 {max} 个字符",
+    "secret": "{names} {count, plural, other {是机密变量}}。命令会显示在屏幕上并留在 shell 历史记录中，因此不允许包含机密。请让程序询问该值，或让命令从主机上受保护的文件中读取。",
+    "undefined": "尚无值：{names}。如需将 {example} 保留为普通文本，请写成 {escaped}。",
+    "escaped": "由于前面的反斜杠，{example} 会保留为普通文本。如需在反斜杠后使用变量，请写成 {doubled}。",
+    "dollar": "{shell} 会原样发送给 shell。如需使用 Carapace 变量，请写成 {example}。",
+    "discardTitle": "放弃未保存的更改？",
+    "discardText": "您对此命令的更改尚未保存。",
+    "discard": "放弃",
+    "keep": "继续编辑"
+  },
+  "picker": {
+    "notSent": "命令未发送",
+    "title": "{host} 的命令",
+    "search": "搜索命令",
+    "environment": "环境：{name}",
+    "noMatch": "没有与“{query}”匹配的命令。",
+    "emptyText": "保存您在 {host} 上反复输入的命令。它们会列在此处和侧边栏中。",
+    "preview": "要发送的文本",
+    "edit": "编辑",
+    "insert": "插入",
+    "run": "运行",
+    "openVariables": "打开变量"
+  },
+  "status": {
+    "ready": "就绪。值来自 {project}。",
+    "readyEnvironment": "就绪。值来自 {environment}。",
+    "readyPlain": "就绪。",
+    "lines": "{count, plural, other {# 行}}。运行前会先询问。",
+    "empty": "{names} {count, plural, other {为空}}。运行前会先询问。",
+    "noInsert": "此 shell 收到每一行后会立即运行，因此 {count, plural, other {# 行}}命令无法只插入而不运行。请使用“运行”。",
+    "tabs": "此 shell 会用 Tab 补全，可能改变文本，因此无法插入含制表符的命令。运行前会先询问。",
+    "connecting": "正在连接到 {host}。请等待命令提示符。",
+    "ended": "此终端未连接。请重新打开它以插入或运行命令。",
+    "environmentDeleted": "此终端的环境已被删除。请重新打开终端以使用带变量的命令。",
+    "secret": "{names} {count, plural, other {是机密变量}}。其值会显示在屏幕上并留在 shell 历史记录中。请编辑命令：让程序询问该值，或从主机上受保护的文件中读取。",
+    "missing": "{names} 在 {place} 中没有值。",
+    "tooLong": "代入各值后，命令超过 {max} KiB。"
+  },
+  "run": {
+    "title": "{count, plural, other {在 {host} 上运行 # 行？}}",
+    "single": "在 {host} 上运行此命令？",
+    "environment": "环境：{name}",
+    "empty": "{names} {count, plural, other {为空}}。",
+    "tabs": "此 shell 会用 Tab 补全：实际运行的内容可能与此文本不同。",
+    "submit": "运行"
+  }
+}

@@ -10,6 +10,7 @@
     "collection": "{count, plural, one {# collection} other {# collections}}",
     "host": "{count, plural, one {# host} other {# hosts}}",
     "request": "{count, plural, one {# request} other {# requests}}",
+    "command": "{count, plural, one {# command} other {# commands}}",
     "variable": "{count, plural, one {# variable} other {# variables}}",
     "key": "{count, plural, one {# SSH key} other {# SSH keys}}",
     "globalVariable": "{count, plural, one {# global variable} other {# global variables}}",
@@ -21,6 +22,7 @@
     "collection": "Collections",
     "host": "Hosts",
     "request": "Requests",
+    "command": "Commands",
     "variable": "Variables",
     "key": "SSH keys"
   },
@@ -117,7 +119,7 @@
     "auth": "Authentication: {from} → {to}",
     "kind": "Kind: {from} → {to}",
     "sameId": "Same id",
-    "sameName": "Same name as {kind, select, project {a project} collection {a collection} host {a host} request {a request} variable {a variable} environment {an environment} other {an SSH key}} here",
+    "sameName": "Same name as {kind, select, project {a project} collection {a collection} host {a host} request {a request} command {a command} variable {a variable} environment {an environment} other {an SSH key}} here",
     "keptSecret": "Kept as secret on this computer",
     "becomesSecret": "Becomes secret, no value",
     "variableExists": "Skipped: a variable with this name exists here",
@@ -153,6 +155,7 @@
     "includeShared": "Include the global variables and SSH keys its hosts use",
     "notIncluded": "Not included",
     "notIncludedText": "Passwords and passphrases (saved ones included), secret variable values and key files. Secret variables are exported by name: set their values after importing. The file lists your hosts and user names; share it only with people who may see them.",
+    "commandsNote": "Commands are exported as you wrote them. Check that none contains a password.",
     "error": "File not saved",
     "submit": "Export…"
   },

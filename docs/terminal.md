@@ -16,7 +16,7 @@ Every other key goes to the shell, with the sequences xterm sends: Tab and Shift
 
 ## Copy and paste
 
-Right-click in a terminal (or press the Menu key) for **Copy**, **Paste**, **Select all**, **Find** and **Clear scrollback**. Clear scrollback only clears the screen history in Carapace; nothing is sent to the shell.
+Right-click in a terminal (or press the Menu key) for **Copy**, **Paste**, **Select all**, **Find**, **Insert command…**, **Save as command…** and **Clear scrollback**. Clear scrollback only clears the screen history in Carapace; nothing is sent to the shell.
 
 | Shortcut | Action |
 | - | - |
@@ -24,10 +24,11 @@ Right-click in a terminal (or press the Menu key) for **Copy**, **Paste**, **Sel
 | Ctrl+Shift+V or Shift+Insert | Paste |
 | Ctrl+Shift+A | Select all |
 | Ctrl+Shift+F or Ctrl+Shift+R | Find in the scrollback |
+| Ctrl+Shift+P | Insert or run a [saved command](commands.md) |
 | Ctrl+Shift+K | Clear scrollback |
 | Ctrl+Shift+X | Close the newest notification |
 
-On macOS these are Cmd+C, Cmd+V, Cmd+A, Cmd+F, Cmd+K and Cmd+Shift+X. Ctrl+C is not copy: the shell receives it, as an interrupt. Ctrl+R (without Shift) still goes to the shell, for its history search.
+On macOS these are Cmd+C, Cmd+V, Cmd+A, Cmd+F, Cmd+Shift+P, Cmd+K and Cmd+Shift+X. Ctrl+C is not copy: the shell receives it, as an interrupt. Ctrl+R (without Shift) still goes to the shell, for its history search.
 
 ## Find
 

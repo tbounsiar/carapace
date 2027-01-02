@@ -186,19 +186,20 @@ pub struct Settings {
     pub external_editor: Option<ExternalEditor>,
     pub analytics: Option<AnalyticsSettings>,
     pub updates: UpdateSettings,
-    /// What the sidebar tree shows; `None` shows hosts and requests.
+    /// What the sidebar tree shows; `None` shows everything.
     pub sidebar_filter: Option<SidebarFilter>,
     /// The project open when the app last closed; `None` is Home. An id that no longer exists
     /// opens Home.
     pub last_project: Option<String>,
 }
 
-/// `sidebar_filter`: the sidebar tree shows only hosts or only requests, with the collections
-/// that hold them. Any other value reads as unset.
+/// `sidebar_filter`: the sidebar tree shows only hosts, requests or commands, with the
+/// collections that hold them. Any other value reads as unset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SidebarFilter {
     Hosts,
     Requests,
+    Commands,
 }
 
 impl SidebarFilter {
@@ -206,6 +207,7 @@ impl SidebarFilter {
         match self {
             Self::Hosts => "hosts",
             Self::Requests => "requests",
+            Self::Commands => "commands",
         }
     }
 
@@ -213,6 +215,7 @@ impl SidebarFilter {
         match name {
             "hosts" => Some(Self::Hosts),
             "requests" => Some(Self::Requests),
+            "commands" => Some(Self::Commands),
             _ => None,
         }
     }

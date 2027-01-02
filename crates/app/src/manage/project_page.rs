@@ -1,5 +1,5 @@
-//! A project's page: its name and actions, then three tabs. Hosts and Requests show the views
-//! the shell passes in; Variables shows one layer at a time: the project's own variables or one environment's,
+//! A project's page: its name and actions, then four tabs. Hosts, Requests and Commands show the
+//! views the shell passes in; Variables shows one layer at a time: the project's own variables or one environment's,
 //! with the environment actions.
 
 use carapace_core::config::{EnvironmentKind, VariableScope};
@@ -24,8 +24,22 @@ use crate::ui::EmptyState;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Section {
     Hosts,
-    Variables,
     Requests,
+    Commands,
+    Variables,
+}
+
+impl Section {
+    /// In the order of the tabs.
+    const ALL: [Self; 4] = [Self::Hosts, Self::Requests, Self::Commands, Self::Variables];
+}
+
+/// What the kind tabs of the page show.
+#[derive(Clone)]
+pub struct Lists {
+    pub hosts: AnyView,
+    pub requests: AnyView,
+    pub commands: AnyView,
 }
 
 /// The variables layer shown: the project's (`None`) or an environment's.
@@ -33,8 +47,7 @@ type Layer = Option<String>;
 
 pub struct ProjectPage {
     project_id: String,
-    hosts: AnyView,
-    requests: AnyView,
+    lists: Lists,
     section: Section,
     layer: Layer,
     /// One editor per layer shown, so switching layers keeps unsaved edits.
@@ -43,12 +56,7 @@ pub struct ProjectPage {
 }
 
 impl ProjectPage {
-    pub fn new(
-        project_id: String,
-        hosts: AnyView,
-        requests: AnyView,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(project_id: String, lists: Lists, cx: &mut Context<Self>) -> Self {
         let model = AppModel::global(cx);
         cx.observe(&model, |this: &mut Self, model, cx| {
             // A deleted environment falls back to the project layer.
@@ -67,8 +75,7 @@ impl ProjectPage {
         .detach();
         Self {
             project_id,
-            hosts,
-            requests,
+            lists,
             section: Section::Hosts,
             layer: None,
             editors: Vec::new(),
@@ -124,7 +131,8 @@ impl ProjectPage {
 
     fn header(&self, name: &str) -> gpui_kit::AnyElement {
         let id = self.project_id.clone();
-        let (new_host, new_request, menu_id) = (id.clone(), id.clone(), id);
+        let (new_host, new_request, new_command, menu_id) =
+            (id.clone(), id.clone(), id.clone(), id);
         h_flex()
             .justify_between()
             .items_center()
@@ -161,6 +169,23 @@ impl ProjectPage {
                                 }),
                         )
                     })
+                    .when(self.section == Section::Commands, |row| {
+                        row.child(
+                            Button::new("project-new-command")
+                                .primary()
+                                .small()
+                                .icon(IconName::Plus)
+                                .label(t("commands.new", "New command"))
+                                .on_click(move |_, window, cx| {
+                                    crate::commands::new_command(
+                                        Some(new_command.clone()),
+                                        None,
+                                        window,
+                                        cx,
+                                    )
+                                }),
+                        )
+                    })
                     .child(
                         Button::new("project-actions")
                             .ghost()
@@ -171,6 +196,10 @@ impl ProjectPage {
                                 let (coll, rename, delete) =
                                     (menu_id.clone(), menu_id.clone(), menu_id.clone());
                                 menu.item(crate::http::new_request_item(
+                                    Some(menu_id.clone()),
+                                    None,
+                                ))
+                                .item(crate::commands::new_command_item(
                                     Some(menu_id.clone()),
                                     None,
                                 ))
@@ -299,8 +328,11 @@ impl ProjectPage {
                 t("variables.layers.projectTitle", "Project variables"),
                 tf(
                     "variables.layers.projectSubtitle",
-                    "Used by every host and request of {project}. Environments can override them.",
-                    &[("project", &project_name)],
+                    "Used by every host, request and saved command of {project}. A command writes them as {command}. Environments can override them.",
+                    &[
+                        ("project", &project_name),
+                        ("command", &crate::commands::reference("name")),
+                    ],
                 ),
             ),
             Some((_, name, kind)) => (
@@ -314,7 +346,7 @@ impl ProjectPage {
                     kind_label(*kind),
                     tf(
                         "variables.layers.envSubtitle",
-                        "Values here win over project and global variables for every host and request when {name} is active.",
+                        "Values here win over project and global variables for every host, request and saved command when {name} is active.",
                         &[("name", name)],
                     )
                 )),
@@ -447,33 +479,38 @@ impl Render for ProjectPage {
                 .into_any_element();
         };
         let this = cx.entity().downgrade();
-        let selected = match self.section {
-            Section::Hosts => 0,
-            Section::Requests => 1,
-            Section::Variables => 2,
-        };
-        let tabs = TabBar::new("project-sections")
-            .child(Tab::new().label(t("projectHome.hosts", "Hosts")))
-            .child(Tab::new().label(t("requests.dashboard.tab", "Requests")))
-            .child(Tab::new().label(t("projectHome.variables", "Variables")))
+        let selected = Section::ALL
+            .iter()
+            .position(|s| *s == self.section)
+            .unwrap_or_default();
+        let labels = [
+            t("projectHome.hosts", "Hosts"),
+            t("requests.dashboard.tab", "Requests"),
+            t("commands.title", "Commands"),
+            t("projectHome.variables", "Variables"),
+        ];
+        let tabs = section_tabs(labels)
             .selected_index(selected)
             .on_click(move |ix, _, cx| {
                 let _ = this.update(cx, |p, cx| {
-                    p.section = match *ix {
-                        1 => Section::Requests,
-                        2 => Section::Variables,
-                        _ => Section::Hosts,
-                    };
-                    cx.notify();
+                    if let Some(section) = Section::ALL.get(*ix) {
+                        p.section = *section;
+                        cx.notify();
+                    }
                 });
             });
         let header = self.header(&name);
-        let body = match self.section {
-            Section::Hosts => div()
+        let list = |view: &AnyView| {
+            div()
                 .flex_1()
                 .min_h_0()
-                .child(self.hosts.clone())
-                .into_any_element(),
+                .child(view.clone())
+                .into_any_element()
+        };
+        let body = match self.section {
+            Section::Hosts => list(&self.lists.hosts),
+            Section::Requests => list(&self.lists.requests),
+            Section::Commands => list(&self.lists.commands),
             Section::Variables => div()
                 .id("project-variables")
                 .flex_1()
@@ -481,25 +518,20 @@ impl Render for ProjectPage {
                 .overflow_y_scrollbar()
                 .child(div().px_6().pb_6().child(self.variables(window, cx)))
                 .into_any_element(),
-            Section::Requests => div()
-                .flex_1()
-                .min_h_0()
-                .child(self.requests.clone())
-                .into_any_element(),
         };
         v_flex()
             .size_full()
-            .child(
-                v_flex()
-                    .px_6()
-                    .pt_6()
-                    .gap_3()
-                    .child(header)
-                    .child(tabs.small()),
-            )
+            .child(v_flex().px_6().pt_6().gap_3().child(header).child(tabs))
             .child(body)
             .into_any_element()
     }
+}
+
+/// One tab per [`Section`].
+fn section_tabs(labels: [SharedString; 4]) -> TabBar {
+    TabBar::new("project-sections")
+        .children(labels.into_iter().map(|label| Tab::new().label(label)))
+        .small()
 }
 
 #[cfg(test)]
@@ -531,6 +563,15 @@ mod tests {
         }
     }
 
+    fn blank_lists(cx: &mut gpui_kit::App) -> Lists {
+        let blank: AnyView = cx.new(|_| Blank).into();
+        Lists {
+            hosts: blank.clone(),
+            requests: blank.clone(),
+            commands: blank,
+        }
+    }
+
     fn wait(cx: &mut VisualTestContext, done: impl Fn(&mut VisualTestContext) -> bool) {
         for _ in 0..500 {
             cx.run_until_parked();
@@ -558,8 +599,8 @@ mod tests {
             crate::model::init(cx);
         });
         let (page, cx) = cx.add_window_view(|_, cx| {
-            let blank: AnyView = cx.new(|_| Blank).into();
-            ProjectPage::new(shop.id.clone(), blank.clone(), blank, cx)
+            let lists = blank_lists(cx);
+            ProjectPage::new(shop.id.clone(), lists, cx)
         });
         wait(cx, |cx| {
             cx.read(|cx| AppModel::global(cx).read(cx).project(&shop.id).is_some())
@@ -609,8 +650,8 @@ mod tests {
         });
         let (_, cx) = cx.add_window_view(|window, cx| {
             let page = cx.new(|cx| {
-                let blank: AnyView = cx.new(|_| Blank).into();
-                let mut page = ProjectPage::new(shop.id.clone(), blank.clone(), blank, cx);
+                let lists = blank_lists(cx);
+                let mut page = ProjectPage::new(shop.id.clone(), lists, cx);
                 page.section = Section::Variables;
                 page.show_layer(Some(staging.id.clone()), cx);
                 page
@@ -631,6 +672,47 @@ mod tests {
         });
     }
 
+    /// The smallest window, with the sidebar open, leaves about 460 px to the page.
+    #[gpui_kit::test]
+    fn the_tabs_fit_a_narrow_page_in_every_language(cx: &mut TestAppContext) {
+        use gpui_kit::base::Root;
+        use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+        use gpui_kit::{px, size};
+
+        struct Tabs([SharedString; 4]);
+        impl Render for Tabs {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().px_6().child(section_tabs(self.0.clone()))
+            }
+        }
+
+        cx.update(gpui_kit::init);
+        for lang in ["en", "fr", "de", "es", "pt-BR", "zh-CN"] {
+            let labels = [
+                "projectHome.hosts",
+                "requests.dashboard.tab",
+                "commands.title",
+                "projectHome.variables",
+            ]
+            .map(|key| crate::i18n::text_for_tests(lang, key));
+            let shown = labels.clone();
+            let window: gpui_kit::AnyWindowHandle = cx
+                .open_window(size(px(460.), px(300.)), |window, cx| {
+                    let tabs = cx.new(|_| Tabs(labels));
+                    Root::new(tabs, window, cx)
+                })
+                .into();
+            cx.update_window(window, |_, w, cx| {
+                w.render_frame(cx);
+                for label in &shown {
+                    let bounds = w.find_by_label(label).bounds();
+                    assert!(bounds.right() <= px(436.), "{lang} {label}: {bounds:?}");
+                }
+            })
+            .unwrap();
+        }
+    }
+
     #[gpui_kit::test]
     fn a_deleted_project_drops_its_unsaved_variables(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
@@ -644,8 +726,8 @@ mod tests {
             crate::model::init(cx);
         });
         let (page, cx) = cx.add_window_view(|_, cx| {
-            let blank: AnyView = cx.new(|_| Blank).into();
-            ProjectPage::new(shop.id.clone(), blank.clone(), blank, cx)
+            let lists = blank_lists(cx);
+            ProjectPage::new(shop.id.clone(), lists, cx)
         });
         wait(cx, |cx| {
             cx.read(|cx| AppModel::global(cx).read(cx).project(&shop.id).is_some())

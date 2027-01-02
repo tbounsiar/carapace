@@ -4,6 +4,7 @@
     "collections": "{count, plural, other {# 个集合}}",
     "hosts": "{count, plural, other {# 个主机}}",
     "requests": "{count, plural, other {# 个请求}}",
+    "commands": "{count, plural, other {# 个命令}}",
     "list": "{head}和 {last}"
   },
   "validation": {
@@ -101,7 +102,8 @@
       "contentToHome": "{name} 中的所有内容（{content}）将只使用全局变量。",
       "hostsClosed": "其主机的已打开连接将被关闭，已保存的密码将被清除。"
     },
-    "requestFailed": "请求未移动"
+    "requestFailed": "请求未移动",
+    "commandFailed": "命令未移动"
   },
   "actions": {
     "newProject": "新建项目",
@@ -124,6 +126,7 @@
     "deleteCollection": {
       "label": "删除集合？",
       "full": "“{name}”包含 {content}。它们都将被删除，连同其已保存的密码。到这些主机的打开连接将被关闭。此操作无法撤销。如需保留这些主机，请先将它们移出。",
+      "noHosts": "“{name}”包含 {content}。它们都将被删除。此操作无法撤销。",
       "empty": "“{name}”为空。",
       "failed": "集合未删除"
     },

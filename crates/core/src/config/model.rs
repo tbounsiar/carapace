@@ -284,6 +284,28 @@ pub struct Request {
     pub definition: RequestDefinition,
 }
 
+/// A shell command kept as text, `{{name}}` being a variable (see `commands`). Not run by the
+/// app: a terminal gets it on the user's demand.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedCommand {
+    pub id: String,
+    pub name: String,
+    pub project_id: Option<String>,
+    pub parent_id: Option<String>,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+/// A command as edited; the save cleans its three texts. An empty description is none.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CommandInput {
+    pub name: String,
+    pub text: String,
+    pub description: Option<String>,
+}
+
 /// Entry of the flat node list; the tree is given by `parent_id`. Only collections hold nodes.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -291,6 +313,7 @@ pub enum Node {
     Collection(Collection),
     Host(Host),
     Request(Request),
+    Command(SavedCommand),
 }
 
 impl Node {
@@ -299,6 +322,7 @@ impl Node {
             Node::Collection(c) => &c.id,
             Node::Host(h) => &h.id,
             Node::Request(r) => &r.id,
+            Node::Command(c) => &c.id,
         }
     }
 
@@ -307,6 +331,7 @@ impl Node {
             Node::Collection(c) => &c.name,
             Node::Host(h) => &h.name,
             Node::Request(r) => &r.name,
+            Node::Command(c) => &c.name,
         }
     }
 
@@ -315,6 +340,7 @@ impl Node {
             Node::Collection(c) => c.project_id.as_deref(),
             Node::Host(h) => h.project_id.as_deref(),
             Node::Request(r) => r.project_id.as_deref(),
+            Node::Command(c) => c.project_id.as_deref(),
         }
     }
 
@@ -323,6 +349,7 @@ impl Node {
             Node::Collection(c) => c.parent_id.as_deref(),
             Node::Host(h) => h.parent_id.as_deref(),
             Node::Request(r) => r.parent_id.as_deref(),
+            Node::Command(c) => c.parent_id.as_deref(),
         }
     }
 
@@ -331,6 +358,7 @@ impl Node {
             Node::Collection(c) => (&mut c.project_id, &mut c.parent_id),
             Node::Host(h) => (&mut h.project_id, &mut h.parent_id),
             Node::Request(r) => (&mut r.project_id, &mut r.parent_id),
+            Node::Command(c) => (&mut c.project_id, &mut c.parent_id),
         };
         *p = project_id;
         *q = parent_id;
@@ -341,6 +369,7 @@ impl Node {
             Node::Collection(c) => c.id = id,
             Node::Host(h) => h.id = id,
             Node::Request(r) => r.id = id,
+            Node::Command(c) => c.id = id,
         }
     }
 
@@ -349,6 +378,7 @@ impl Node {
             Node::Collection(c) => c.name = name,
             Node::Host(h) => h.name = name,
             Node::Request(r) => r.name = name,
+            Node::Command(c) => c.name = name,
         }
     }
 
@@ -362,6 +392,13 @@ impl Node {
     pub fn as_request(&self) -> Option<&Request> {
         match self {
             Node::Request(r) => Some(r),
+            _ => None,
+        }
+    }
+
+    pub fn as_command(&self) -> Option<&SavedCommand> {
+        match self {
+            Node::Command(c) => Some(c),
             _ => None,
         }
     }
@@ -609,6 +646,10 @@ impl ConfigFile {
 
     pub fn request(&self, id: &str) -> Option<&Request> {
         self.node(id).and_then(Node::as_request)
+    }
+
+    pub fn command(&self, id: &str) -> Option<&SavedCommand> {
+        self.node(id).and_then(Node::as_command)
     }
 
     /// The node and every node below it, the node first.

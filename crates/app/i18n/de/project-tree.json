@@ -4,6 +4,7 @@
     "collections": "{count, plural, one {# Sammlung} other {# Sammlungen}}",
     "hosts": "{count, plural, one {# Host} other {# Hosts}}",
     "requests": "{count, plural, one {# Anfrage} other {# Anfragen}}",
+    "commands": "{count, plural, one {# Befehl} other {# Befehle}}",
     "list": "{head} und {last}"
   },
   "validation": {
@@ -101,7 +102,8 @@
       "contentToHome": "Alles in {name} ({content}) verwendet dann nur globale Variablen.",
       "hostsClosed": "Die offenen Verbindungen seiner Hosts werden geschlossen und ihre gespeicherten Passwörter vergessen."
     },
-    "requestFailed": "Anfrage nicht verschoben"
+    "requestFailed": "Anfrage nicht verschoben",
+    "commandFailed": "Befehl nicht verschoben"
   },
   "actions": {
     "newProject": "Neues Projekt",
@@ -124,6 +126,7 @@
     "deleteCollection": {
       "label": "Sammlung löschen?",
       "full": "„{name}“ enthält {content}. Alles wird gelöscht, mit den gespeicherten Passwörtern. Offene Verbindungen zu diesen Hosts werden geschlossen. Dies kann nicht rückgängig gemacht werden. Um die Hosts zu behalten, verschieben Sie sie zuerst.",
+      "noHosts": "„{name}“ enthält {content}. Alles wird gelöscht. Dies kann nicht rückgängig gemacht werden.",
       "empty": "„{name}“ ist leer.",
       "failed": "Sammlung nicht gelöscht"
     },

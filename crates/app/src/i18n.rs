@@ -69,6 +69,13 @@ fn catalog(index: usize) -> &'static HashMap<String, String> {
     })
 }
 
+/// The text of `key` in a language other than the one shown, which the tests share.
+#[cfg(test)]
+pub fn text_for_tests(lang: &str, key: &str) -> SharedString {
+    let index = LANGS.iter().position(|(_, code)| *code == lang).unwrap();
+    catalog(index)[key].clone().into()
+}
+
 fn flatten(prefix: &str, value: &serde_json::Value, out: &mut HashMap<String, String>) {
     match value {
         serde_json::Value::Object(fields) => {

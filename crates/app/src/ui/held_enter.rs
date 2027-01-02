@@ -21,6 +21,7 @@ struct Press {
     /// dialog is gone.
     at: WeakFocusHandle,
     last_seen: Instant,
+    repeats: bool,
 }
 
 #[derive(Default)]
@@ -75,17 +76,27 @@ pub fn init(cx: &mut App) {
                 }
                 Some(Press {
                     last_seen: now,
+                    repeats: true,
                     ..press
                 })
             }
             None => focused.map(|focused| Press {
                 at: focused.downgrade(),
                 last_seen: now,
+                repeats: false,
             }),
         };
         cx.global_mut::<HeldEnter>().press = press;
     })
     .detach();
+}
+
+/// Whether the key being handled repeats a held Enter, for what must act once per press.
+pub fn repeats(window: &Window, cx: &App) -> bool {
+    window.last_input_was_keyboard()
+        && (cx.try_global::<HeldEnter>())
+            .and_then(|held| held.press.as_ref())
+            .is_some_and(|press| press.repeats)
 }
 
 /// Sends the key that was stopped again, with its mark known.

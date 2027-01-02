@@ -1,0 +1,136 @@
+{
+  "version": 7,
+  "variables": [
+    {
+      "name": "domain",
+      "kind": "plain",
+      "value": "example.com"
+    },
+    {
+      "name": "token",
+      "kind": "secret",
+      "value": null
+    }
+  ],
+  "projects": [
+    {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "name": "Shop",
+      "variables": [
+        {
+          "name": "service",
+          "kind": "plain",
+          "value": "shop-api"
+        }
+      ],
+      "environments": [
+        {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Production",
+          "kind": "production",
+          "variables": [
+            {
+              "name": "password",
+              "kind": "secret",
+              "value": null
+            }
+          ]
+        }
+      ],
+      "activeEnvironmentId": "00000000-0000-4000-8000-000000000002"
+    }
+  ],
+  "nodes": [
+    {
+      "kind": "collection",
+      "id": "00000000-0000-4000-8000-000000000003",
+      "name": "Backend",
+      "projectId": "00000000-0000-4000-8000-000000000001",
+      "parentId": null
+    },
+    {
+      "kind": "host",
+      "id": "00000000-0000-4000-8000-000000000004",
+      "name": "gateway",
+      "projectId": "00000000-0000-4000-8000-000000000001",
+      "parentId": null,
+      "hostname": "gw.${domain}",
+      "port": "22",
+      "username": "deploy",
+      "auth": {
+        "kind": "agent"
+      }
+    },
+    {
+      "kind": "host",
+      "id": "00000000-0000-4000-8000-000000000005",
+      "name": "web-1",
+      "projectId": "00000000-0000-4000-8000-000000000001",
+      "parentId": "00000000-0000-4000-8000-000000000003",
+      "hostname": "web-1.${domain}",
+      "port": "2222",
+      "username": "deploy",
+      "auth": {
+        "kind": "password",
+        "password": "${password}"
+      },
+      "jumpHostId": "00000000-0000-4000-8000-000000000004",
+      "tunnels": [
+        {
+          "id": "00000000-0000-4000-8000-000000000006",
+          "label": "Database",
+          "localPort": 5432,
+          "remoteHost": "127.0.0.1",
+          "remotePort": "5432",
+          "startAtConnect": true
+        }
+      ]
+    },
+    {
+      "kind": "request",
+      "id": "00000000-0000-4000-8000-000000000007",
+      "name": "Health",
+      "projectId": null,
+      "parentId": null,
+      "method": "POST",
+      "url": "https://${domain}/health",
+      "query": [
+        {
+          "name": "full",
+          "value": "1",
+          "enabled": true
+        }
+      ],
+      "headers": [],
+      "body": {
+        "kind": "json",
+        "text": "{\n  \"deep\": true\n}"
+      },
+      "auth": {
+        "kind": "apiKey",
+        "place": "header",
+        "name": "X-Key",
+        "value": "${token}"
+      },
+      "settings": {
+        "followRedirects": true,
+        "timeoutSecs": 30
+      }
+    }
+  ],
+  "keys": [
+    {
+      "id": "00000000-0000-4000-8000-000000000008",
+      "name": "Work",
+      "path": "/home/deploy/.ssh/id_ed25519",
+      "managed": false,
+      "origin": "imported",
+      "algorithm": "ed25519",
+      "bits": null,
+      "publicKey": "ssh-ed25519 AAAA",
+      "fingerprint": "SHA256:x",
+      "comment": "",
+      "encrypted": true
+    }
+  ]
+}

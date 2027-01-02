@@ -22,7 +22,7 @@
       "plain": "Plain",
       "secret": "Secret"
     },
-    "empty": "No variables yet. Add one to use it in host and request fields as {example}.",
+    "empty": "No variables yet. Add one to use it in host and request fields as {example} and in saved commands as {command}.",
     "rowError": "Row {row}, {field}: {message}",
     "fields": {
       "name": "name",
@@ -44,7 +44,7 @@
   },
   "page": {
     "projectWins": "Host and request fields use them as {example}. Project variables win over global ones.",
-    "globalOverride": "Host and request fields use them as {example}. Projects and their environments can override them.",
+    "globalOverride": "Host and request fields use them as {example}, saved commands as {command}. Projects and their environments can override them.",
     "globalTitle": "Global variables",
     "projectSection": "Project variables",
     "discard": {
@@ -62,9 +62,9 @@
     "newEnvironment": "New environment",
     "active": "Active",
     "projectTitle": "Project variables",
-    "projectSubtitle": "Used by every host and request of {project}. Environments can override them.",
+    "projectSubtitle": "Used by every host, request and saved command of {project}. A command writes them as {command}. Environments can override them.",
     "kindActive": "{kind} · active",
-    "envSubtitle": "Values here win over project and global variables for every host and request when {name} is active.",
+    "envSubtitle": "Values here win over project and global variables for every host, request and saved command when {name} is active.",
     "envSection": "{name} variables",
     "makeActive": "Make active",
     "menu": "Actions for {name}",

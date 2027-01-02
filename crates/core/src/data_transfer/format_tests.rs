@@ -118,13 +118,13 @@ fn encoding_syntax_format_and_version_errors() {
     }
     assert_eq!(ParseError::Format.code(), "import_format");
     assert!(parse_value(&edit(|v| v["version"] = json!(2))).is_ok());
-    let newer = err(&edit(|v| v["version"] = json!(5)));
-    assert_eq!(newer, ParseError::Version(5));
+    let newer = err(&edit(|v| v["version"] = json!(6)));
+    assert_eq!(newer, ParseError::Version(6));
     assert_eq!(newer.code(), "import_version");
-    assert!(newer.text().message.contains("format version 5"));
+    assert!(newer.text().message.contains("format version 6"));
     let t = newer.text();
     assert_eq!(t.key, Some("errors.dataTransfer.newerVersion"));
-    assert_eq!(t.params["version"], 5);
+    assert_eq!(t.params["version"], 6);
     assert_eq!(t.params["supported"], VERSION);
     let t = syntax.text();
     assert_eq!(
@@ -377,7 +377,7 @@ fn cycles_depth_and_size_are_checked() {
     assert!(
         invalid_messages(&many)
             .iter()
-            .any(|m| m.contains("5001 hosts and collections"))
+            .any(|m| m.contains("5001 hosts, requests, commands and collections"))
     );
 }
 
@@ -553,7 +553,7 @@ fn jump_hosts_need_version_3_and_a_valid_id() {
     for version in 1..=VERSION {
         assert!(parse_value(&edit(|v| v["version"] = json!(version))).is_ok());
     }
-    assert_eq!(err(&with(5, json!(id(9)))), ParseError::Version(5));
+    assert_eq!(err(&with(6, json!(id(9)))), ParseError::Version(6));
 }
 
 #[test]
@@ -580,4 +580,55 @@ fn api_keys_need_version_4_and_a_secret_reference() {
     let refused = err(&with(4, "typed-key"));
     assert!(matches!(refused, ParseError::SecretValue(_)));
     assert!(!format!("{:?}", refused.text()).contains("typed-key"));
+}
+
+fn with_command(version: u64, text: &str) -> Value {
+    edit(|v| {
+        v["version"] = json!(version);
+        v["nodes"].as_array_mut().unwrap().push(json!({
+            "kind": "command", "id": id(9), "name": "Logs", "projectId": id(1),
+            "parentId": id(2), "text": text, "description": "Follow\u{202e}\nthem"
+        }));
+    })
+}
+
+#[test]
+fn commands_need_their_version_and_are_cleaned() {
+    let e = err(&with_command(4, "x"));
+    let ParseError::Invalid(m) = e else {
+        panic!("{e:?}")
+    };
+    assert_eq!(m[0].key, Some("errors.dataTransfer.commandsNeedVersion"));
+
+    let file = parse_value(&with_command(
+        5,
+        "tail\r\n\u{1b}[201~\u{202e}-f {{db_pw}} \n",
+    ))
+    .unwrap();
+    let c = file.nodes.last().and_then(Node::as_command).unwrap();
+    assert_eq!(
+        c.text, "tail\n[201~-f {{db_pw}}",
+        "a secret variable does not block the import"
+    );
+    assert_eq!(c.description.as_deref(), Some("Follow them"));
+}
+
+#[test]
+fn commands_are_bounded_and_named_once_per_place() {
+    for text in [String::new(), " \u{200b}".into(), "unique".repeat(2000)] {
+        let m = invalid_messages(&with_command(5, &text));
+        assert_eq!(
+            m,
+            ["command “Logs”: the command is empty or longer than 8192 characters."]
+        );
+    }
+    let mut v = with_command(5, "x");
+    let mut twin = v["nodes"][2].clone();
+    twin["id"] = json!(id(10));
+    twin["name"] = json!("LO\u{200b}GS");
+    v["nodes"].as_array_mut().unwrap().push(twin);
+    assert_eq!(
+        invalid_messages(&v),
+        ["command “LOGS” is twice in the same place."]
+    );
 }

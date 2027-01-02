@@ -1,0 +1,84 @@
+{
+  "title": "Commandes",
+  "new": "Nouvelle commande",
+  "newHere": "Nouvelle commande ici",
+  "none": "Aucune commande pour l’instant",
+  "noneText": "Enregistrez les commandes que vous retapez sur vos hôtes, puis insérez-les depuis un terminal avec {shortcut}.",
+  "card": {
+    "lines": "{line} (+{count, plural, one {# ligne} other {# lignes}})"
+  },
+  "menu": {
+    "edit": "Modifier",
+    "duplicate": "Dupliquer",
+    "delete": "Supprimer"
+  },
+  "duplicate": {
+    "name": "{name} copie",
+    "nameN": "{name} copie {n}",
+    "failed": "Commande non dupliquée"
+  },
+  "delete": {
+    "title": "Supprimer la commande ?",
+    "body": "« {name} » sera supprimée. Cette action est irréversible.",
+    "failed": "Commande non supprimée"
+  },
+  "editor": {
+    "newTitle": "Nouvelle commande",
+    "editTitle": "Modifier la commande",
+    "name": "Nom",
+    "namePlaceholder": "Suivre le journal de l’app",
+    "text": "Commande",
+    "textPlaceholder": "journalctl -u app -f",
+    "syntax": "Écrivez {example} pour une variable. {shell} est laissé au shell.",
+    "description": "Description",
+    "plainText": "Enregistrée en texte clair dans data.json. N’y mettez pas de mot de passe.",
+    "hint": "Dans un terminal, appuyez sur {shortcut} pour l’insérer ou l’exécuter.",
+    "textRequired": "Saisissez une commande",
+    "textTooLong": "La commande dépasse {max} caractères",
+    "descriptionTooLong": "La description dépasse {max} caractères",
+    "secret": "{names} {count, plural, one {est une variable secrète} other {sont des variables secrètes}}. Une commande s’affiche à l’écran et reste dans l’historique du shell, les secrets n’y sont donc pas autorisés. Laissez le programme demander la valeur, ou faites-la lire par la commande dans un fichier protégé sur l’hôte.",
+    "undefined": "Pas encore de valeur : {names}. Pour garder {example} comme simple texte, écrivez {escaped}.",
+    "escaped": "{example} reste du simple texte à cause de la barre oblique inverse. Pour utiliser la variable après une barre oblique inverse, écrivez {doubled}.",
+    "dollar": "{shell} est envoyé au shell tel quel. Pour la variable de Carapace, écrivez {example}.",
+    "discardTitle": "Abandonner les modifications non enregistrées ?",
+    "discardText": "Vos modifications de cette commande ne sont pas enregistrées.",
+    "discard": "Abandonner",
+    "keep": "Continuer à modifier"
+  },
+  "picker": {
+    "notSent": "Commande non envoyée",
+    "title": "Commandes pour {host}",
+    "search": "Rechercher des commandes",
+    "environment": "Environnement : {name}",
+    "noMatch": "Aucune commande ne correspond à « {query} ».",
+    "emptyText": "Enregistrez les commandes que vous retapez sur {host}. Elles apparaissent ici et dans la barre latérale.",
+    "preview": "Texte à envoyer",
+    "edit": "Modifier",
+    "insert": "Insérer",
+    "run": "Exécuter",
+    "openVariables": "Ouvrir les variables"
+  },
+  "status": {
+    "ready": "Prête. Valeurs de {project}.",
+    "readyEnvironment": "Prête. Valeurs de {environment}.",
+    "readyPlain": "Prête.",
+    "lines": "{count, plural, one {# ligne} other {# lignes}}. Exécuter demande d’abord confirmation.",
+    "empty": "{names} {count, plural, one {est vide} other {sont vides}}. Exécuter demande d’abord confirmation.",
+    "noInsert": "Ce shell exécute chaque ligne dès qu’il la reçoit ; {count, plural, one {# ligne ne peut pas être insérée} other {# lignes ne peuvent pas être insérées}} sans s’exécuter. Utilisez Exécuter.",
+    "tabs": "Ce shell complète avec Tab, ce qui peut changer le texte ; une commande avec des tabulations ne peut pas être insérée. Exécuter demande d’abord confirmation.",
+    "connecting": "Connexion à {host}. Attendez l’invite de commande.",
+    "ended": "Ce terminal n’est pas connecté. Rouvrez-le pour insérer ou exécuter une commande.",
+    "environmentDeleted": "L’environnement de ce terminal a été supprimé. Rouvrez le terminal pour utiliser des commandes avec variables.",
+    "secret": "{names} {count, plural, one {est une variable secrète} other {sont des variables secrètes}}. La valeur s’afficherait à l’écran et resterait dans l’historique du shell. Modifiez la commande : laissez le programme demander la valeur, ou lisez-la dans un fichier protégé sur l’hôte.",
+    "missing": "Aucune valeur pour {names} dans {place}.",
+    "tooLong": "Avec ses valeurs, la commande dépasse {max} KiB."
+  },
+  "run": {
+    "title": "{count, plural, one {Exécuter # ligne sur {host} ?} other {Exécuter # lignes sur {host} ?}}",
+    "single": "Exécuter cette commande sur {host} ?",
+    "environment": "Environnement : {name}",
+    "empty": "{names} {count, plural, one {est vide} other {sont vides}}.",
+    "tabs": "Ce shell complète avec Tab : ce qu’il exécute peut différer de ce texte.",
+    "submit": "Exécuter"
+  }
+}

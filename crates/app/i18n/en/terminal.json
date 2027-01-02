@@ -23,6 +23,8 @@
     "paste": "Paste",
     "selectAll": "Select all",
     "find": "Find",
+    "insertCommand": "Insert command…",
+    "saveCommand": "Save as command…",
     "clear": "Clear scrollback",
     "noSelection": "No text selected",
     "sessionEnded": "Session ended",

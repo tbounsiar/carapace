@@ -25,7 +25,7 @@ use crate::model::AppModel;
 use crate::shell::workspace::Workspace;
 #[cfg(test)]
 pub use view::Phase;
-pub use view::TerminalView;
+pub use view::{Live, TerminalView};
 
 actions!(
     terminal,
@@ -54,11 +54,23 @@ actions!(
         ZoomReset,
         /// Opens another terminal on the active tab's host.
         NewTerminal,
+        /// Opens the saved commands, to insert or run one here.
+        InsertCommand,
+        /// Saves the selected text as a command.
+        SaveAsCommand,
     ]
 );
 
 const CONTEXT: &str = "Terminal";
 const SEARCH_CONTEXT: &str = "TerminalSearch";
+
+/// Ctrl+Shift+letter belongs to the terminal, so no key of the shell is lost: Ctrl+P still
+/// reaches it.
+pub(crate) const INSERT_COMMAND_SHORTCUT: &str = if cfg!(target_os = "macos") {
+    "cmd-shift-p"
+} else {
+    "ctrl-shift-p"
+};
 
 /// "Terminal N" numbers per host: they grow and are never reused.
 #[derive(Default)]
@@ -209,6 +221,8 @@ fn bindings() -> Vec<KeyBinding> {
     };
     bindings.extend([
         KeyBinding::new("shift-insert", Paste, c),
+        KeyBinding::new(INSERT_COMMAND_SHORTCUT, InsertCommand, c),
+        KeyBinding::new(INSERT_COMMAND_SHORTCUT, InsertCommand, s),
         KeyBinding::new("ctrl-shift-k", ClearScrollback, c),
         KeyBinding::new("ctrl-shift-f", Find, c),
         KeyBinding::new("ctrl-shift-r", Find, c),

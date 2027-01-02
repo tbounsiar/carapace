@@ -1,5 +1,8 @@
-//! Sidebar: the filter, the tree of the current scope (collections holding hosts and requests)
-//! with a switch to show only hosts or only requests, and the links to global pages.
+//! Sidebar: the filter, the tree of the current scope (collections holding hosts, requests and
+//! commands) with a switch to show one kind only, and the links to global pages.
+
+use std::cell::Cell;
+use std::rc::Rc;
 
 use carapace_core::config::{Node, SidebarFilter};
 use gpui_kit::assets::IconName;
@@ -12,12 +15,13 @@ use gpui_kit::component::sidebar::{
 };
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, Collapsible, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Collapsible, ElementExt as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, Context, ElementId, Entity, InteractiveElement as _, IntoElement,
-    Overflow, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    StyleRefinement, Styled, WeakEntity, Window, div, px,
+    Overflow, ParentElement as _, Pixels, Render, RenderOnce, SharedString,
+    StatefulInteractiveElement as _, StyleRefinement, Styled, TextRun, WeakEntity, Window, div, px,
+    rems,
 };
 
 /// Room for the App block: its padding, heading and three links.
@@ -41,8 +45,9 @@ pub struct Sidebar {
     filter: Entity<InputState>,
     query: String,
     selected: Option<String>,
-    /// `None`: hosts and requests.
+    /// `None`: every kind.
     show: Option<SidebarFilter>,
+    switch_width: Rc<Cell<Option<Pixels>>>,
 }
 
 impl Sidebar {
@@ -73,11 +78,12 @@ impl Sidebar {
             query: String::new(),
             selected: None,
             show: saved_filter(cx),
+            switch_width: Rc::default(),
         }
     }
 
-    /// Shows only hosts or only requests (`None`: both) and saves the choice, so the sidebar
-    /// opens the same way next time.
+    /// Shows one kind only (`None`: all) and saves the choice, so the sidebar opens the same way
+    /// next time.
     fn set_show(&mut self, show: Option<SidebarFilter>, cx: &mut Context<Self>) {
         if self.show == show {
             return;
@@ -108,6 +114,9 @@ impl Sidebar {
         if let Node::Request(r) = node {
             return r.definition.url.to_lowercase().contains(&self.query);
         }
+        if let Node::Command(c) = node {
+            return crate::commands::matches(c, &self.query);
+        }
         matches!(node, Node::Collection(_))
             && model
                 .children(node.project_id(), Some(node.id()))
@@ -121,6 +130,7 @@ impl Sidebar {
             (_, None) => true,
             (Node::Host(_), Some(f)) => f == SidebarFilter::Hosts,
             (Node::Request(_), Some(f)) => f == SidebarFilter::Requests,
+            (Node::Command(_), Some(f)) => f == SidebarFilter::Commands,
             (Node::Collection(_), Some(_)) => {
                 let mut children = model
                     .children(node.project_id(), Some(node.id()))
@@ -222,6 +232,21 @@ impl Sidebar {
                                 manage::node_context_menu(popup, &edit)
                             })
                     }
+                    Node::Command(_) => {
+                        let select = select(this, id.clone());
+                        let edited = id.clone();
+                        SidebarMenuItem::new(label)
+                            .id(SharedString::from(format!("node-{id}")))
+                            .suffix(move |_, _| drop_layer(drag.clone()))
+                            .icon(IconName::SquareChevronRight)
+                            .on_click(move |event, window, cx| {
+                                select(event, window, cx);
+                                crate::commands::edit_command(edited.clone(), window, cx);
+                            })
+                            .context_menu(move |popup, _, _| {
+                                manage::node_context_menu(popup, &edit)
+                            })
+                    }
                 })
             })
             .collect()
@@ -236,6 +261,7 @@ impl Sidebar {
             (None, true) => t("welcome.empty.title", "Nothing here yet"),
             (Some(SidebarFilter::Hosts), true) => t("dashboard.stats.noHosts", "No hosts yet"),
             (Some(SidebarFilter::Requests), true) => t("sidebar.noRequests", "No requests yet"),
+            (Some(SidebarFilter::Commands), true) => t("commands.none", "No commands yet"),
         };
         SidebarMenu::new().child(SidebarMenuItem::new(empty).disable(true))
     }
@@ -398,51 +424,121 @@ fn drop_layer(
         .on_drop(move |d: &DraggedNode, _, cx| move_into(&d.id, target.clone(), cx))
 }
 
-/// The All / Hosts / Requests switch above the tree. In a narrow sidebar the last
-/// label, usually the longest, is cut, with the whole word in a tooltip.
-fn show_switch(show: Option<SidebarFilter>, this: WeakEntity<Sidebar>) -> impl IntoElement {
-    let choice = |id: &'static str, label: SharedString, selected: bool| {
-        Button::new(id)
-            .flex_auto()
-            .min_w_0()
-            .tooltip(label.clone())
-            .label(label)
-            .selected(selected)
-    };
-    ButtonGroup::new("sidebar-show")
-        .small()
-        .outline()
-        .compact()
-        .w_full()
-        .child(
-            choice(
-                "sidebar-show-all",
-                t("dashboard.toolbar.all", "All"),
-                show.is_none(),
-            )
-            .flex_shrink_0(),
-        )
-        .child(
-            choice(
-                "sidebar-show-hosts",
-                t("projectHome.hosts", "Hosts"),
-                show == Some(SidebarFilter::Hosts),
-            )
-            .flex_shrink_0(),
-        )
-        .child(choice(
-            "sidebar-show-requests",
-            t("sidebar.requests", "Requests"),
-            show == Some(SidebarFilter::Requests),
-        ))
-        .on_click(move |selected, _, cx| {
-            let show = match selected.first() {
-                Some(1) => Some(SidebarFilter::Hosts),
-                Some(2) => Some(SidebarFilter::Requests),
-                _ => None,
+/// The All / Hosts / Requests / Commands switch above the tree. In a sidebar too narrow for the
+/// words, the kinds are the icons of their rows.
+#[derive(Clone, IntoElement)]
+struct ShowSwitch {
+    show: Option<SidebarFilter>,
+    sidebar: WeakEntity<Sidebar>,
+    /// The width of the last frame.
+    width: Rc<Cell<Option<Pixels>>>,
+}
+
+impl ShowSwitch {
+    /// Whether the whole words fit in the width of the last frame.
+    fn words_fit(&self, labels: [&SharedString; 4], window: &Window) -> bool {
+        let Some(width) = self.width.get() else {
+            return true;
+        };
+        // What a small compact button has: its text size, padding and borders.
+        let size = rems(0.875).to_pixels(window.rem_size());
+        let around = rems(0.75).to_pixels(window.rem_size()) + px(2.);
+        let font = window.text_style().font();
+        let needed = labels.into_iter().fold(px(0.), |sum, label| {
+            let run = TextRun {
+                len: label.len(),
+                font: font.clone(),
+                color: gpui_kit::black(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
             };
-            let _ = this.update(cx, |sidebar, cx| sidebar.set_show(show, cx));
-        })
+            let line = (window.text_system()).shape_line(label.clone(), size, &[run], None);
+            sum + line.width().ceil() + around
+        });
+        needed <= width
+    }
+}
+
+impl RenderOnce for ShowSwitch {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        let all = t("dashboard.toolbar.all", "All");
+        let hosts = t("projectHome.hosts", "Hosts");
+        let requests = t("sidebar.requests", "Requests");
+        let commands = t("commands.title", "Commands");
+        let words = self.words_fit([&all, &hosts, &requests, &commands], window);
+        let Self {
+            show,
+            sidebar,
+            width,
+        } = self;
+        let choice =
+            |id: &'static str, kind: SidebarFilter, icon: IconName, label: SharedString| {
+                Button::new(id)
+                    .flex_auto()
+                    .min_w_0()
+                    .selected(show == Some(kind))
+                    .map(|button| {
+                        if words {
+                            button.label(label)
+                        } else {
+                            // The tooltip is also the name of a button without a label.
+                            button.icon(icon).tooltip(label)
+                        }
+                    })
+            };
+        let measured = sidebar.clone();
+        div()
+            .relative()
+            .w_full()
+            .on_prepaint(move |bounds, window, _| {
+                if width.replace(Some(bounds.size.width)) != Some(bounds.size.width) {
+                    window.on_next_frame(move |_, cx| {
+                        let _ = measured.update(cx, |_, cx| cx.notify());
+                    });
+                }
+            })
+            .child(
+                ButtonGroup::new("sidebar-show")
+                    .small()
+                    .outline()
+                    .compact()
+                    .w_full()
+                    .child(
+                        Button::new("sidebar-show-all")
+                            .flex_auto()
+                            .label(all)
+                            .selected(show.is_none()),
+                    )
+                    .child(choice(
+                        "sidebar-show-hosts",
+                        SidebarFilter::Hosts,
+                        IconName::Server,
+                        hosts,
+                    ))
+                    .child(choice(
+                        "sidebar-show-requests",
+                        SidebarFilter::Requests,
+                        IconName::Globe,
+                        requests,
+                    ))
+                    .child(choice(
+                        "sidebar-show-commands",
+                        SidebarFilter::Commands,
+                        IconName::SquareChevronRight,
+                        commands,
+                    ))
+                    .on_click(move |selected, _, cx| {
+                        let show = match selected.first() {
+                            Some(1) => Some(SidebarFilter::Hosts),
+                            Some(2) => Some(SidebarFilter::Requests),
+                            Some(3) => Some(SidebarFilter::Commands),
+                            _ => None,
+                        };
+                        let _ = sidebar.update(cx, |sidebar, cx| sidebar.set_show(show, cx));
+                    }),
+            )
+    }
 }
 
 /// A block of the sidebar: the filter, the switch and the tree they act on, or the App links.
@@ -451,7 +547,7 @@ struct Panel {
     /// Links above the filter: the scope's dashboard.
     links: Option<SidebarMenu>,
     filter: Option<Entity<InputState>>,
-    switch: Option<(Option<SidebarFilter>, WeakEntity<Sidebar>)>,
+    switch: Option<ShowSwitch>,
     tree: Option<SidebarMenu>,
     groups: Vec<SidebarGroup<SidebarMenu>>,
     collapsed: bool,
@@ -474,7 +570,7 @@ impl Panel {
     fn tree(
         links: SidebarMenu,
         filter: Entity<InputState>,
-        switch: (Option<SidebarFilter>, WeakEntity<Sidebar>),
+        switch: ShowSwitch,
         tree: SidebarMenu,
     ) -> Self {
         Self {
@@ -536,10 +632,14 @@ impl SidebarItem for Panel {
                     Input::new(&filter)
                         .small()
                         .cleanable(true)
+                        .aria_label(t(
+                            "sidebar.filterLabel",
+                            "Filter hosts, requests and commands",
+                        ))
                         .prefix(gpui_kit::component::Icon::new(IconName::Search).small()),
                 )
             })
-            .children(self.switch.map(|(show, this)| show_switch(show, this)))
+            .children(self.switch)
             .when_some(self.tree, |panel, tree| {
                 panel.child(
                     tree.collapsed(collapsed)
@@ -608,7 +708,11 @@ impl Render for Sidebar {
             .child(Panel::tree(
                 SidebarMenu::new().child(self.dashboard_link(model, cx)),
                 self.filter.clone(),
-                (self.show, this.clone()),
+                ShowSwitch {
+                    show: self.show,
+                    sidebar: this.clone(),
+                    width: self.switch_width.clone(),
+                },
                 self.tree(items),
             ));
         // The App links stay at the bottom, below the tree however long it is.
@@ -813,8 +917,8 @@ mod tests {
         });
     }
 
-    /// At the smallest width of the shell's split, every choice of the switch stays in the
-    /// sidebar.
+    /// At the smallest width of the shell's split the kinds are icons, with room for the words
+    /// they are words; either way the whole switch stays in the sidebar.
     #[gpui_kit::test]
     fn the_switch_fits_a_narrow_sidebar(cx: &mut TestAppContext) {
         use gpui_kit::AppContext as _;
@@ -837,24 +941,37 @@ mod tests {
             Root::new(view, window, cx)
         });
         let handle: gpui_kit::AnyWindowHandle = handle.into();
-        gpui_kit::VisualTestContext::from_window(handle, cx)
-            .simulate_resize(size(px(200.), px(600.)));
-        cx.run_until_parked();
-        cx.update_window(handle, |_, w, cx| {
-            w.render_frame(cx);
-            let mut end = px(0.);
-            for id in [
-                "sidebar-show-all",
-                "sidebar-show-hosts",
-                "sidebar-show-requests",
-            ] {
-                let bounds = w.find(id).bounds();
-                assert!(bounds.left() >= end - px(1.), "{id} overlaps: {bounds:?}");
-                assert!(bounds.size.width > px(0.), "{id}");
-                end = bounds.right();
+        for (width, words) in [(200., false), (480., true), (200., false)] {
+            gpui_kit::VisualTestContext::from_window(handle, cx)
+                .simulate_resize(size(px(width), px(600.)));
+            for _ in 0..2 {
+                cx.run_until_parked();
+                cx.update_window(handle, |_, w, cx| w.render_frame(cx))
+                    .unwrap();
             }
-            assert!(end <= px(200.), "the switch ends at {end:?}");
-        })
-        .unwrap();
+            cx.update_window(handle, |_, w, _| {
+                let mut end = px(0.);
+                let mut widths = Vec::new();
+                for (id, name) in [
+                    ("sidebar-show-all", "All"),
+                    ("sidebar-show-hosts", "Hosts"),
+                    ("sidebar-show-requests", "Requests"),
+                    ("sidebar-show-commands", "Commands"),
+                ] {
+                    let button = w.find(id);
+                    assert_eq!(button.label(), Some(name));
+                    let bounds = button.bounds();
+                    assert!(bounds.left() >= end - px(1.), "{id} overlaps: {bounds:?}");
+                    assert!(bounds.size.width >= px(24.), "{id}: {bounds:?}");
+                    end = bounds.right();
+                    widths.push(f32::from(bounds.size.width));
+                }
+                assert!(end <= px(width), "the switch ends at {end:?}");
+                // Icons take the same room, words do not.
+                let same = (widths[1] - widths[2]).abs() < 1.5;
+                assert_eq!(same, !words, "{width}: {widths:?}");
+            })
+            .unwrap();
+        }
     }
 }

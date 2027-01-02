@@ -12,6 +12,7 @@ User guide for Carapace, a toolbox for developers: an SSH and SFTP client and sa
 | [Jump hosts](jump-hosts.md) | Reaching a host through other saved hosts, prompts, errors |
 | [SSH keys](ssh-keys.md) | Generating, importing and deploying keys, passphrases, SSH agent |
 | [Terminal](terminal.md) | Terminal tabs, shortcuts, ended sessions |
+| [Saved commands](commands.md) | Shell commands saved with your hosts, `{{name}}` variables, insert and run from a terminal |
 | [Files and transfers](file-transfer.md) | Dual-pane explorer, transfer queue, conflicts, built-in editor |
 | [External editor](external-editor.md) | Editing remote files in a local editor, the Edited files page, conflicts |
 | [Settings](settings.md) | Theme, default key type, font size, external editor, privacy, import and export of data |

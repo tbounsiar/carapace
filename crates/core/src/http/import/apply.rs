@@ -102,7 +102,7 @@ pub fn apply(
                 done.requests += 1;
                 done.first_request.get_or_insert_with(|| r.id.clone());
             }
-            Node::Host(_) => {}
+            Node::Host(_) | Node::Command(_) => {}
         }
     }
     Ok(done)

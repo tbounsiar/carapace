@@ -1,0 +1,84 @@
+{
+  "title": "Commands",
+  "new": "New command",
+  "newHere": "New command here",
+  "none": "No commands yet",
+  "noneText": "Save the commands you retype on your hosts, then insert them from a terminal with {shortcut}.",
+  "card": {
+    "lines": "{line} (+{count, plural, one {# line} other {# lines}})"
+  },
+  "menu": {
+    "edit": "Edit",
+    "duplicate": "Duplicate",
+    "delete": "Delete"
+  },
+  "duplicate": {
+    "name": "{name} copy",
+    "nameN": "{name} copy {n}",
+    "failed": "Command not duplicated"
+  },
+  "delete": {
+    "title": "Delete command?",
+    "body": "“{name}” will be deleted. This cannot be undone.",
+    "failed": "Command not deleted"
+  },
+  "editor": {
+    "newTitle": "New command",
+    "editTitle": "Edit command",
+    "name": "Name",
+    "namePlaceholder": "Follow the app log",
+    "text": "Command",
+    "textPlaceholder": "journalctl -u app -f",
+    "syntax": "Write {example} for a variable. {shell} is left to the shell.",
+    "description": "Description",
+    "plainText": "Saved as plain text in data.json. Do not put passwords in it.",
+    "hint": "In a terminal, press {shortcut} to insert or run it.",
+    "textRequired": "Enter a command",
+    "textTooLong": "The command is longer than {max} characters",
+    "descriptionTooLong": "The description is longer than {max} characters",
+    "secret": "{names} {count, plural, one {is a secret variable} other {are secret variables}}. A command shows on screen and stays in the shell history, so secrets are not allowed in it. Let the program ask for the value, or have the command read it from a protected file on the host.",
+    "undefined": "No value yet: {names}. To keep {example} as plain text, write {escaped}.",
+    "escaped": "{example} stays as plain text because of the backslash. To use the variable after a backslash, write {doubled}.",
+    "dollar": "{shell} is sent to the shell as is. For the Carapace variable, write {example}.",
+    "discardTitle": "Discard unsaved changes?",
+    "discardText": "Your changes to this command are not saved.",
+    "discard": "Discard",
+    "keep": "Keep editing"
+  },
+  "picker": {
+    "notSent": "Command not sent",
+    "title": "Commands for {host}",
+    "search": "Search commands",
+    "environment": "Environment: {name}",
+    "noMatch": "No command matches “{query}”.",
+    "emptyText": "Save the commands you retype on {host}. They are listed here and in the sidebar.",
+    "preview": "Text to send",
+    "edit": "Edit",
+    "insert": "Insert",
+    "run": "Run",
+    "openVariables": "Open variables"
+  },
+  "status": {
+    "ready": "Ready. Values from {project}.",
+    "readyEnvironment": "Ready. Values from {environment}.",
+    "readyPlain": "Ready.",
+    "lines": "{count, plural, one {# line} other {# lines}}. Run asks first.",
+    "empty": "{names} {count, plural, one {is empty} other {are empty}}. Run asks first.",
+    "noInsert": "This shell runs each line as it arrives, so {count, plural, one {# line} other {# lines}} cannot be inserted without running. Use Run.",
+    "tabs": "This shell completes on Tab, which can change the text, so a command with tabs cannot be inserted. Run asks first.",
+    "connecting": "Connecting to {host}. Wait for the prompt.",
+    "ended": "This terminal is not connected. Reopen it to insert or run a command.",
+    "environmentDeleted": "The environment of this terminal was deleted. Reopen the terminal to use commands with variables.",
+    "secret": "{names} {count, plural, one {is a secret variable} other {are secret variables}}. It would show on screen and stay in the shell history. Edit the command: let the program ask for the value, or read it from a protected file on the host.",
+    "missing": "No value for {names} in {place}.",
+    "tooLong": "With its values, the command is longer than {max} KiB."
+  },
+  "run": {
+    "title": "{count, plural, one {Run # line on {host}?} other {Run # lines on {host}?}}",
+    "single": "Run this command on {host}?",
+    "environment": "Environment: {name}",
+    "empty": "{names} {count, plural, one {is empty} other {are empty}}.",
+    "tabs": "This shell completes on Tab: what it runs can differ from this text.",
+    "submit": "Run"
+  }
+}

@@ -300,12 +300,13 @@ impl Shell {
             self.project = Some(page.clone());
             return page;
         }
-        let hosts =
-            cx.new(|cx| home::HomePage::new(home::Mode::ProjectHosts(id.clone()), window, cx));
-        let requests =
-            cx.new(|cx| home::HomePage::new(home::Mode::ProjectRequests(id.clone()), window, cx));
-        let page =
-            cx.new(|cx| crate::manage::ProjectPage::new(id, hosts.into(), requests.into(), cx));
+        let mut list = |mode| cx.new(|cx| home::HomePage::new(mode, window, cx)).into();
+        let lists = crate::manage::Lists {
+            hosts: list(home::Mode::ProjectHosts(id.clone())),
+            requests: list(home::Mode::ProjectRequests(id.clone())),
+            commands: list(home::Mode::ProjectCommands(id.clone())),
+        };
+        let page = cx.new(|cx| crate::manage::ProjectPage::new(id, lists, cx));
         self.project = Some(page.clone());
         page
     }

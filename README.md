@@ -71,7 +71,7 @@ The builds are not code-signed, so each operating system warns on first launch. 
 
 Shared by all tools:
 
-- **Home and projects.** Hosts and requests live at Home or in a project, grouped in nested collections. Move them by drag and drop or with **Move to…**. Each scope has a dashboard with search and a connected-only filter.
+- **Home and projects.** Hosts, requests and commands live at Home or in a project, grouped in nested collections. Move them by drag and drop or with **Move to…**. Each scope has a dashboard with search and a connected-only filter.
 - **Variables and environments.** Variables are global, per project or per environment of a project (Dev, Staging, Prod...); the active environment wins over the project, which wins over global variables. Secret variables keep their values in the keychain. See [Variables](docs/variables.md).
 - **Themes.** Light and dark, following the system by default.
 - **Anonymous usage data**, shown before anything is sent and switchable per category. See [Privacy](#privacy).
@@ -90,6 +90,7 @@ SSH and SFTP:
 - **SSH config import.** Create hosts, with their jump hosts and local port forwards, from `~/.ssh/config` or another OpenSSH client config, after a preview. See [Getting started](docs/getting-started.md#import-hosts-from-an-ssh-config).
 - **Jump hosts.** Reach a host through other saved hosts, up to four in a row. Each one has its own host key check and credentials. See [Jump hosts](docs/jump-hosts.md).
 - **Terminal tabs.** Several terminals per host share one SSH connection with the file explorer.
+- **Saved commands.** Keep the shell commands you retype next to your hosts, with `{{name}}` for variables, and insert or run them from a terminal with Ctrl+Shift+P. See [Saved commands](docs/commands.md).
 - **Dual-pane SFTP.** Local and remote panes with navigation, sorting, hidden files, create, rename and delete.
 - **Transfer queue.** Upload and download files and folders by selection or drag and drop, with progress, cancel, and overwrite, skip or keep both on conflicts.
 - **Built-in editor** for remote text files up to 5 MiB, with syntax highlighting and detection of changes made on the server.
@@ -105,6 +106,7 @@ SSH and SFTP:
 - [Jump hosts](docs/jump-hosts.md)
 - [SSH keys](docs/ssh-keys.md)
 - [Terminal](docs/terminal.md)
+- [Saved commands](docs/commands.md)
 - [Files and transfers](docs/file-transfer.md)
 - [External editor](docs/external-editor.md)
 - [Settings](docs/settings.md)
@@ -127,7 +129,7 @@ Your hosts, requests, credentials and files stay on your machine. Carapace sends
 
 Carapace stores its data in `$CARAPACE_HOME`, `~/.carapace` by default (`%USERPROFILE%\.carapace` on Windows). The variable must be an absolute path or start with `~/`.
 
-- `data.json`: projects, collections, hosts, requests, variables and key paths. No secrets.
+- `data.json`: projects, collections, hosts, requests, commands, variables and key paths. No secrets.
 - `settings.toml`: app settings (theme, language, key type, terminal font size, external editor, request history, usage data choices).
 - `history.db`: the history of HTTP requests, encrypted with a key kept in the OS keychain. Ids, times and sizes are in clear. It can be turned off in Settings.
 - `known_hosts`: the host keys you accepted. Carapace also reads `~/.ssh/known_hosts` but never writes to it.

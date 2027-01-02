@@ -51,6 +51,7 @@ pub const OWN_AREAS: &[&str] = &[
     "analytics",
     "assets",
     "backend",
+    "commands",
     "config",
     "connect",
     "data_transfer",

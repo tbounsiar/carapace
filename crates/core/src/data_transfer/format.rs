@@ -10,16 +10,17 @@ use crate::config::model::{
 use crate::config::validate::{
     self, MAX_DEPTH, MAX_ENVIRONMENTS, MAX_NODES, MAX_VARIABLES, same_name,
 };
-use crate::config::{ConfigError, KeyEntry};
+use crate::config::{ConfigError, KeyEntry, clean_commands};
 use crate::text::{Localized, Text};
 
 pub const FORMAT: &str = "carapace-data";
 /// The latest version read. Version 2 adds request nodes, version 3 jump hosts, version 4 API
-/// keys in requests.
-pub const VERSION: u64 = 4;
+/// keys in requests, version 5 commands.
+pub const VERSION: u64 = 5;
 const REQUESTS_SINCE: u64 = 2;
 pub(super) const JUMP_HOSTS_SINCE: u64 = 3;
 const API_KEYS_SINCE: u64 = 4;
+const COMMANDS_SINCE: u64 = 5;
 /// Same cap as `data.json`.
 pub const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
 /// Messages of an invalid file shown at most.
@@ -235,9 +236,11 @@ pub fn to_bytes(file: &DataFile) -> Vec<u8> {
 
 /// The version an export declares. The one with jump hosts only when there is one: a build that
 /// does not know them would import the host as a direct connection, so it must refuse the file.
-/// Same for API keys.
+/// Same for API keys and commands.
 pub(super) fn version_for(nodes: &[Node]) -> u64 {
-    if nodes
+    if nodes.iter().any(|n| n.as_command().is_some()) {
+        COMMANDS_SINCE
+    } else if nodes
         .iter()
         .filter_map(Node::as_request)
         .any(|r| matches!(r.definition.auth, RequestAuth::ApiKey { .. }))
@@ -275,13 +278,13 @@ fn has_api_keys(doc: &Value) -> bool {
         })
 }
 
-fn has_requests(doc: &Value) -> bool {
+fn has_kind(doc: &Value, kind: &str) -> bool {
     doc.get("nodes")
         .and_then(Value::as_array)
         .is_some_and(|nodes| {
             nodes
                 .iter()
-                .any(|n| n.get("kind").and_then(Value::as_str) == Some("request"))
+                .any(|n| n.get("kind").and_then(Value::as_str) == Some(kind))
         })
 }
 
@@ -311,7 +314,7 @@ pub fn parse(raw: &[u8]) -> Result<DataFile, ParseError> {
     if version > VERSION {
         return Err(ParseError::Version(version));
     }
-    if version < REQUESTS_SINCE && has_requests(&value) {
+    if version < REQUESTS_SINCE && has_kind(&value, "request") {
         return Err(ParseError::Invalid(vec![crate::text!(
             "errors.dataTransfer.requestsNeedVersion",
             "The file holds requests but declares data format version {version}; requests need version {needed}.",
@@ -335,13 +338,22 @@ pub fn parse(raw: &[u8]) -> Result<DataFile, ParseError> {
             needed = API_KEYS_SINCE
         )]));
     }
+    if version < COMMANDS_SINCE && has_kind(&value, "command") {
+        return Err(ParseError::Invalid(vec![crate::text!(
+            "errors.dataTransfer.commandsNeedVersion",
+            "The file holds commands but declares data format version {version}; commands need version {needed}.",
+            version = version,
+            needed = COMMANDS_SINCE
+        )]));
+    }
     secret_values(&value)?;
-    let file: DataFile = serde_json::from_value(value).map_err(|_| {
+    let mut file: DataFile = serde_json::from_value(value).map_err(|_| {
         ParseError::Invalid(vec![crate::text!(
             "errors.dataTransfer.unknownStructure",
             "The file does not have the structure Carapace writes."
         )])
     })?;
+    clean_commands(&mut file.nodes);
     let messages = check(&file);
     if messages.is_empty() {
         Ok(file)
@@ -364,7 +376,7 @@ fn quoted_variable(v: &Value) -> Text {
     }
 }
 
-/// `kind` is a stable code (`host`, `collection`, `project`) the translations select on.
+/// `kind` is a stable code (`host`, `collection`, `command`, `project`...) the translations select on.
 fn label(kind: &'static str, name: Option<&str>) -> Text {
     match name.and_then(|n| validate::name(n).ok()) {
         Some(n) => crate::text!(
@@ -436,12 +448,13 @@ fn secret_values(doc: &Value) -> Result<(), ParseError> {
     Ok(())
 }
 
-/// The item kind code of a node: `collection`, `host` or `request`.
+/// The item kind code of a node: `collection`, `host`, `request` or `command`.
 pub(super) fn node_kind(n: &Node) -> &'static str {
     match n {
         Node::Collection(_) => "collection",
         Node::Host(_) => "host",
         Node::Request(_) => "request",
+        Node::Command(_) => "command",
     }
 }
 
@@ -488,7 +501,7 @@ fn check_sizes(file: &DataFile) -> Vec<Text> {
     if file.nodes.len() > MAX_NODES {
         out.push(crate::text!(
             "errors.dataTransfer.fileTooManyNodes",
-            "The file holds {count} hosts and collections (max {max}).",
+            "The file holds {count} hosts, requests, commands and collections (max {max}).",
             count = file.nodes.len(),
             max = MAX_NODES
         ));
@@ -562,7 +575,7 @@ fn check(file: &DataFile) -> Vec<Text> {
     {
         out.push(crate::text!(
             "errors.dataTransfer.inconsistentNodes",
-            "The hosts and collections are not consistent: {error}.",
+            "The hosts, requests, commands and collections are not consistent: {error}.",
             error = e
         ));
     }
@@ -594,7 +607,7 @@ fn check_scope(file: &DataFile, out: &mut Messages) {
             {
                 out.push(crate::text!(
                     "errors.dataTransfer.projectExportForeignNodes",
-                    "A project export holds hosts or collections of another scope."
+                    "A project export holds hosts, requests, commands or collections of another scope."
                 ));
             }
         }
@@ -678,6 +691,7 @@ fn check_nodes(file: &DataFile, out: &mut Messages) {
     let mut collection_names: Vec<(Option<&str>, Option<&str>, &str)> = Vec::new();
     let mut host_names: Vec<(Option<&str>, Option<&str>, &str)> = Vec::new();
     let mut request_names: Vec<(Option<&str>, Option<&str>, &str)> = Vec::new();
+    let mut command_names: HashSet<(Option<&str>, Option<&str>, String)> = HashSet::new();
     for n in &file.nodes {
         if out.full() {
             return;
@@ -818,6 +832,19 @@ fn check_nodes(file: &DataFile, out: &mut Messages) {
                 }
                 request_names.push((key.0, key.1, &r.name));
                 if let Err(e) = validate::request_definition(&r.definition) {
+                    out.push(item_error(who, e));
+                }
+            }
+            Node::Command(c) => {
+                let (project, parent) = (c.project_id.as_deref(), c.parent_id.as_deref());
+                if !command_names.insert((project, parent, c.name.to_lowercase())) {
+                    out.push(crate::text!(
+                        "errors.dataTransfer.twiceInPlace",
+                        "{who} is twice in the same place.",
+                        who = who
+                    ));
+                }
+                if let Err(e) = validate::command_limits(&c.text, c.description.as_deref()) {
                     out.push(item_error(who, e));
                 }
             }

@@ -47,6 +47,7 @@ icon_assets!(
         Send,
         Server,
         Square,
+        SquareChevronRight,
         SquareTerminal,
         SunMoon,
         Trash,

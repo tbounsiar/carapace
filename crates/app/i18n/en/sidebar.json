@@ -1,6 +1,6 @@
 {
   "filter": "Filter",
-  "filterLabel": "Filter hosts and requests",
+  "filterLabel": "Filter hosts, requests and commands",
   "new": "New",
   "newHost": "New host",
   "newCollection": "New collection",

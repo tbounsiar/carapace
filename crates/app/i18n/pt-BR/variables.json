@@ -22,7 +22,7 @@
       "plain": "Comum",
       "secret": "Secreta"
     },
-    "empty": "Nenhuma variável ainda. Adicione uma para usá-la nos campos de hosts e requisições como {example}.",
+    "empty": "Nenhuma variável ainda. Adicione uma para usá-la nos campos de hosts e requisições como {example} e nos comandos salvos como {command}.",
     "rowError": "Linha {row}, {field}: {message}",
     "fields": {
       "name": "nome",
@@ -44,7 +44,7 @@
   },
   "page": {
     "projectWins": "Os campos de hosts e requisições as usam como {example}. As variáveis do projeto têm prioridade sobre as globais.",
-    "globalOverride": "Os campos de hosts e requisições as usam como {example}. Os projetos e seus ambientes podem substituí-las.",
+    "globalOverride": "Os campos de hosts e requisições as usam como {example}, os comandos salvos como {command}. Os projetos e seus ambientes podem substituí-las.",
     "globalTitle": "Variáveis globais",
     "projectSection": "Variáveis do projeto",
     "discard": {
@@ -62,9 +62,9 @@
     "newEnvironment": "Novo ambiente",
     "active": "Ativo",
     "projectTitle": "Variáveis do projeto",
-    "projectSubtitle": "Usadas por todos os hosts e requisições de {project}. Os ambientes podem substituí-las.",
+    "projectSubtitle": "Usadas por todos os hosts, requisições e comandos salvos de {project}. Em um comando, escreva {command}. Os ambientes podem substituí-las.",
     "kindActive": "{kind} · ativo",
-    "envSubtitle": "Estes valores têm prioridade sobre as variáveis do projeto e as globais para todos os hosts e requisições quando {name} está ativo.",
+    "envSubtitle": "Estes valores têm prioridade sobre as variáveis do projeto e as globais para todos os hosts, requisições e comandos salvos quando {name} está ativo.",
     "envSection": "Variáveis de {name}",
     "makeActive": "Ativar",
     "menu": "Ações de {name}",

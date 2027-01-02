@@ -12,9 +12,10 @@ pub use home::resolve_home;
 pub use migrate::LegacyEnvironment;
 pub use migrate::{LegacyProject, MigrationPlan};
 pub use model::{
-    AnalyticsSettings, Category, CategoryChoice, CategoryChoices, Collection, ConfigFile, Consent,
-    EditorMode, Environment, EnvironmentKind, ExternalEditor, Host, HostInput, KeyAlgorithm,
-    KeyEntry, KeyOrigin, Node, Project, Tunnel, TunnelInput, Variable, VariableKind, VariableScope,
+    AnalyticsSettings, Category, CategoryChoice, CategoryChoices, Collection, CommandInput,
+    ConfigFile, Consent, EditorMode, Environment, EnvironmentKind, ExternalEditor, Host, HostInput,
+    KeyAlgorithm, KeyEntry, KeyOrigin, Node, Project, SavedCommand, Tunnel, TunnelInput, Variable,
+    VariableKind, VariableScope,
 };
 #[cfg(test)]
 pub use settings::UpdateSettings;
@@ -23,8 +24,9 @@ pub use settings::{
     Settings, SettingsPatch, SidebarFilter, ThemeMode, accent_color, check_key_folder,
     is_font_size,
 };
-pub(crate) use store::{AddedHosts, Names, NewHost, NewHosts, NewJump, same_path};
+pub(crate) use store::{AddedHosts, Names, NewHost, NewHosts, NewJump, clean_commands, same_path};
 pub use store::{
-    ConfigError, ConfigStore, Held, KeychainMigration, Moved, Revision, TreeNode, peek_settings,
+    ConfigError, ConfigStore, Held, KeychainMigration, Moved, Removed, Revision, TreeNode,
+    peek_settings,
 };
 pub use validate::is_local_absolute;

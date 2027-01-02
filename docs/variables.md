@@ -41,6 +41,8 @@ In the host editor, the **Hostname**, **Port**, **Username** and **Key path** fi
 
 The host editor previews the result ("Resolves to …") as you type.
 
+[Saved commands](commands.md#variables) write a variable as `{{name}}` instead, because `${name}` belongs to the shell.
+
 ## Secret variables
 
 Set the **Type** of a variable to **Secret** for passwords and passphrases. Its value is stored in the system keychain, never in `data.json`. The field shows it masked; press the eye to show or hide it. An empty field reads **Not set**.

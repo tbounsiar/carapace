@@ -23,6 +23,8 @@
     "paste": "Pegar",
     "selectAll": "Seleccionar todo",
     "find": "Buscar",
+    "insertCommand": "Insertar comando…",
+    "saveCommand": "Guardar como comando…",
     "clear": "Borrar el historial",
     "noSelection": "No hay texto seleccionado",
     "sessionEnded": "Sesión finalizada",

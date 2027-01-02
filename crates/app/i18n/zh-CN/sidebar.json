@@ -1,6 +1,6 @@
 {
   "filter": "筛选",
-  "filterLabel": "筛选主机和请求",
+  "filterLabel": "筛选主机、请求和命令",
   "new": "新建",
   "newHost": "新建主机",
   "newCollection": "新建集合",

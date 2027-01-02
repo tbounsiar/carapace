@@ -2,6 +2,7 @@
 
 use std::time::SystemTime;
 
+use carapace_core::config::Node;
 use carapace_core::data_transfer::ops::{self, DataScope};
 use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -11,7 +12,7 @@ use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::component::{ActiveTheme as _, WindowExt as _, v_flex};
 use gpui_kit::{
     App, AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _, Window,
-    div, px,
+    div, prelude::FluentBuilder as _, px,
 };
 
 use super::{notify_error, pick_save};
@@ -34,6 +35,25 @@ pub struct ExportView {
 }
 
 impl ExportView {
+    /// Whether the file will hold commands, written as typed.
+    fn holds_commands(&self, cx: &App) -> bool {
+        let Some(scope) = self.scope() else {
+            return false;
+        };
+        let model = AppModel::global(cx).read(cx);
+        model.config.as_ref().is_some_and(|config| {
+            config
+                .nodes
+                .iter()
+                .filter_map(Node::as_command)
+                .any(|c| match &scope {
+                    DataScope::All => true,
+                    DataScope::Home => c.project_id.is_none(),
+                    DataScope::Project { project_id } => c.project_id.as_ref() == Some(project_id),
+                })
+        })
+    }
+
     fn scope(&self) -> Option<DataScope> {
         Some(match self.choice {
             Choice::All => DataScope::All,
@@ -154,6 +174,15 @@ impl Render for ExportView {
             )
             .title(t("dataTransfer.export.notIncluded", "Not included")),
         )
+        .when(self.holds_commands(cx), |body| {
+            body.child(Alert::warning(
+                "export-commands",
+                t(
+                    "dataTransfer.export.commandsNote",
+                    "Commands are exported as you wrote them. Check that none contains a password.",
+                ),
+            ))
+        })
     }
 }
 

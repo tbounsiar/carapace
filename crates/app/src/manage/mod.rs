@@ -31,7 +31,7 @@ use gpui_kit::component::button::ButtonVariant;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::{App, Context, SharedString, Window};
 
-pub use project_page::ProjectPage;
+pub use project_page::{Lists, ProjectPage};
 pub use variables::GlobalVariablesPage;
 
 use crate::backend::BackendExt;
@@ -39,6 +39,7 @@ use crate::i18n::{error_text, t, tf};
 use crate::model::{AppModel, Scope};
 use crate::shell::workspace::{Route, Workspace};
 use crate::ui::{Answers as _, notice};
+pub use confirm::Counts;
 
 type Res<T> = Result<T, CommandError>;
 
@@ -95,7 +96,7 @@ fn not_saved(noun: &str) -> SharedString {
     )
 }
 
-fn name_taken(noun: &str) -> SharedString {
+pub(crate) fn name_taken(noun: &str) -> SharedString {
     tf(
         "common.error.nameTaken",
         "{noun, select, host {A host with this name already exists} project {A project with this name already exists} collection {A collection with this name already exists} other {This name is already used}}",
@@ -269,6 +270,7 @@ pub fn move_node(
     let failed = match AppModel::global(cx).read(cx).node(&node_id) {
         Some(Node::Host(_)) => t("projectTree.move.hostFailed", "Host not moved"),
         Some(Node::Request(_)) => t("projectTree.move.requestFailed", "Request not moved"),
+        Some(Node::Command(_)) => t("projectTree.move.commandFailed", "Command not moved"),
         _ => t("projectTree.move.collectionFailed", "Collection not moved"),
     };
     let backend = cx.backend();
@@ -362,13 +364,14 @@ pub fn destinations(model: &AppModel, node_id: &str) -> Vec<Destination> {
 }
 
 /// Moves a node, asking first when it leaves its scope: its hosts and requests then use other
-/// variables, and its hosts lose their open connections and their saved passwords.
+/// variables, and its hosts lose their open connections and their saved passwords. A command
+/// loses nothing: its variables come from the host it runs on.
 pub fn move_node_asking(node_id: String, to: Destination, window: &mut Window, cx: &mut App) {
     let model = AppModel::global(cx).read(cx);
     let Some(node) = model.node(&node_id) else {
         return;
     };
-    if node.project_id() == to.project_id.as_deref() {
+    if node.project_id() == to.project_id.as_deref() || matches!(node, Node::Command(_)) {
         move_node(node_id, to.project_id, to.parent_id, cx);
         return;
     }
@@ -382,6 +385,7 @@ pub fn move_node_asking(node_id: String, to: Destination, window: &mut Window, c
     let inside = confirm::Counts::of(confirm::descendants(nodes, &node_id));
     let content = confirm::Counts {
         collections: 0,
+        commands: 0,
         ..inside
     };
     let way = match (node.project_id(), &to.project_id) {
@@ -410,7 +414,8 @@ pub fn move_node_asking(node_id: String, to: Destination, window: &mut Window, c
             "{name} will use global variables only.",
             &[("name", &name)],
         ),
-        // An empty collection changes nothing that needs a warning.
+        // Nothing in it changes in a way that needs a warning.
+        (Node::Command(_), _) => return,
         (Node::Collection(_), _) if content.hosts + content.requests == 0 => {
             move_node(node_id, to.project_id, to.parent_id, cx);
             return;
@@ -502,7 +507,7 @@ pub fn node_menu(
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
-    if matches!(node, Node::Request(_)) {
+    if matches!(node, Node::Request(_) | Node::Command(_)) {
         return node_context_menu(menu, node);
     }
     let id = node.id().to_owned();
@@ -531,13 +536,17 @@ pub fn node_menu(
 }
 
 /// [`node_menu`] with "Move to…" opening a dialog instead of a submenu, for menus built outside
-/// the popup's context (the sidebar's context menu) and for requests.
+/// the popup's context (the sidebar's context menu), for requests and for commands.
 pub fn node_context_menu(menu: PopupMenu, node: &Node) -> PopupMenu {
     let id = node.id().to_owned();
     let (menu, delete) = match node {
         Node::Request(_) => (
             crate::http::request_items(menu, &id),
             crate::http::delete_item(id.clone()),
+        ),
+        Node::Command(_) => (
+            crate::commands::row_items(menu, &id),
+            crate::commands::delete_item(id.clone()),
         ),
         _ => (edit_items(menu, node), delete_item(id.clone())),
     };
@@ -569,6 +578,10 @@ fn edit_items(menu: PopupMenu, node: &Node) -> PopupMenu {
                 req_project.clone(),
                 req_parent.clone(),
             ))
+            .item(crate::commands::new_command_item(
+                req_project.clone(),
+                req_parent.clone(),
+            ))
             .item(crate::data_transfer::import_ssh_config_item(
                 req_project.clone(),
                 req_parent.clone(),
@@ -597,7 +610,7 @@ fn edit_items(menu: PopupMenu, node: &Node) -> PopupMenu {
                 .icon(IconName::Pencil)
                 .on_click(move |_, window, cx| edit_host(id.clone(), window, cx)),
         ),
-        Node::Request(_) => menu,
+        Node::Request(_) | Node::Command(_) => menu,
     }
 }
 

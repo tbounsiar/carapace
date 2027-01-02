@@ -116,7 +116,8 @@ fn pastes_safe_text_bracketed_when_the_program_asks(cx: &mut TestAppContext) {
         .unwrap();
     cx.run_until_parked();
     f.view
-        .update(cx, |v, cx| v.paste_text("echo a\x1b\necho b", cx));
+        .update(cx, |v, cx| v.paste_text("echo a\x1b\necho b", cx))
+        .unwrap();
     let sent = f.view.read_with(cx, |v, _| v.sent.clone());
     assert_eq!(sent, ["\x1b[200~echo a\recho b\x1b[201~"]);
 }

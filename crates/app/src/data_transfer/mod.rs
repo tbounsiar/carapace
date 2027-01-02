@@ -127,6 +127,11 @@ fn count_text(kind: ItemKind, n: usize) -> SharedString {
             "{count, plural, one {# request} other {# requests}}",
             &args,
         ),
+        ItemKind::Command => tf(
+            "dataTransfer.count.command",
+            "{count, plural, one {# command} other {# commands}}",
+            &args,
+        ),
         ItemKind::Variable => tf(
             "dataTransfer.count.variable",
             "{count, plural, one {# variable} other {# variables}}",
@@ -147,6 +152,7 @@ fn kind_label(kind: ItemKind) -> SharedString {
         ItemKind::Collection => t("dataTransfer.kinds.collection", "Collections"),
         ItemKind::Host => t("dataTransfer.kinds.host", "Hosts"),
         ItemKind::Request => t("dataTransfer.kinds.request", "Requests"),
+        ItemKind::Command => t("dataTransfer.kinds.command", "Commands"),
         ItemKind::Variable => t("dataTransfer.kinds.variable", "Variables"),
         ItemKind::Key => t("dataTransfer.kinds.key", "SSH keys"),
     }

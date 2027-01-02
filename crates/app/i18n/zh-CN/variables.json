@@ -22,7 +22,7 @@
       "plain": "普通",
       "secret": "机密"
     },
-    "empty": "还没有变量。添加一个后，即可在主机和请求字段中以 {example} 的形式使用。",
+    "empty": "还没有变量。添加一个后，即可在主机和请求字段中以 {example} 的形式、在已保存的命令中以 {command} 的形式使用。",
     "rowError": "第 {row} 行，{field}：{message}",
     "fields": {
       "name": "名称",
@@ -44,7 +44,7 @@
   },
   "page": {
     "projectWins": "主机和请求字段以 {example} 的形式使用它们。项目变量优先于全局变量。",
-    "globalOverride": "主机和请求字段以 {example} 的形式使用它们。项目及其环境可以覆盖它们。",
+    "globalOverride": "主机和请求字段以 {example} 的形式使用它们，已保存的命令以 {command} 的形式使用。项目及其环境可以覆盖它们。",
     "globalTitle": "全局变量",
     "projectSection": "项目变量",
     "discard": {
@@ -62,9 +62,9 @@
     "newEnvironment": "新建环境",
     "active": "当前",
     "projectTitle": "项目变量",
-    "projectSubtitle": "{project} 的所有主机和请求都使用它们。环境可以覆盖它们。",
+    "projectSubtitle": "{project} 的所有主机、请求和已保存的命令都使用它们。在命令中请写成 {command}。环境可以覆盖它们。",
     "kindActive": "{kind} · 当前",
-    "envSubtitle": "{name} 为当前环境时，这里的值对所有主机和请求优先于项目变量和全局变量。",
+    "envSubtitle": "{name} 为当前环境时，这里的值对所有主机、请求和已保存的命令优先于项目变量和全局变量。",
     "envSection": "{name} 的变量",
     "makeActive": "设为当前",
     "menu": "{name} 的操作",

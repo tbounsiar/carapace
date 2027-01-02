@@ -1,8 +1,9 @@
 //! What a scope or a collection holds, as cards: one group per collection, at any depth and
-//! labelled with its path, holding the collection's own hosts and then its requests.
+//! labelled with its path, holding the collection's own hosts, then its requests and its
+//! commands.
 
 use carapace_core::config::model::{AuthMethod, Request};
-use carapace_core::config::{Host, Node};
+use carapace_core::config::{Host, Node, SavedCommand};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::tooltip::Tooltip;
@@ -17,7 +18,7 @@ use crate::connect;
 use crate::i18n::{t, tf};
 use crate::manage;
 use crate::model::{Address, AppModel};
-use crate::ui::{DotStatus, HostCard, RequestCard};
+use crate::ui::{CommandCard, DotStatus, HostCard, RequestCard};
 
 /// Cards share a row: each is at least this wide and grows to fill it, up to the max, so wide
 /// windows show more of an address than a fixed width would.
@@ -31,12 +32,13 @@ pub enum Show {
     All,
     Hosts,
     Requests,
+    Commands,
     /// Connected hosts only.
     Connected,
 }
 
 /// What the cards are filtered on: a kind, and a lowercase search matched against names,
-/// host addresses and request URLs.
+/// host addresses, request URLs, and the text and description of commands.
 #[derive(Debug, Clone, Default)]
 pub struct Filter {
     pub show: Show,
@@ -47,7 +49,7 @@ impl Filter {
     fn host(&self, host: &Host, cx: &App) -> bool {
         let shown = match self.show {
             Show::All | Show::Hosts => true,
-            Show::Requests => false,
+            Show::Requests | Show::Commands => false,
             Show::Connected => connect::connection_status(&host.id, cx).dot == DotStatus::Connected,
         };
         shown
@@ -62,15 +64,21 @@ impl Filter {
                 || request.name.to_lowercase().contains(&self.query)
                 || request.definition.url.to_lowercase().contains(&self.query))
     }
+
+    fn command(&self, command: &SavedCommand) -> bool {
+        matches!(self.show, Show::All | Show::Commands)
+            && crate::commands::matches(command, &self.query)
+    }
 }
 
-/// The hosts and requests directly under one collection (or the scope's top level).
+/// The hosts, requests and commands directly under one collection (or the scope's top level).
 struct Group {
     /// `None`: the scope's top level.
     collection_id: Option<String>,
     label: SharedString,
     hosts: Vec<Host>,
     requests: Vec<Request>,
+    commands: Vec<SavedCommand>,
 }
 
 /// Groups in tree order from `root` (`None`: the scope's top level), labelled `root_label`;
@@ -96,6 +104,12 @@ fn groups(
             .cloned()
             .collect();
         requests.sort_by_key(|r| r.name.to_lowercase());
+        let mut commands: Vec<SavedCommand> = children
+            .iter()
+            .filter_map(|n| n.as_command())
+            .cloned()
+            .collect();
+        commands.sort_by_key(|c| c.name.to_lowercase());
         out.push(Group {
             collection_id: parent.map(str::to_owned),
             label: label.clone(),
@@ -105,6 +119,7 @@ fn groups(
                 .cloned()
                 .collect(),
             requests,
+            commands,
         });
         for node in children {
             if let Node::Collection(c) = node {
@@ -122,7 +137,7 @@ fn groups(
     out
 }
 
-/// Every host, request and collection under `root` (`None`: the whole scope).
+/// Every host, request, command and collection under `root` (`None`: the whole scope).
 pub fn descendants<'a>(
     model: &'a AppModel,
     project: Option<&str>,
@@ -331,6 +346,19 @@ pub fn sections(
                     .filter(|r| filter.request(r))
                     .map(|r| {
                         RequestCard::new(r)
+                            .flex_1()
+                            .min_w(px(CARD_MIN_WIDTH))
+                            .max_w(px(CARD_MAX_WIDTH))
+                            .into_any_element()
+                    }),
+            )
+            .chain(
+                group
+                    .commands
+                    .iter()
+                    .filter(|c| filter.command(c))
+                    .map(|c| {
+                        CommandCard::new(c)
                             .flex_1()
                             .min_w(px(CARD_MIN_WIDTH))
                             .max_w(px(CARD_MAX_WIDTH))

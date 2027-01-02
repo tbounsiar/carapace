@@ -10,6 +10,7 @@
     "collection": "{count, plural, one {# colección} other {# colecciones}}",
     "host": "{count, plural, one {# host} other {# hosts}}",
     "request": "{count, plural, one {# solicitud} other {# solicitudes}}",
+    "command": "{count, plural, one {# comando} other {# comandos}}",
     "variable": "{count, plural, one {# variable} other {# variables}}",
     "key": "{count, plural, one {# clave SSH} other {# claves SSH}}",
     "globalVariable": "{count, plural, one {# variable global} other {# variables globales}}",
@@ -21,6 +22,7 @@
     "collection": "Colecciones",
     "host": "Hosts",
     "request": "Solicitudes",
+    "command": "Comandos",
     "variable": "Variables",
     "key": "Claves SSH"
   },
@@ -117,7 +119,7 @@
     "auth": "Autenticación: {from} → {to}",
     "kind": "Tipo: {from} → {to}",
     "sameId": "Mismo id",
-    "sameName": "Mismo nombre que {kind, select, project {un proyecto} collection {una colección} host {un host} request {una solicitud} variable {una variable} environment {un entorno} other {una clave SSH}} existente aquí",
+    "sameName": "Mismo nombre que {kind, select, project {un proyecto} collection {una colección} host {un host} request {una solicitud} command {un comando} variable {una variable} environment {un entorno} other {una clave SSH}} existente aquí",
     "keptSecret": "Se mantiene como secreta en este equipo",
     "becomesSecret": "Pasa a ser secreta, sin valor",
     "variableExists": "Omitida: aquí existe una variable con este nombre",
@@ -153,6 +155,7 @@
     "includeShared": "Incluir las variables globales y las claves SSH que usan sus hosts",
     "notIncluded": "No incluido",
     "notIncludedText": "Contraseñas y frases de contraseña (incluidas las guardadas), valores de variables secretas y archivos de clave. Las variables secretas se exportan por nombre: define sus valores después de importar. El archivo enumera tus hosts y nombres de usuario; compártelo solo con personas que puedan verlos.",
+    "commandsNote": "Los comandos se exportan tal como los escribiste. Comprueba que ninguno contenga una contraseña.",
     "error": "Archivo no guardado",
     "submit": "Exportar…"
   },

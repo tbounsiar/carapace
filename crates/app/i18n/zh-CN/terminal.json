@@ -23,6 +23,8 @@
     "paste": "粘贴",
     "selectAll": "全选",
     "find": "查找",
+    "insertCommand": "插入命令…",
+    "saveCommand": "另存为命令…",
     "clear": "清除回滚缓冲区",
     "noSelection": "未选择文本",
     "sessionEnded": "会话已结束",

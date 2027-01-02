@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Features
+
+- Saved commands: keep the shell commands you retype at Home or in a project, next to your hosts and requests, and insert or run them from a terminal with Ctrl+Shift+P (Cmd+Shift+P on macOS). A command uses the variables of the terminal's environment as `{{name}}`, and the exact text is shown before it is sent. A text with several lines asks before it runs. Secret variables are not allowed in a command. Once a command is saved, older versions of Carapace refuse `data.json`, and exported files that hold commands. See [Saved commands](docs/commands.md).
+
 ### Changes
 
 - Transfers: the distance to the server slows a single upload or download far less. A job sends more requests at once while that makes it faster, and fewer when they start to wait. Measured with one file on a fast link: at 20 ms of latency, from 6 to 90 MB/s down and from 9 to 90 MB/s up; at 100 ms, from 1 to 20 MB/s down and from 2 to 20 MB/s up. See [Transfers](docs/file-transfer.md#transfers).
@@ -18,6 +22,7 @@
 - Host keys and passwords: when a question opens while you type, the dialog ignores every key until you pause, Tab included. Before, a Tab meant for the shell could move the focus to **Accept and connect**.
 - External editor: the question about a file that may hold secrets opens on **Cancel**.
 - Dialogs: holding Enter no longer goes past the dialog it opened or closed. Before, the repeats could answer the question that came up, or run the line waiting in the terminal behind.
+- Sidebar: when it is too narrow for the words, the switch above the tree shows icons with the word as a tooltip. Before, the longest words were cut.
 
 ## 0.8.0 (2027-01-01)
 

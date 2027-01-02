@@ -21,6 +21,7 @@ pub struct Counts {
     pub collections: usize,
     pub hosts: usize,
     pub requests: usize,
+    pub commands: usize,
 }
 
 impl Counts {
@@ -31,6 +32,7 @@ impl Counts {
                 Node::Collection(_) => counts.collections += 1,
                 Node::Host(_) => counts.hosts += 1,
                 Node::Request(_) => counts.requests += 1,
+                Node::Command(_) => counts.commands += 1,
             }
         }
         counts
@@ -59,6 +61,13 @@ impl Counts {
                     "projectTree.counts.requests",
                     "{count, plural, one {# request} other {# requests}}",
                     self.requests,
+                )
+            }),
+            (self.commands > 0).then(|| {
+                count(
+                    "projectTree.counts.commands",
+                    "{count, plural, one {# command} other {# commands}}",
+                    self.commands,
                 )
             }),
         ]
@@ -307,17 +316,24 @@ pub fn delete_node(node_id: String, window: &mut Window, cx: &mut App) {
             let inside = descendants(all, &node_id);
             ids.extend(inside.iter().map(|n| n.id().to_owned()));
             requests = request_ids(&inside);
+            let counts = Counts::of(inside.iter().copied());
             let content = if inside.is_empty() {
                 tf(
                     "projectTree.actions.deleteCollection.empty",
                     "“{name}” is empty.",
                     &[("name", &name)],
                 )
+            } else if counts.hosts == 0 {
+                tf(
+                    "projectTree.actions.deleteCollection.noHosts",
+                    "“{name}” contains {content}. They will all be deleted. This cannot be undone.",
+                    &[("name", &name), ("content", &counts.text())],
+                )
             } else {
                 tf(
                     "projectTree.actions.deleteCollection.full",
                     "“{name}” contains {content}. They will all be deleted, with their saved passwords. Open connections to these hosts are closed. This cannot be undone. To keep the hosts, move them out first.",
-                    &[("name", &name), ("content", &Counts::of(inside).text())],
+                    &[("name", &name), ("content", &counts.text())],
                 )
             };
             (
@@ -339,7 +355,8 @@ pub fn delete_node(node_id: String, window: &mut Window, cx: &mut App) {
             .to_string(),
             t("projectTree.actions.deleteHost.failed", "Host not deleted"),
         ),
-        Node::Request(_) => return,
+        // They have their own questions.
+        Node::Request(_) | Node::Command(_) => return,
     };
     let is_host = matches!(node, Node::Host(_));
     content.push_str(&taken_along(&ids, cx));
@@ -388,15 +405,24 @@ mod tests {
 
     #[test]
     fn counts_leave_out_zero_parts_and_join_the_last_with_and() {
-        let c = |collections, hosts, requests| Counts {
+        let c = |collections, hosts, requests, commands| Counts {
             collections,
             hosts,
             requests,
+            commands,
         };
-        assert_eq!(c(0, 0, 0).text(), "");
-        assert_eq!(c(0, 1, 0).text(), "1 host");
-        assert_eq!(c(2, 1, 0).text(), "2 collections and 1 host");
-        assert_eq!(c(1, 12, 5).text(), "1 collection, 12 hosts and 5 requests");
+        assert_eq!(c(0, 0, 0, 0).text(), "");
+        assert_eq!(c(0, 1, 0, 0).text(), "1 host");
+        assert_eq!(c(2, 1, 0, 0).text(), "2 collections and 1 host");
+        assert_eq!(
+            c(1, 12, 5, 0).text(),
+            "1 collection, 12 hosts and 5 requests"
+        );
+        assert_eq!(c(0, 0, 0, 1).text(), "1 command");
+        assert_eq!(
+            c(1, 0, 2, 3).text(),
+            "1 collection, 2 requests and 3 commands"
+        );
     }
 
     #[gpui_kit::test]

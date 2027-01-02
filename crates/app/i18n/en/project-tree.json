@@ -4,6 +4,7 @@
     "collections": "{count, plural, one {# collection} other {# collections}}",
     "hosts": "{count, plural, one {# host} other {# hosts}}",
     "requests": "{count, plural, one {# request} other {# requests}}",
+    "commands": "{count, plural, one {# command} other {# commands}}",
     "list": "{head} and {last}"
   },
   "validation": {
@@ -101,7 +102,8 @@
       "contentToHome": "Everything in {name} ({content}) will use global variables only.",
       "hostsClosed": "The open connections of its hosts are closed and their saved passwords are forgotten."
     },
-    "requestFailed": "Request not moved"
+    "requestFailed": "Request not moved",
+    "commandFailed": "Command not moved"
   },
   "actions": {
     "newProject": "New project",
@@ -124,6 +126,7 @@
     "deleteCollection": {
       "label": "Delete collection?",
       "full": "“{name}” contains {content}. They will all be deleted, with their saved passwords. Open connections to these hosts are closed. This cannot be undone. To keep the hosts, move them out first.",
+      "noHosts": "“{name}” contains {content}. They will all be deleted. This cannot be undone.",
       "empty": "“{name}” is empty.",
       "failed": "Collection not deleted"
     },

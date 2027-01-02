@@ -23,6 +23,8 @@
     "paste": "Einfügen",
     "selectAll": "Alles auswählen",
     "find": "Suchen",
+    "insertCommand": "Befehl einfügen…",
+    "saveCommand": "Als Befehl speichern…",
     "clear": "Verlauf löschen",
     "noSelection": "Kein Text ausgewählt",
     "sessionEnded": "Sitzung beendet",

@@ -26,8 +26,9 @@
     "show": "Show",
     "all": "All",
     "connected": "Connected",
-    "searchAll": "Search hosts and requests",
-    "searchRequests": "Search requests"
+    "searchAll": "Search hosts, requests and commands",
+    "searchRequests": "Search requests",
+    "searchCommands": "Search commands"
   },
   "emptyHint": "Add a host to connect to it over SSH, or a request to call an HTTP API.",
   "emptyHostsHint": "Add a host to connect to it over SSH.",
@@ -35,7 +36,7 @@
   "collection": {
     "notFound": "Collection not found",
     "empty": "This collection is empty",
-    "emptyHint": "Add a host, a request or a collection to it.",
+    "emptyHint": "Add a host, a request, a command or a collection to it.",
     "onlyCollections": "Only collections here",
     "actions": "Collection actions"
   },
