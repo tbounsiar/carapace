@@ -1,6 +1,6 @@
 [package]
 name = "carapace-core"
-version = "0.8.0"
+version = "0.9.0"
 description = "Carapace backend: SSH, SFTP, transfers, keys, secrets, config, HTTP"
 license = "MIT"
 repository = "https://github.com/tbounsiar/carapace"
