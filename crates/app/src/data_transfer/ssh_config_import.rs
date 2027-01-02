@@ -38,7 +38,7 @@ use crate::backend::BackendExt;
 use crate::i18n::{error_text, t, tf};
 use crate::manage::{call, location};
 use crate::model::AppModel;
-use crate::ui::notify;
+use crate::ui::{OnEnter as _, notify};
 use choice::Choice;
 use list::HostList;
 
@@ -746,7 +746,7 @@ fn open_with(
             .footer(footer(&shown, cx))
             // Kit would close the dialog on Enter. It goes on to the focused button or checkbox
             // instead, and does nothing elsewhere.
-            .on_ok(|_, _, cx| {
+            .on_enter(|_, cx| {
                 cx.propagate();
                 false
             })

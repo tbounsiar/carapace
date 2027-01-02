@@ -21,7 +21,6 @@ use carapace_core::key_edit::{self, FoundKey, KeyView};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::dialog::DialogButtonProps;
 use gpui_kit::component::form::{field, v_form};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
@@ -47,7 +46,7 @@ use crate::backend::BackendExt;
 use crate::i18n::{error_text, t, tf};
 use crate::manage::form_dialog::{self, Closer};
 use crate::manage::notify_error;
-use crate::ui::{EmptyState, notify};
+use crate::ui::{Answers as _, EmptyState, notify};
 
 fn stopped() -> CommandError {
     CommandError::new("unknown", "the operation stopped before it finished")
@@ -330,25 +329,30 @@ pub fn delete(key: &KeyView, window: &mut Window, cx: &mut App) {
                 "The key is removed from the list and any saved passphrase is forgotten.",
             ))
             .child(div().mt_2().child(body))
-            .show_cancel(true)
-            .cancel_text(t("common.cancel", "Cancel"))
-            .ok_text(t("common.delete", "Delete"))
-            .ok_variant(ButtonVariant::Danger)
-            .button_props(DialogButtonProps::default().on_ok(move |_, _, cx| {
-                let files = generated && chosen.get();
-                let b = cx.backend();
-                let (store, secrets, id) = (b.store.clone(), b.secrets.clone(), id.clone());
-                call(
-                    async move { key_edit::delete(&store, &secrets, &id, files) },
-                    |result, cx| {
-                        if let Err(e) = result {
-                            notify_error(t("keys.actions.notDeleted", "Key not deleted"), &e, cx);
-                        }
-                    },
-                    cx,
-                );
-                true
-            }))
+            .answers(
+                t("common.cancel", "Cancel"),
+                t("common.delete", "Delete"),
+                ButtonVariant::Danger,
+                move |_, cx| {
+                    let files = generated && chosen.get();
+                    let b = cx.backend();
+                    let (store, secrets, id) = (b.store.clone(), b.secrets.clone(), id.clone());
+                    call(
+                        async move { key_edit::delete(&store, &secrets, &id, files) },
+                        |result, cx| {
+                            if let Err(e) = result {
+                                notify_error(
+                                    t("keys.actions.notDeleted", "Key not deleted"),
+                                    &e,
+                                    cx,
+                                );
+                            }
+                        },
+                        cx,
+                    );
+                    true
+                },
+            )
     });
 }
 

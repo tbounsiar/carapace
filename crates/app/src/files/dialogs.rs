@@ -17,6 +17,7 @@ use gpui_kit::{
 use super::path::{Side, validate_name};
 use super::source::Op;
 use crate::i18n::{error_text, t, tf};
+use crate::ui::{Answers as _, DialogButtons, OnEnter as _};
 
 type Save = Rc<dyn Fn(String, &mut Window, &mut App) -> Op<()>>;
 
@@ -142,16 +143,13 @@ pub fn ask_name(
             .title(title.clone())
             .w(px(420.))
             // Enter confirms the dialog too: by default that closes it before the save answers.
-            .on_ok(move |_, window, cx| {
+            .on_enter(move |window, cx| {
                 confirm.update(cx, |f, cx| f.submit(window, cx));
                 false
             })
             .child(dialog_form.clone())
             .footer(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap_2()
+                DialogButtons::new()
                     .child(
                         Button::new("name-cancel")
                             .label(t("common.cancel", "Cancel"))
@@ -255,22 +253,124 @@ pub fn confirm_delete(
     window.open_alert_dialog(cx, move |alert, _, _| {
         let confirmed = confirmed.clone();
         alert
-            .confirm()
             .title(title.clone())
             .description(description.clone())
-            .ok_text(t("common.delete", "Delete"))
-            .ok_variant(ButtonVariant::Danger)
-            .cancel_text(t("common.cancel", "Cancel"))
-            .on_ok(move |_, window, cx| {
-                confirmed(window, cx);
-                true
-            })
+            .answers(
+                t("common.cancel", "Cancel"),
+                t("common.delete", "Delete"),
+                ButtonVariant::Danger,
+                move |window, cx| {
+                    confirmed(window, cx);
+                    true
+                },
+            )
     });
 }
 
 #[cfg(test)]
 mod tests {
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{AnyWindowHandle, TestAppContext};
+
     use super::*;
+    use crate::ui::dialog_buttons::testing::*;
+
+    fn entry(name: &str) -> FileEntry {
+        FileEntry {
+            name: name.into(),
+            path: format!("/srv/{name}"),
+            kind: EntryKind::File,
+            size: Some(1),
+            modified: None,
+            permissions: None,
+            hidden: false,
+        }
+    }
+
+    /// A window with the delete question of a file, and the number of times it was confirmed.
+    fn asked(cx: &mut TestAppContext) -> (AnyWindowHandle, Rc<Cell<usize>>) {
+        let window = window(cx);
+        let deleted = Rc::new(Cell::new(0));
+        let count = deleted.clone();
+        act(window, cx, |w, cx| {
+            confirm_delete(
+                &[entry("a.txt")],
+                move |_, _| count.set(count.get() + 1),
+                w,
+                cx,
+            )
+        });
+        (window, deleted)
+    }
+
+    #[gpui_kit::test]
+    fn enter_on_the_cancel_of_a_delete_question_deletes_nothing(cx: &mut TestAppContext) {
+        let (window, deleted) = asked(cx);
+        tab_to("cancel", window, cx);
+        act(window, cx, |w, cx| w.press("enter", cx));
+        assert!(!is_open(window, cx));
+        assert_eq!(deleted.get(), 0);
+    }
+
+    #[gpui_kit::test]
+    fn enter_typed_as_a_delete_question_opens_deletes_nothing(cx: &mut TestAppContext) {
+        let (window, deleted) = asked(cx);
+        assert!(focused("cancel", window, cx));
+        act(window, cx, |w, cx| w.press("enter", cx));
+        assert!(!is_open(window, cx));
+        assert_eq!(deleted.get(), 0);
+    }
+
+    #[gpui_kit::test]
+    fn the_delete_button_deletes(cx: &mut TestAppContext) {
+        for how in ["enter", "space", "click"] {
+            let (window, deleted) = asked(cx);
+            if how == "click" {
+                act(window, cx, |w, cx| w.click("ok", cx));
+            } else {
+                tab_to("ok", window, cx);
+                act(window, cx, |w, cx| w.press(how, cx));
+            }
+            assert!(!is_open(window, cx), "{how}");
+            assert_eq!(deleted.get(), 1, "{how}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn enter_on_the_cancel_of_the_name_dialog_saves_nothing(cx: &mut TestAppContext) {
+        for (button, expected) in [
+            (Some("name-cancel"), 0),
+            (Some("close"), 0),
+            (None, 1),
+            (Some("name-save"), 1),
+        ] {
+            let window = window(cx);
+            let saved = Rc::new(Cell::new(0));
+            let count = saved.clone();
+            act(window, cx, |w, cx| {
+                let save = move |_: String, _: &mut Window, _: &mut App| -> Op<()> {
+                    count.set(count.get() + 1);
+                    Box::pin(async { Ok(()) })
+                };
+                ask_name(
+                    "New".into(),
+                    Side::Remote,
+                    "a",
+                    "Create".into(),
+                    save,
+                    w,
+                    cx,
+                )
+            });
+            act(window, cx, |w, cx| w.input("b", cx));
+            if let Some(button) = button {
+                tab_to(button, window, cx);
+            }
+            act(window, cx, |w, cx| w.press("enter", cx));
+            assert!(!is_open(window, cx), "{button:?}");
+            assert_eq!(saved.get(), expected, "{button:?}");
+        }
+    }
 
     #[test]
     fn long_name_lists_are_cut() {

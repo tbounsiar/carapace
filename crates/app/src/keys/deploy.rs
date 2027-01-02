@@ -23,7 +23,7 @@ use crate::i18n::{t, tf};
 use crate::manage::form_dialog::{self, Closer};
 use crate::manage::notify_error;
 use crate::model::AppModel;
-use crate::ui::{notice, notify};
+use crate::ui::{choice, notice, notify};
 
 #[derive(Clone)]
 pub struct HostItem {
@@ -176,16 +176,18 @@ impl Render for DeployForm {
                         &[("path", &self.key.key.path)],
                     ))
                     .child(
-                        Checkbox::new("deploy-use")
-                            .self_start()
-                            .label(t("keys.deploy.useKey", "Use this key for the host"))
-                            .checked(self.use_key)
-                            .on_click(move |checked, _, cx| {
-                                let _ = this.update(cx, |f, cx| {
-                                    f.use_key = *checked;
-                                    cx.notify();
-                                });
-                            }),
+                        choice(
+                            Checkbox::new("deploy-use")
+                                .self_start()
+                                .label(t("keys.deploy.useKey", "Use this key for the host"))
+                                .checked(self.use_key)
+                                .on_click(move |checked, _, cx| {
+                                    let _ = this.update(cx, |f, cx| {
+                                        f.use_key = *checked;
+                                        cx.notify();
+                                    });
+                                }),
+                        ),
                     ),
             )
     }

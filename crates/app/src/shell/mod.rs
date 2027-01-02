@@ -41,6 +41,8 @@ actions!(
 pub fn init(cx: &mut App) {
     workspace::init(cx);
     crate::ui::notice::init(cx);
+    crate::ui::dialog_buttons::init(cx);
+    crate::ui::held_enter::init(cx);
     crate::data_transfer::init(cx);
     cx.bind_keys([
         KeyBinding::new("ctrl-tab", NextTab, None),

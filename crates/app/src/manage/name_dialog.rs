@@ -197,3 +197,67 @@ pub fn submit_on_enter(
     })
     .detach();
 }
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{AnyWindowHandle, TestAppContext};
+
+    use super::*;
+    use crate::ui::dialog_buttons::testing::*;
+
+    fn asked(cx: &mut TestAppContext) -> (AnyWindowHandle, Rc<Cell<usize>>) {
+        let window = window(cx);
+        let saved = Rc::new(Cell::new(0));
+        let count = saved.clone();
+        act(window, cx, |w, cx| {
+            let spec = Spec {
+                title: "Rename".into(),
+                submit: "Save".into(),
+                initial: "demo".into(),
+                placeholder: None,
+                noun: "project",
+            };
+            let save = move |_: String, _: &mut App, done: Done| {
+                count.set(count.get() + 1);
+                drop(done);
+            };
+            super::open(spec, save, w, cx)
+        });
+        (window, saved)
+    }
+
+    #[gpui_kit::test]
+    fn enter_on_the_cancel_of_a_form_saves_nothing(cx: &mut TestAppContext) {
+        let (window, saved) = asked(cx);
+        tab_to("dialog-cancel", window, cx);
+        act(window, cx, |w, cx| w.press("enter", cx));
+        assert_eq!(saved.get(), 0);
+        assert!(!is_open(window, cx));
+    }
+
+    #[gpui_kit::test]
+    fn enter_on_the_close_button_of_a_form_saves_nothing(cx: &mut TestAppContext) {
+        let (window, saved) = asked(cx);
+        tab_to("close", window, cx);
+        act(window, cx, |w, cx| w.press("enter", cx));
+        assert_eq!(saved.get(), 0);
+        assert!(!is_open(window, cx));
+    }
+
+    #[gpui_kit::test]
+    fn enter_in_the_field_or_on_save_saves_once(cx: &mut TestAppContext) {
+        let (window, saved) = asked(cx);
+        act(window, cx, |w, cx| w.press("enter", cx));
+        assert_eq!(saved.get(), 1);
+
+        for key in ["enter", "space"] {
+            let (window, saved) = asked(cx);
+            tab_to("dialog-submit", window, cx);
+            act(window, cx, |w, cx| w.press(key, cx));
+            assert_eq!(saved.get(), 1, "{key}");
+        }
+    }
+}

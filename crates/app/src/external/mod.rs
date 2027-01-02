@@ -31,7 +31,7 @@ pub use page::EditedFilesPage;
 use crate::backend::BackendExt;
 use crate::i18n::{error_text, t, tf};
 use crate::shell::workspace::{Route, Workspace};
-use crate::ui::notice;
+use crate::ui::{Answers as _, notice};
 
 /// The external editor setting as last read or saved.
 struct EditorSetting(ExternalEditor);
@@ -472,20 +472,21 @@ pub fn confirm(
     window.open_alert_dialog(cx, move |alert, _, _| {
         let (ok, cancel, closed) = (answer.clone(), answer.clone(), answer.clone());
         alert
-            .confirm()
             .title(title.clone())
             .description(content.clone())
-            .ok_text(yes.clone())
-            .ok_variant(if danger {
-                ButtonVariant::Danger
-            } else {
-                ButtonVariant::Primary
-            })
-            .cancel_text(t("common.cancel", "Cancel"))
-            .on_ok(move |_, _, _| {
-                settle(&ok, true);
-                true
-            })
+            .answers(
+                t("common.cancel", "Cancel"),
+                yes.clone(),
+                if danger {
+                    ButtonVariant::Danger
+                } else {
+                    ButtonVariant::Primary
+                },
+                move |_, _| {
+                    settle(&ok, true);
+                    true
+                },
+            )
             .on_cancel(move |_, _, _| {
                 settle(&cancel, false);
                 true

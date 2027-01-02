@@ -1,8 +1,9 @@
 //! The prompts of a connect: unknown host key, changed host key, password or passphrase, and
 //! the questions of the server (keyboard-interactive).
 //! Each opens a modal dialog and answers once through a channel. Closing a dialog any other
-//! way than its explicit action (Escape, Enter, the close button, the backdrop, the window
-//! going away) is the safe answer: reject, keep the stored key, no secret.
+//! way than its explicit action (Escape, the close button, the backdrop, the window going away)
+//! is the safe answer: reject, keep the stored key, no secret. So is Enter, unless the focus is
+//! on the button of that action.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -17,20 +18,22 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::clipboard::Clipboard;
 use gpui_kit::component::description_list::DescriptionList;
-use gpui_kit::component::dialog::{DialogFooter, DialogId};
+use gpui_kit::component::dialog::DialogId;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, WindowExt as _, h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, AsyncApp, Div, Entity, Focusable as _,
-    FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window, div,
+    AnyElement, AnyWindowHandle, App, AppContext as _, AsyncApp, ClickEvent, Div, Entity,
+    Focusable as _, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _,
+    Window, div,
 };
 use secrecy::SecretString;
 
 use super::prompts::{HopContext, SecretKind, SecretPrompt, interactive_refusal};
 use super::questions::prompt_shown;
 use crate::i18n::{t, tf};
+use crate::ui::{DialogButtons, OnEnter as _, choice};
 
 /// An open prompt: the answer once given. Its dialog closes when `close` is dropped.
 pub struct Pending<T> {
@@ -95,7 +98,7 @@ fn dismiss<T: Default + 'static>(
     Button::new(id)
         .label(label)
         .on_click(move |event, window, cx| {
-            if event.is_keyboard() && settling.ignores_key(cx) {
+            if settling.ignores_click(event, cx) {
                 return;
             }
             settle(&answer, T::default());
@@ -231,7 +234,7 @@ fn ask_host_key_to(
         }
         let (enter, escape) = (settling.clone(), settling.clone());
         let host = format!("{}:{}", question.hostname, question.port);
-        let accept = answer.clone();
+        let (accept, early) = (answer.clone(), settling.clone());
         let ok = answer.clone();
         let cancel = answer.clone();
         let closed = answer.clone();
@@ -266,7 +269,7 @@ fn ask_host_key_to(
                     ),
             )
             .footer(
-                DialogFooter::new()
+                DialogButtons::new()
                     .child(
                         dismiss(
                             "host-key-reject",
@@ -280,14 +283,17 @@ fn ask_host_key_to(
                         Button::new("host-key-accept")
                             .primary()
                             .label(accept_label.clone())
-                            .on_click(move |_, window, cx| {
+                            .on_click(move |event, window, cx| {
+                                if early.ignores_click(event, cx) {
+                                    return;
+                                }
                                 settle(&accept, true);
                                 window.close_dialog(cx);
                             }),
                     ),
             )
-            // Enter confirms the dialog's default action, which here is the safe one.
-            .on_ok(move |_, _, cx| {
+            // The default action is the safe one.
+            .on_enter(move |_, cx| {
                 if enter.ignores_key(cx) {
                     return false;
                 }
@@ -331,7 +337,7 @@ pub fn confirm_replace(
         }
         let (enter, escape) = (settling.clone(), settling.clone());
         let host = format!("{}:{}", changed.hostname, changed.port);
-        let replace = answer.clone();
+        let (replace, early) = (answer.clone(), settling.clone());
         let ok = answer.clone();
         let cancel = answer.clone();
         let closed = answer.clone();
@@ -375,7 +381,7 @@ pub fn confirm_replace(
                     ),
             )
             .footer(
-                DialogFooter::new()
+                DialogButtons::new()
                     .child(
                         dismiss("host-key-close", t("common.close", "Close"), &answer, &settling)
                             .track_focus(&close),
@@ -384,13 +390,16 @@ pub fn confirm_replace(
                         Button::new("host-key-replace")
                             .danger()
                             .label(t("hostKeyDialog.changed.replace", "Replace stored key"))
-                            .on_click(move |_, window, cx| {
+                            .on_click(move |event, window, cx| {
+                                if early.ignores_click(event, cx) {
+                                    return;
+                                }
                                 settle(&replace, true);
                                 window.close_dialog(cx);
                             }),
                     ),
             )
-            .on_ok(move |_, _, cx| {
+            .on_enter(move |_, cx| {
                 if enter.ignores_key(cx) {
                     return false;
                 }
@@ -445,7 +454,7 @@ pub fn confirm_disconnect(
                 &[("count", &count), ("names", &names)],
             )))
             .footer(
-                DialogFooter::new()
+                DialogButtons::new()
                     .child(
                         dismiss(
                             "jump-disconnect-cancel",
@@ -465,8 +474,8 @@ pub fn confirm_disconnect(
                             }),
                     ),
             )
-            // Enter is the safe answer.
-            .on_ok(move |_, _, _| {
+            // The default action is the safe answer.
+            .on_enter(move |_, _| {
                 settle(&ok, false);
                 true
             })
@@ -621,7 +630,6 @@ pub fn ask_interactive(
         .iter()
         .map(|input| settling.keeps_empty(input, window, cx))
         .collect();
-    let (cancel_focus, submit_focus) = (cx.focus_handle(), cx.focus_handle());
     let dialog = window.open_dialog(cx, move |dialog, window, cx| {
         let _ = (&mark, &early);
         if first.replace(false)
@@ -634,9 +642,7 @@ pub fn ask_interactive(
         let fields = inputs.clone();
         let cancel = answer.clone();
         let closed = answer.clone();
-        let given_up = answer.clone();
-        let (enter, escape) = (settling.clone(), settling.clone());
-        let (cancel_focused, submit_focused) = (cancel_focus.clone(), submit_focus.clone());
+        let (enter, escape, early) = (settling.clone(), settling.clone(), settling.clone());
         let muted = cx.theme().muted_foreground;
         let more = question.reason == Some(InteractiveReason::MoreNeeded);
         dialog
@@ -706,36 +712,30 @@ pub fn ask_interactive(
                     ))),
             )
             .footer(
-                DialogFooter::new()
-                    .child(
-                        dismiss(
-                            "interactive-cancel",
-                            t("common.cancel", "Cancel"),
-                            &answer,
-                            &settling,
-                        )
-                        .track_focus(&cancel_focus),
-                    )
+                DialogButtons::new()
+                    .child(dismiss(
+                        "interactive-cancel",
+                        t("common.cancel", "Cancel"),
+                        &answer,
+                        &settling,
+                    ))
                     .child(
                         Button::new("interactive-submit")
                             .primary()
-                            .track_focus(&submit_focus)
                             .label(t("credentialDialog.interactive.continue", "Continue"))
-                            .on_click(move |_, window, cx| {
+                            .on_click(move |event, window, cx| {
+                                if early.ignores_click(event, cx) {
+                                    return;
+                                }
                                 click(window, cx);
                                 window.close_dialog(cx);
                             }),
                     ),
             )
-            // Enter goes to the next field, and submits from the last one. The dialog gets it
-            // instead of the focused button.
-            .on_ok(move |_, window, cx| {
+            // Enter goes to the next field, and submits from the last one.
+            .on_enter(move |window, cx| {
                 if enter.ignores_key(cx) {
                     return false;
-                }
-                if cancel_focused.is_focused(window) {
-                    settle(&given_up, None);
-                    return true;
                 }
                 let at = fields
                     .iter()
@@ -744,7 +744,7 @@ pub fn ask_interactive(
                     next.update(cx, |input, cx| input.focus(window, cx));
                     return false;
                 }
-                if at.is_none() && !submit_focused.is_focused(window) {
+                if at.is_none() {
                     return false;
                 }
                 ok(window, cx);
@@ -773,7 +773,14 @@ fn server_text(text: &str) -> Div {
 /// The first moments of a dialog nobody asked for: keys meant for what had the focus before are
 /// ignored, until they pause.
 #[derive(Clone)]
-struct Settling(Rc<Cell<Option<Instant>>>);
+struct Settling(Rc<SettlingState>);
+
+#[derive(Default)]
+struct SettlingState {
+    /// When the last of these keys came.
+    last: Cell<Option<Instant>>,
+    _keys: Cell<Option<Subscription>>,
+}
 
 impl Settling {
     const TIME: Duration = Duration::from_millis(500);
@@ -782,7 +789,7 @@ impl Settling {
         Self(Rc::default())
     }
 
-    /// Clears what is typed in `input` meanwhile.
+    /// Clears what gets in `input` meanwhile without a key: a paste, or the text of an IME.
     fn keeps_empty(
         &self,
         input: &Entity<InputState>,
@@ -800,17 +807,35 @@ impl Settling {
         })
     }
 
-    fn new(unexpected: bool, cx: &App) -> Self {
-        let now = cx.background_executor().now();
-        Self(Rc::new(Cell::new(unexpected.then_some(now))))
+    fn new(unexpected: bool, cx: &mut App) -> Self {
+        let settling = Self::done();
+        if unexpected {
+            let now = cx.background_executor().now();
+            settling.0.last.set(Some(now));
+            // Nothing of the dialog gets them, a Tab would move the focus off the safe button.
+            let state = Rc::downgrade(&settling.0);
+            let keys = cx.intercept_keystrokes(move |event, _, cx| {
+                let early = (state.upgrade()).is_some_and(|state| Self(state).ignores_key(cx));
+                if early && !event.keystroke.is_modifier_key() {
+                    cx.stop_propagation();
+                }
+            });
+            settling.0._keys.set(Some(keys));
+        }
+        settling
     }
 
     /// Whether a key pressed now is still one of them.
     fn ignores_key(&self, cx: &App) -> bool {
         let now = cx.background_executor().now();
-        let early = (self.0.get()).is_some_and(|last| now.duration_since(last) < Self::TIME);
-        self.0.set(early.then_some(now));
+        let early = (self.0.last.get()).is_some_and(|last| now.duration_since(last) < Self::TIME);
+        self.0.last.set(early.then_some(now));
         early
+    }
+
+    /// Whether a button was pressed by one of them, and not with the mouse.
+    fn ignores_click(&self, event: &ClickEvent, cx: &App) -> bool {
+        event.is_keyboard() && self.ignores_key(cx)
     }
 }
 
@@ -826,18 +851,10 @@ pub(super) fn show_wait(
 ) -> Pending<()> {
     let (answer, rx) = answer_channel();
     let settling = Settling::new(true, cx);
-    let cancel_focus = cx.focus_handle();
     let dialog = window.open_dialog(cx, move |dialog, _, cx| {
         let _ = &mark;
-        let (enter, escape, closed, click) = (
-            answer.clone(),
-            answer.clone(),
-            answer.clone(),
-            answer.clone(),
-        );
-        let (settling, on_click, on_escape) =
-            (settling.clone(), settling.clone(), settling.clone());
-        let focused = cancel_focus.clone();
+        let (escape, closed) = (answer.clone(), answer.clone());
+        let on_escape = settling.clone();
         dialog
             .title(t(
                 "credentialDialog.interactive.waiting",
@@ -862,26 +879,14 @@ pub(super) fn show_wait(
                     ),
             )
             .footer(
-                DialogFooter::new().child(
-                    Button::new("wait-cancel")
-                        .label(t("common.cancel", "Cancel"))
-                        .track_focus(&cancel_focus)
-                        .on_click(move |event, window, cx| {
-                            if event.is_keyboard() && on_click.ignores_key(cx) {
-                                return;
-                            }
-                            settle(&click, ());
-                            window.close_dialog(cx);
-                        }),
-                ),
+                DialogButtons::new().child(dismiss(
+                    "wait-cancel",
+                    t("common.cancel", "Cancel"),
+                    &answer,
+                    &settling,
+                )),
             )
-            .on_ok(move |_, window, cx| {
-                if settling.ignores_key(cx) || !focused.is_focused(window) {
-                    return false;
-                }
-                settle(&enter, ());
-                true
-            })
+            .on_enter(|_, _| false)
             .on_cancel(move |_, _, cx| {
                 if on_escape.ignores_key(cx) {
                     return false;
@@ -999,7 +1004,6 @@ fn secret_dialog(
     let remember = Rc::new(Cell::new(false));
     let first = Cell::new(true);
     let mark = prompt_shown(cx);
-    let cancel_focus = cx.focus_handle();
     // `true` when the dialog should close.
     let submit = {
         let input = input.clone();
@@ -1040,9 +1044,8 @@ fn secret_dialog(
         let cancel = sink.clone();
         let closed = sink.clone();
         let dismiss = sink.clone();
-        let given_up = sink.clone();
-        let cancel_focused = cancel_focus.clone();
-        let (enter, escape) = (state.settling.clone(), state.settling.clone());
+        let [enter, escape, early_cancel, early_submit] =
+            std::array::from_fn(|_| state.settling.clone());
         let toggle = remember.clone();
         let field = prompt.field();
         let shown = SecretPrompt {
@@ -1096,27 +1099,31 @@ fn secret_dialog(
                             ))
                             .into_any_element()
                     } else {
-                        Checkbox::new("credential-remember")
-                            .self_start()
-                            .label(t(
-                                "credentialDialog.remember",
-                                "Remember in the system keychain",
-                            ))
-                            .checked(remember.get())
-                            .on_click(move |checked, window, _| {
-                                toggle.set(*checked);
-                                window.refresh();
-                            })
-                            .into_any_element()
+                        choice(
+                            Checkbox::new("credential-remember")
+                                .self_start()
+                                .label(t(
+                                    "credentialDialog.remember",
+                                    "Remember in the system keychain",
+                                ))
+                                .checked(remember.get())
+                                .on_click(move |checked, window, _| {
+                                    toggle.set(*checked);
+                                    window.refresh();
+                                }),
+                        )
+                        .into_any_element()
                     }),
             )
             .footer(
-                DialogFooter::new()
+                DialogButtons::new()
                     .child(
                         Button::new("credential-cancel")
                             .label(t("common.cancel", "Cancel"))
-                            .track_focus(&cancel_focus)
-                            .on_click(move |_, window, cx| {
+                            .on_click(move |event, window, cx| {
+                                if early_cancel.ignores_click(event, cx) {
+                                    return;
+                                }
                                 dismiss(None);
                                 window.close_dialog(cx);
                             }),
@@ -1130,21 +1137,19 @@ fn secret_dialog(
                             } else {
                                 t("credentialDialog.connect", "Connect")
                             })
-                            .on_click(move |_, window, cx| {
+                            .on_click(move |event, window, cx| {
+                                if early_submit.ignores_click(event, cx) {
+                                    return;
+                                }
                                 if click(window, cx) {
                                     window.close_dialog(cx);
                                 }
                             }),
                     ),
             )
-            // The dialog gets Enter instead of the focused button.
-            .on_ok(move |_, window, cx| {
+            .on_enter(move |window, cx| {
                 if enter.ignores_key(cx) {
                     return false;
-                }
-                if cancel_focused.is_focused(window) {
-                    given_up(None);
-                    return true;
                 }
                 ok(window, cx)
             })

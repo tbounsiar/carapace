@@ -9,7 +9,6 @@ use carapace_core::error::CommandError;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::ButtonVariant;
-use gpui_kit::component::dialog::DialogButtonProps;
 use gpui_kit::component::form::{field, v_form};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::radio::{Radio, RadioGroup};
@@ -24,6 +23,7 @@ use super::{apply, call, notify_error, validate};
 use crate::backend::BackendExt;
 use crate::i18n::{error_text, t, tf};
 use crate::model::AppModel;
+use crate::ui::{Answers as _, choice};
 
 pub const KINDS: [EnvironmentKind; 4] = [
     EnvironmentKind::Production,
@@ -86,19 +86,21 @@ impl Render for EnvironmentForm {
         if let Some(error) = &self.error {
             name = name.error(error.clone());
         }
-        let mut kind = field().label(t("environments.dialog.kind", "Kind")).child(
-            RadioGroup::vertical("environment-kind")
-                .children(KINDS.iter().map(|k| {
-                    Radio::new(SharedString::from(format!("kind-{k:?}"))).label(kind_label(*k))
-                }))
-                .selected_index(selected)
-                .on_change(move |ix, _, cx| {
-                    let _ = this.update(cx, |f, cx| {
-                        f.kind = KINDS[*ix];
-                        cx.notify();
-                    });
-                }),
-        );
+        let mut kind = field()
+            .label(t("environments.dialog.kind", "Kind"))
+            .child(choice(
+                RadioGroup::vertical("environment-kind")
+                    .children(KINDS.iter().map(|k| {
+                        Radio::new(SharedString::from(format!("kind-{k:?}"))).label(kind_label(*k))
+                    }))
+                    .selected_index(selected)
+                    .on_change(move |ix, _, cx| {
+                        let _ = this.update(cx, |f, cx| {
+                            f.kind = KINDS[*ix];
+                            cx.notify();
+                        });
+                    }),
+            ));
         if self.kind == EnvironmentKind::Production {
             kind = kind.child(div().text_xs().text_color(muted).child(t(
                 "environments.dialog.productionNote",
@@ -351,36 +353,37 @@ pub fn delete_environment(
         alert
             .title(t("environments.delete.label", "Delete environment?"))
             .description(content.clone())
-            .show_cancel(true)
-            .cancel_text(t("common.cancel", "Cancel"))
-            .ok_text(t("common.delete", "Delete"))
-            .ok_variant(ButtonVariant::Danger)
-            .button_props(DialogButtonProps::default().on_ok(move |_, _, cx| {
-                let backend = cx.backend();
-                let (store, secrets, ssh, edits) = (
-                    backend.store.clone(),
-                    backend.secrets.clone(),
-                    backend.ssh.clone(),
-                    backend.edits.clone(),
-                );
-                let (project, env) = (ids.0.clone(), ids.1.clone());
-                apply(
-                    t("environments.delete.failed", "Environment not deleted"),
-                    async move {
-                        edit::delete_environment(
-                            &store,
-                            &secrets,
-                            &ssh,
-                            Some(&edits),
-                            &project,
-                            &env,
-                        )
-                        .await
-                    },
-                    cx,
-                );
-                true
-            }))
+            .answers(
+                t("common.cancel", "Cancel"),
+                t("common.delete", "Delete"),
+                ButtonVariant::Danger,
+                move |_, cx| {
+                    let backend = cx.backend();
+                    let (store, secrets, ssh, edits) = (
+                        backend.store.clone(),
+                        backend.secrets.clone(),
+                        backend.ssh.clone(),
+                        backend.edits.clone(),
+                    );
+                    let (project, env) = (ids.0.clone(), ids.1.clone());
+                    apply(
+                        t("environments.delete.failed", "Environment not deleted"),
+                        async move {
+                            edit::delete_environment(
+                                &store,
+                                &secrets,
+                                &ssh,
+                                Some(&edits),
+                                &project,
+                                &env,
+                            )
+                            .await
+                        },
+                        cx,
+                    );
+                    true
+                },
+            )
     });
 }
 

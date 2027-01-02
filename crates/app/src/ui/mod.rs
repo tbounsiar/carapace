@@ -2,9 +2,11 @@
 //! `Styled`, so callers adjust layout and spacing (`.w_full()`, `.p_2()`) without new variants.
 
 mod connection_bar;
+pub mod dialog_buttons;
 mod empty_state;
 mod file_header;
 mod file_row;
+pub mod held_enter;
 mod host_card;
 mod kv_table;
 mod method_badge;
@@ -15,6 +17,7 @@ mod status_dot;
 mod transfer_row;
 
 pub use connection_bar::ConnectionBar;
+pub use dialog_buttons::{Answers, DialogButtons, OnEnter, choice};
 pub use empty_state::EmptyState;
 pub use file_header::FileHeader;
 pub use file_row::{FileColumns, FileRow};

@@ -15,7 +15,6 @@ use carapace_core::http::format as pretty;
 use carapace_core::http::history::{Detail, HistoryError, Row, StoredBody};
 use chrono::{Local, TimeZone as _};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::input::EditorState;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{ActiveTheme as _, WindowExt as _};
@@ -28,7 +27,7 @@ use gpui_kit::{
 use super::view::{RequestView, ResponseTab};
 use crate::backend::BackendExt as _;
 use crate::i18n::{t, tf};
-use crate::ui::notice;
+use crate::ui::{DialogButtons, OnEnter as _, notice};
 pub use settings::settings_group;
 
 actions!(
@@ -645,7 +644,7 @@ pub(super) fn confirm(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let (keep, go) = (cx.focus_handle(), cx.focus_handle());
+    let keep = cx.focus_handle();
     let first = Cell::new(true);
     // After the dialog closes, so the focus ends where `act` puts it.
     let act = Rc::new(act);
@@ -657,7 +656,7 @@ pub(super) fn confirm(
         if first.replace(false) {
             keep.focus(window, cx);
         }
-        let (clicked, entered, on_yes) = (act.clone(), act.clone(), go.clone());
+        let act = act.clone();
         dialog
             .title(title.clone())
             .child(
@@ -667,7 +666,7 @@ pub(super) fn confirm(
                     .child(text.clone()),
             )
             .footer(
-                DialogFooter::new()
+                DialogButtons::new()
                     .child(
                         Button::new("history-confirm-cancel")
                             .label(t("common.cancel", "Cancel"))
@@ -678,19 +677,13 @@ pub(super) fn confirm(
                         Button::new("history-confirm")
                             .danger()
                             .label(yes.clone())
-                            .track_focus(&go)
                             .on_click(move |_, window, cx| {
                                 window.close_dialog(cx);
-                                clicked(window, cx);
+                                act(window, cx);
                             }),
                     ),
             )
-            .on_ok(move |_, window, cx| {
-                if on_yes.is_focused(window) {
-                    entered(window, cx);
-                }
-                true
-            })
+            .on_enter(|_, _| true)
     });
 }
 

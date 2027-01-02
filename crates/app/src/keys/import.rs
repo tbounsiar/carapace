@@ -22,6 +22,7 @@ use crate::backend::BackendExt;
 use crate::i18n::{error_text, t};
 use crate::manage::form_dialog::{self, Closer};
 use crate::manage::notify_error;
+use crate::ui::choice;
 
 /// Called with the registered key once the dialog closed on success.
 pub type Imported = Box<dyn FnOnce(KeyView, &mut App)>;
@@ -266,20 +267,22 @@ impl Render for ImportForm {
             ))
             .child(
                 field().child(
-                    Checkbox::new("keyimport-remember")
-                        .self_start()
-                        .label(t(
-                            "keys.fields.rememberPassphrase",
-                            "Remember passphrase in the system keychain",
-                        ))
-                        .checked(self.remember)
-                        .disabled(!has_passphrase)
-                        .on_click(move |checked, _, cx| {
-                            let _ = toggle.update(cx, |f, cx| {
-                                f.remember = *checked;
-                                cx.notify();
-                            });
-                        }),
+                    choice(
+                        Checkbox::new("keyimport-remember")
+                            .self_start()
+                            .label(t(
+                                "keys.fields.rememberPassphrase",
+                                "Remember passphrase in the system keychain",
+                            ))
+                            .checked(self.remember)
+                            .disabled(!has_passphrase)
+                            .on_click(move |checked, _, cx| {
+                                let _ = toggle.update(cx, |f, cx| {
+                                    f.remember = *checked;
+                                    cx.notify();
+                                });
+                            }),
+                    ),
                 ),
             )
     }

@@ -6,7 +6,6 @@ use carapace_core::data_transfer::ops::{self, DataScope};
 use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::component::{ActiveTheme as _, WindowExt as _, v_flex};
@@ -19,7 +18,7 @@ use super::{notify_error, pick_save};
 use crate::backend::{BackendExt, VERSION};
 use crate::i18n::{t, tf};
 use crate::model::AppModel;
-use crate::ui::notify;
+use crate::ui::{DialogButtons, OnEnter as _, notify};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Choice {
@@ -216,9 +215,10 @@ pub fn open(project: Option<String>, window: &mut Window, cx: &mut App) {
         dialog
             .title(t("dataTransfer.export.title", "Export data"))
             .w(px(560.))
+            .on_enter(|_, _| true)
             .child(view.clone())
             .footer(
-                DialogFooter::new()
+                DialogButtons::new()
                     .child(
                         Button::new("export-cancel")
                             .label(t("common.cancel", "Cancel"))

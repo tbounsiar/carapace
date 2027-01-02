@@ -17,7 +17,6 @@ use carapace_core::host_test::Draft;
 use gpui_kit::StatefulInteractiveElement as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
-use gpui_kit::component::dialog::DialogButtonProps;
 use gpui_kit::component::form::{Field, field, v_form};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -42,6 +41,7 @@ use crate::i18n::{error_text, t, tf};
 use crate::keys::KeyStore;
 use crate::model::{Address, AppModel};
 use crate::shell::workspace::{TabInfo, TabItem, TabStatus, Workspace};
+use crate::ui::Answers as _;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AuthKind {
@@ -546,14 +546,15 @@ impl HostEditor {
                     "Replace the template?",
                 ))
                 .description(content.clone())
-                .show_cancel(true)
-                .cancel_text(t("projectTree.hostDialog.replace.no", "Keep template"))
-                .ok_text(t("projectTree.hostDialog.replace.yes", "Replace"))
-                .ok_variant(ButtonVariant::Primary)
-                .button_props(DialogButtonProps::default().on_ok(move |_, window, cx| {
-                    apply(window, cx);
-                    true
-                }))
+                .answers(
+                    t("projectTree.hostDialog.replace.no", "Keep template"),
+                    t("projectTree.hostDialog.replace.yes", "Replace"),
+                    ButtonVariant::Primary,
+                    move |window, cx| {
+                        apply(window, cx);
+                        true
+                    },
+                )
         });
     }
 

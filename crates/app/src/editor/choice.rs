@@ -2,17 +2,17 @@
 //! close, and a server file that changed (or was deleted, or a link that moved) since it was
 //! read. Closing the dialog any other way than a button answers Cancel.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use futures::channel::oneshot;
 use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::{ActiveTheme as _, WindowExt as _, v_flex};
 use gpui_kit::{App, IntoElement, ParentElement as _, SharedString, Styled as _, Window, div};
 
 use crate::i18n::{t, tf};
+use crate::ui::{DialogButtons, OnEnter as _};
 
 /// The `External*` kinds are a file open in an external editor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -244,7 +244,13 @@ pub fn ask(
     let answer: Answer = Rc::new(RefCell::new(Some(tx)));
     let title = title(kind, name);
     let (text, detail) = text(kind, name, host);
-    window.open_dialog(cx, move |dialog, _, cx| {
+    // Cancel has the focus first: Enter and Space typed too early lose nothing.
+    let cancel = cx.focus_handle();
+    let first = Cell::new(true);
+    window.open_dialog(cx, move |dialog, window, cx| {
+        if first.replace(false) {
+            cancel.focus(window, cx);
+        }
         let buttons = buttons(kind);
         // A hint names its button: it sits above all of them.
         let hints: Vec<(SharedString, SharedString)> = buttons
@@ -264,27 +270,32 @@ pub fn ask(
             }
             alert.into_any_element()
         };
-        let footer = buttons
-            .into_iter()
-            .enumerate()
-            .fold(DialogFooter::new(), |footer, (i, b)| {
-                let answer = answer.clone();
-                let mut button = Button::new(("editor-choice", i)).label(b.label);
-                button = match b.look {
-                    Look::Plain => button,
-                    Look::Danger => button.danger(),
-                    Look::Primary => button.primary(),
-                };
-                let choice = b.choice;
-                footer.child(button.on_click(move |_, window, cx| {
-                    settle(&answer, choice);
-                    window.close_dialog(cx);
-                }))
-            });
+        let footer =
+            buttons
+                .into_iter()
+                .enumerate()
+                .fold(DialogButtons::new(), |footer, (i, b)| {
+                    let answer = answer.clone();
+                    let mut button = Button::new(("editor-choice", i)).label(b.label);
+                    button = match b.look {
+                        Look::Plain => button,
+                        Look::Danger => button.danger(),
+                        Look::Primary => button.primary(),
+                    };
+                    let choice = b.choice;
+                    if choice == Choice::Cancel {
+                        button = button.track_focus(&cancel);
+                    }
+                    footer.child(button.on_click(move |_, window, cx| {
+                        settle(&answer, choice);
+                        window.close_dialog(cx);
+                    }))
+                });
         let closed = answer.clone();
         let cancelled = answer.clone();
         dialog
             .title(title.clone())
+            .on_enter(|_, _| true)
             .w(gpui_kit::px(if kind == ChoiceKind::Unsaved {
                 420.
             } else {
@@ -314,7 +325,54 @@ pub fn ask(
 
 #[cfg(test)]
 mod tests {
+    use gpui_kit::TestAppContext;
+    use gpui_kit::test::TestWindowExt as _;
+
     use super::*;
+    use crate::ui::dialog_buttons::testing::*;
+
+    fn asked(
+        kind: ChoiceKind,
+        cx: &mut TestAppContext,
+    ) -> (gpui_kit::AnyWindowHandle, oneshot::Receiver<Choice>) {
+        let window = window(cx);
+        let answer = act(window, cx, |w, cx| ask(kind, "a.txt", "web", w, cx));
+        (window, answer)
+    }
+
+    #[gpui_kit::test]
+    fn a_key_typed_as_the_question_opens_loses_nothing(cx: &mut TestAppContext) {
+        for kind in [
+            ChoiceKind::Unsaved,
+            ChoiceKind::Changed,
+            ChoiceKind::Deleted,
+            ChoiceKind::Retargeted,
+            ChoiceKind::ExternalChanged,
+            ChoiceKind::ExternalDeleted,
+        ] {
+            for key in ["enter", "space"] {
+                let (window, mut answer) = asked(kind, cx);
+                act(window, cx, |w, cx| w.press(key, cx));
+                assert_eq!(
+                    answer.try_recv().unwrap(),
+                    Some(Choice::Cancel),
+                    "{kind:?} {key}"
+                );
+            }
+        }
+    }
+
+    #[gpui_kit::test]
+    fn enter_presses_the_focused_button(cx: &mut TestAppContext) {
+        let (window, mut answer) = asked(ChoiceKind::Unsaved, cx);
+        act(window, cx, |w, cx| {
+            w.press("tab", cx);
+            w.press("tab", cx);
+        });
+        assert!(focused(("editor-choice", 2usize), window, cx));
+        act(window, cx, |w, cx| w.press("enter", cx));
+        assert_eq!(answer.try_recv().unwrap(), Some(Choice::Save));
+    }
 
     #[test]
     fn the_safe_answer_comes_last() {

@@ -7,12 +7,13 @@ use std::rc::Rc;
 
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::dialog::{DialogButtonProps, DialogFooter, DialogId};
+use gpui_kit::component::dialog::DialogId;
 use gpui_kit::{
     AnyWindowHandle, App, Entity, FocusHandle, ParentElement as _, Render, SharedString, Window,
 };
 
 use crate::i18n::t;
+use crate::ui::{DialogButtons, OnEnter as _};
 
 #[derive(Clone)]
 pub struct Closer {
@@ -69,9 +70,9 @@ pub fn open<V: Render>(
         if first.replace(false) {
             focus.focus(window, cx);
         }
-        let on_ok = {
+        let on_enter = {
             let (closer, submit) = (closer.clone(), submit.clone());
-            move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| {
+            move |_: &mut Window, cx: &mut App| {
                 submit(&closer, cx);
                 false
             }
@@ -90,10 +91,10 @@ pub fn open<V: Render>(
         };
         dialog
             .title(spec.title.clone())
-            .button_props(DialogButtonProps::default().on_ok(on_ok))
+            .on_enter(on_enter)
             .child(view.clone())
             .footer(
-                DialogFooter::new()
+                DialogButtons::new()
                     .child(
                         Button::new("dialog-cancel")
                             .label(t("common.cancel", "Cancel"))

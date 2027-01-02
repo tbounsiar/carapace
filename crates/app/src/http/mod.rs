@@ -23,7 +23,6 @@ use carapace_core::http::requests;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::ButtonVariant;
-use gpui_kit::component::dialog::DialogButtonProps;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::{App, AppContext as _, KeyBinding, SharedString, Window, actions};
@@ -33,6 +32,7 @@ use crate::i18n::{t, tf};
 use crate::manage::{call, name_dialog, notify_error};
 use crate::model::AppModel;
 use crate::shell::workspace::Workspace;
+use crate::ui::Answers as _;
 pub use view::RequestView;
 
 actions!(
@@ -277,29 +277,32 @@ pub fn delete_request(request_id: String, window: &mut Window, cx: &mut App) {
         alert
             .title(t("requests.delete.title", "Delete request?"))
             .description(format!("{body}{}", with_history.borrow()))
-            .show_cancel(true)
-            .cancel_text(t("common.cancel", "Cancel"))
-            .ok_text(t("common.delete", "Delete"))
-            .ok_variant(ButtonVariant::Danger)
-            .button_props(DialogButtonProps::default().on_ok(move |_, _, cx| {
-                let id = (*id).clone();
-                let store = cx.backend().store.clone();
-                let deleted = id.clone();
-                call(
-                    async move { requests::delete(&store, &deleted) },
-                    move |result, cx| match result {
-                        Ok(()) => {
-                            close_tab(&id, cx);
-                            history::forget(vec![id], cx);
-                        }
-                        Err(e) => {
-                            notify_error(t("requests.delete.failed", "Request not deleted"), &e, cx)
-                        }
-                    },
-                    cx,
-                );
-                true
-            }))
+            .answers(
+                t("common.cancel", "Cancel"),
+                t("common.delete", "Delete"),
+                ButtonVariant::Danger,
+                move |_, cx| {
+                    let id = (*id).clone();
+                    let store = cx.backend().store.clone();
+                    let deleted = id.clone();
+                    call(
+                        async move { requests::delete(&store, &deleted) },
+                        move |result, cx| match result {
+                            Ok(()) => {
+                                close_tab(&id, cx);
+                                history::forget(vec![id], cx);
+                            }
+                            Err(e) => notify_error(
+                                t("requests.delete.failed", "Request not deleted"),
+                                &e,
+                                cx,
+                            ),
+                        },
+                        cx,
+                    );
+                    true
+                },
+            )
     });
 }
 

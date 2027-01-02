@@ -10,7 +10,6 @@ use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::progress::Progress as ProgressBar;
 use gpui_kit::component::setting::{SettingField, SettingGroup, SettingItem};
@@ -23,7 +22,7 @@ use gpui_kit::{App, Global, ParentElement as _, SharedString, Styled as _, Windo
 use crate::backend::BackendExt;
 use crate::files::listing::format_size;
 use crate::i18n::{error_text, t, tf};
-use crate::ui::{notice, notify};
+use crate::ui::{DialogButtons, OnEnter as _, notice, notify};
 
 #[derive(Debug, Clone, PartialEq)]
 enum Phase {
@@ -433,7 +432,7 @@ pub fn open_dialog(info: UpdateInfo, window: &mut Window, cx: &mut App) {
             .small()
             .label(t("updates.notice.notes", "Release notes"))
             .on_click(move |_, _, cx| open_release_notes(notes_version.clone(), cx));
-        let mut footer = DialogFooter::new();
+        let mut footer = DialogButtons::new();
         match phase {
             Phase::Downloading(p) => {
                 let percent = p
@@ -525,6 +524,7 @@ pub fn open_dialog(info: UpdateInfo, window: &mut Window, cx: &mut App) {
         dialog
             .title(title)
             .w(px(520.))
+            .on_enter(|_, _| true)
             .child(body.child(notes))
             .footer(footer)
     });

@@ -23,7 +23,7 @@ use gpui_kit::{
 
 use crate::backend::BackendExt;
 use crate::i18n::{error_text, t};
-use crate::ui::{notice, notify};
+use crate::ui::{OnEnter as _, choice, notice, notify};
 
 /// The last state read or returned by a change.
 struct Current(Option<AnalyticsState>);
@@ -221,7 +221,7 @@ pub fn ask(state: &AnalyticsState, window: &mut Window, cx: &mut App) {
         let rows = CATEGORIES.map(|category| {
             let on = choices.borrow().get(category);
             let choices = choices.clone();
-            let mut heading = h_flex().gap_2().child(
+            let mut heading = h_flex().gap_2().child(choice(
                 Switch::new(SharedString::from(format!("consent-{}", category.name())))
                     .checked(on)
                     .label(title(category))
@@ -229,7 +229,7 @@ pub fn ask(state: &AnalyticsState, window: &mut Window, cx: &mut App) {
                         choices.borrow_mut().set(category, *checked);
                         window.refresh();
                     }),
-            );
+            ));
             if re_ask && pending.contains(&category) {
                 heading = heading.child(Tag::info().small().child(t("analytics.consent.new", "New")));
             }
@@ -277,6 +277,7 @@ pub fn ask(state: &AnalyticsState, window: &mut Window, cx: &mut App) {
                         }),
                 ),
             )
+            .on_enter(|_, _| true)
             .on_close(move |_, _, cx| on_close(cx))
     });
 }
@@ -495,6 +496,7 @@ pub fn events_dialog(window: &mut Window, cx: &mut App) {
         dialog
             .title(t("settings.privacy.eventsTitle", "Recent usage events"))
             .w(px(720.))
+            .on_enter(|_, _| true)
             .child(body)
             .footer(
                 DialogFooter::new().child(

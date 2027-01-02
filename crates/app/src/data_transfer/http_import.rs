@@ -17,7 +17,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Editor, EditorState, InputEvent};
 use gpui_kit::component::notification::Notification;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, WindowExt as _, v_flex};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, FontWeight, IntoElement, ParentElement as _,
     Render, SharedString, Styled as _, Subscription, Task, Window, div,
@@ -29,7 +29,7 @@ use crate::backend::BackendExt;
 use crate::i18n::{t, tf};
 use crate::manage::{call, location};
 use crate::model::AppModel;
-use crate::ui::{notice, notify};
+use crate::ui::{DialogButtons, OnEnter as _, notice, notify};
 use carapace_core::data_transfer::plan::ItemKind;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -623,9 +623,7 @@ impl Render for HttpImportView {
         }
         let can_import = self.can_import();
         body.child(
-            h_flex()
-                .gap_2()
-                .justify_end()
+            DialogButtons::new()
                 .child(
                     Button::new("http-import-cancel")
                         .label(t("common.cancel", "Cancel"))
@@ -649,7 +647,11 @@ fn open_dialog(
     cx: &mut App,
 ) {
     window.open_dialog(cx, move |dialog, _, _| {
-        dialog.title(title.clone()).w(px(680.)).child(view.clone())
+        dialog
+            .title(title.clone())
+            .w(px(680.))
+            .on_enter(|_, _| true)
+            .child(view.clone())
     });
 }
 

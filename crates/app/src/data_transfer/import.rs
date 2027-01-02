@@ -11,7 +11,6 @@ use carapace_core::text::Text;
 use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::dialog::{DialogButtonProps, DialogFooter};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -26,7 +25,7 @@ use crate::backend::BackendExt;
 use crate::i18n::{error_text, t, tf};
 use crate::manage::call;
 use crate::model::AppModel;
-use crate::ui::{notice, notify};
+use crate::ui::{Answers as _, DialogButtons, OnEnter as _, notice, notify};
 
 pub struct ImportView {
     preview: ImportPreview,
@@ -804,14 +803,15 @@ fn confirm_replace(view: Entity<ImportView>, window: &mut Window, cx: &mut App) 
         alert
             .title(t("dataTransfer.import.confirmTitle", "Replace data?"))
             .description(content.clone())
-            .show_cancel(true)
-            .cancel_text(t("common.cancel", "Cancel"))
-            .ok_text(t("dataTransfer.import.confirmYes", "Replace"))
-            .ok_variant(ButtonVariant::Danger)
-            .button_props(DialogButtonProps::default().on_ok(move |_, _, cx| {
-                apply(view.clone(), cx);
-                true
-            }))
+            .answers(
+                t("common.cancel", "Cancel"),
+                t("dataTransfer.import.confirmYes", "Replace"),
+                ButtonVariant::Danger,
+                move |_, cx| {
+                    apply(view.clone(), cx);
+                    true
+                },
+            )
     });
 }
 
@@ -836,7 +836,7 @@ fn open_dialog(preview: ImportPreview, window: &mut Window, cx: &mut App) {
         };
         let footer = if done {
             let undo_view = view.clone();
-            DialogFooter::new()
+            DialogButtons::new()
                 .child(
                     Button::new("import-undo")
                         .label(t("dataTransfer.summary.undo", "Undo import"))
@@ -870,7 +870,7 @@ fn open_dialog(preview: ImportPreview, window: &mut Window, cx: &mut App) {
             } else {
                 submit.primary()
             };
-            DialogFooter::new()
+            DialogButtons::new()
                 .child(
                     Button::new("import-cancel")
                         .label(t("common.cancel", "Cancel"))
@@ -892,6 +892,7 @@ fn open_dialog(preview: ImportPreview, window: &mut Window, cx: &mut App) {
         let closing = view.clone();
         dialog
             .title(title)
+            .on_enter(|_, _| true)
             .w(px(680.))
             .child(view.clone())
             .footer(footer)

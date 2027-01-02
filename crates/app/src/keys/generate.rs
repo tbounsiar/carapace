@@ -29,6 +29,7 @@ use crate::backend::BackendExt;
 use crate::i18n::{error_text, t, tf};
 use crate::manage::form_dialog::{self, Closer};
 use crate::manage::notify_error;
+use crate::ui::choice;
 
 const NAME_START: char = '\u{E000}';
 const NAME_END: char = '\u{E001}';
@@ -565,14 +566,16 @@ impl Render for GenerateForm {
                         "Ed25519 is recommended. RSA 4096 is slower, for servers without Ed25519.",
                     ))
                     .child(
-                        RadioGroup::horizontal("keygen-type")
-                            .child(Radio::new("keygen-type-ed25519").label("Ed25519"))
-                            .child(Radio::new("keygen-type-rsa").label("RSA 4096"))
-                            .selected_index(type_index)
-                            .on_change(move |ix, window, cx| {
-                                let _ = kind
-                                    .update(cx, |f, cx| f.set_algorithm(TYPES[*ix], window, cx));
-                            }),
+                        choice(
+                            RadioGroup::horizontal("keygen-type")
+                                .child(Radio::new("keygen-type-ed25519").label("Ed25519"))
+                                .child(Radio::new("keygen-type-rsa").label("RSA 4096"))
+                                .selected_index(type_index)
+                                .on_change(move |ix, window, cx| {
+                                    let _ = kind
+                                        .update(cx, |f, cx| f.set_algorithm(TYPES[*ix], window, cx));
+                                }),
+                        ),
                     ),
             )
             .child(with_error(
@@ -634,20 +637,22 @@ impl Render for GenerateForm {
             ))
             .child(
                 field().child(
-                    Checkbox::new("keygen-remember")
-                        .self_start()
-                        .label(t(
-                            "keys.fields.rememberPassphrase",
-                            "Remember passphrase in the system keychain",
-                        ))
-                        .checked(self.remember)
-                        .disabled(!has_passphrase)
-                        .on_click(move |checked, _, cx| {
-                            let _ = toggle.update(cx, |f, cx| {
-                                f.remember = *checked;
-                                cx.notify();
-                            });
-                        }),
+                    choice(
+                        Checkbox::new("keygen-remember")
+                            .self_start()
+                            .label(t(
+                                "keys.fields.rememberPassphrase",
+                                "Remember passphrase in the system keychain",
+                            ))
+                            .checked(self.remember)
+                            .disabled(!has_passphrase)
+                            .on_click(move |checked, _, cx| {
+                                let _ = toggle.update(cx, |f, cx| {
+                                    f.remember = *checked;
+                                    cx.notify();
+                                });
+                            }),
+                    ),
                 ),
             )
             .when(self.saving && self.algorithm == KeyType::Rsa4096, |f| {
@@ -792,6 +797,34 @@ mod tests {
             });
             let data = std::fs::read_to_string(dir.path().join("data.json")).unwrap();
             assert!(!data.contains(secret) && !data.contains("PRIVATE"));
+        }
+
+        #[gpui_kit::test]
+        fn enter_on_browse_opens_the_picker_and_generates_no_key(cx: &mut TestAppContext) {
+            use gpui_kit::test::TestWindowExt as _;
+
+            use crate::ui::dialog_buttons::testing::*;
+
+            cx.executor().allow_parking();
+            let dir = tempfile::tempdir().unwrap();
+            let window = window(cx);
+            cx.update(|cx| {
+                cx.set_global(Backend::for_tests(dir.path().to_path_buf()).0);
+                crate::model::init(cx);
+            });
+            act(window, cx, |w, cx| {
+                open(w, cx);
+                w.render_frame(cx);
+                w.input("Work key", cx);
+            });
+            tab_to("keygen-folder-browse", window, cx);
+            act(window, cx, |w, cx| w.press("enter", cx));
+            assert!(cx.did_prompt_for_paths());
+            cx.simulate_path_prompt_response(|_| None);
+            assert!(is_open(window, cx));
+            let keys = cx.update(store::KeyStore::global);
+            assert!(keys.read_with(cx, |s, _| s.keys.is_empty()));
+            assert!(!dir.path().join("keys").join("Work-key").exists());
         }
     }
 }

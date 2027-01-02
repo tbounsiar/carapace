@@ -181,6 +181,13 @@ async fn enter_on_the_cancel_button_cancels(cx: &mut TestAppContext) {
     act(handle, cx, |w, cx| w.press("enter", cx));
     settled(handle, cx).await;
     assert_eq!(answered(&mut pending), Some(Some(vec!["123".into()])));
+
+    let mut pending = ask_them(questions(vec![prompt("Code:", false)]), handle, cx);
+    act(handle, cx, |w, cx| w.input("123", cx));
+    tab_to("close", handle, cx);
+    act(handle, cx, |w, cx| w.press("enter", cx));
+    settled(handle, cx).await;
+    assert_eq!(answered(&mut pending), Some(None));
 }
 
 #[gpui_kit::test]
@@ -231,6 +238,15 @@ async fn waiting_for_the_server_can_be_given_up(cx: &mut TestAppContext) {
     act(handle, cx, |w, cx| w.click("wait-cancel", cx));
     settled(handle, cx).await;
     assert_eq!(pending.answer.try_recv(), Ok(Some(())));
+
+    for button in ["wait-cancel", "close"] {
+        let mut pending = wait(cx);
+        cx.executor().advance_clock(Duration::from_millis(600));
+        tab_to(button, handle, cx);
+        act(handle, cx, |w, cx| w.press("enter", cx));
+        settled(handle, cx).await;
+        assert_eq!(pending.answer.try_recv(), Ok(Some(())), "{button}");
+    }
 
     let mut pending = wait(cx);
     act(handle, cx, |w, cx| w.press("escape", cx));

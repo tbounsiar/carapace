@@ -11,7 +11,7 @@ use futures::FutureExt as _;
 use futures::future::LocalBoxFuture;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::alert::Alert;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::input::{Editor, EditorState, InputEvent, RopeExt as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::tag::Tag;
@@ -34,7 +34,7 @@ use crate::files::listing::format_size;
 use crate::i18n::{error_text, t, tf};
 use crate::model::AppModel;
 use crate::shell::workspace::{TabInfo, TabItem};
-use crate::ui::{DotStatus, notice};
+use crate::ui::{Answers as _, DotStatus, notice};
 
 /// Biggest file the editor opens (bytes on disk); larger ones are refused before reading.
 pub const MAX_EDIT_BYTES: u64 = carapace_core::sftp::MAX_TEXT_BYTES as u64;
@@ -633,16 +633,17 @@ impl EditorTab {
         window.open_alert_dialog(cx, move |alert, _, _| {
             let this = this.clone();
             alert
-                .confirm()
                 .title(t("editor.docs.reloadTitle", "Reload from server?"))
                 .description(content.clone())
-                .ok_text(t("editor.docs.reloadYes", "Reload"))
-                .ok_variant(gpui_kit::component::button::ButtonVariant::Danger)
-                .cancel_text(t("common.cancel", "Cancel"))
-                .on_ok(move |_, window, cx| {
-                    let _ = this.update(cx, |tab, cx| tab.reload_connected(window, cx));
-                    true
-                })
+                .answers(
+                    t("common.cancel", "Cancel"),
+                    t("editor.docs.reloadYes", "Reload"),
+                    ButtonVariant::Danger,
+                    move |window, cx| {
+                        let _ = this.update(cx, |tab, cx| tab.reload_connected(window, cx));
+                        true
+                    },
+                )
         });
     }
 

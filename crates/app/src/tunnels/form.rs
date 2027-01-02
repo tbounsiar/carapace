@@ -23,6 +23,7 @@ use super::tab::{environment_name, preview, preview_text};
 use crate::i18n::{error_text, t, tf};
 use crate::manage::form_dialog::{self, Closer};
 use crate::model::AppModel;
+use crate::ui::choice;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Mode {
@@ -357,7 +358,7 @@ impl Render for TunnelForm {
         let label = field()
             .label(t("tunnels.fields.label", "Label"))
             .child(Input::new(&self.label).id("tunnel-label"));
-        let at_connect = field().child(
+        let at_connect = field().child(choice(
             Checkbox::new("tunnel-start-at-connect")
                 .label(tf(
                     "tunnels.startWhen",
@@ -369,7 +370,7 @@ impl Render for TunnelForm {
                     f.at_connect = *checked;
                     cx.notify();
                 })),
-        );
+        ));
         v_flex()
             .gap_3()
             .child(

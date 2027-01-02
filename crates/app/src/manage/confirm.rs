@@ -7,7 +7,6 @@ use carapace_core::config::{Node, jump};
 use carapace_core::edit;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::ButtonVariant;
-use gpui_kit::component::dialog::DialogButtonProps;
 use gpui_kit::{App, SharedString, Window};
 
 use super::{call, go_to, notify_error};
@@ -15,6 +14,7 @@ use crate::backend::BackendExt;
 use crate::i18n::{t, tf};
 use crate::model::{AppModel, Scope};
 use crate::shell::workspace::Workspace;
+use crate::ui::Answers as _;
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Counts {
@@ -209,14 +209,15 @@ fn confirm_then(
         alert
             .title(title.clone())
             .description(format!("{content}{}", with_history.borrow()))
-            .show_cancel(true)
-            .cancel_text(t("common.cancel", "Cancel"))
-            .ok_text(t("common.delete", "Delete"))
-            .ok_variant(ButtonVariant::Danger)
-            .button_props(DialogButtonProps::default().on_ok(move |_, _, cx| {
-                delete(cx);
-                true
-            }))
+            .answers(
+                t("common.cancel", "Cancel"),
+                t("common.delete", "Delete"),
+                ButtonVariant::Danger,
+                move |_, cx| {
+                    delete(cx);
+                    true
+                },
+            )
     });
 }
 

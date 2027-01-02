@@ -241,3 +241,45 @@ fn a_load_error_shows_even_with_found_keys(cx: &mut TestAppContext) {
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+fn enter_on_the_files_of_a_key_to_delete_changes_only_the_choice(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestWindowExt as _;
+
+    use crate::ui::dialog_buttons::testing::*;
+
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+    let (backend, _) = Backend::for_tests(dir.path().to_path_buf());
+    let (store, secrets) = (backend.store.clone(), backend.secrets.clone());
+    let generated = backend.spawn(async move {
+        let request = GenerateRequest {
+            name: "Deploy".into(),
+            file_name: "deploy".into(),
+            dir: None,
+            algorithm: KeyType::Ed25519,
+            comment: String::new(),
+            passphrase: None,
+            remember_passphrase: false,
+        };
+        key_edit::generate(&store, &secrets, None, request).await
+    });
+    let key: KeyView = futures::executor::block_on(generated).unwrap().unwrap();
+    let window = window(cx);
+    let store = backend.store.clone();
+    cx.update(|cx| {
+        cx.set_global(backend);
+        crate::model::init(cx);
+    });
+    act(window, cx, |w, cx| delete(&key, w, cx));
+    assert!(focused("cancel", window, cx));
+    tab_to("key-delete-files", window, cx);
+    for checked in [false, true] {
+        act(window, cx, |w, cx| w.press("enter", cx));
+        act(window, cx, |w, _| {
+            assert_eq!(w.find("key-delete-files").checked(), Some(checked));
+        });
+    }
+    assert!(is_open(window, cx));
+    assert_eq!(store.snapshot().unwrap().keys.len(), 1);
+}

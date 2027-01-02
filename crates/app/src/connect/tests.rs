@@ -4,13 +4,15 @@ use futures::channel::oneshot;
 use gpui_kit::base::Root;
 use gpui_kit::test::{TestAppContextExt as _, TestWindowExt as _};
 use gpui_kit::{
-    AnyWindowHandle, AppContext as _, Context, IntoElement, Render, TestAppContext, Window, div,
+    AnyWindowHandle, AppContext as _, Context, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, TestAppContext, Window, div,
 };
 use secrecy::ExposeSecret as _;
 
 use super::dialogs::{self, ChangedKey, HostKeyQuestion, Pending, SecretAsk};
 use super::prompts::{SecretKind, SecretPrompt};
 use super::route::Kind;
+use crate::ui::dialog_buttons::testing::{enter_down, enter_held, enter_up, tab_to, window_of};
 
 mod interactive;
 
@@ -23,15 +25,7 @@ impl Render for Blank {
 }
 
 pub(super) fn window(cx: &mut TestAppContext) -> AnyWindowHandle {
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        cx.set_reduce_motion(true);
-    });
-    let handle = cx.add_window(|window, cx| {
-        let view = cx.new(|_| Blank);
-        Root::new(view, window, cx)
-    });
-    handle.into()
+    window_of(cx, |_, _| Blank)
 }
 
 fn open<T: 'static>(
@@ -156,6 +150,160 @@ async fn a_changed_key_is_replaced_only_on_request(cx: &mut TestAppContext) {
     act(handle, cx, |w, cx| w.click("host-key-replace", cx));
     settled(handle, cx).await;
     assert_eq!(answer.answer.try_recv(), Ok(Some(true)));
+}
+
+/// Opens the question of an unknown or a changed key, which the user may not expect.
+fn ask_key(
+    handle: AnyWindowHandle,
+    replaces: bool,
+    unexpected: bool,
+    cx: &mut TestAppContext,
+) -> Pending<bool> {
+    open(handle, cx, |w, cx| {
+        if replaces {
+            dialogs::confirm_replace(changed(), None, unexpected, w, cx)
+        } else {
+            dialogs::ask_host_key(question(), None, unexpected, w, cx)
+        }
+    })
+}
+
+const TRUSTS: [(bool, &str); 2] = [(false, "host-key-accept"), (true, "host-key-replace")];
+
+#[gpui_kit::test]
+async fn enter_trusts_a_key_only_on_its_button(cx: &mut TestAppContext) {
+    let handle = window(cx);
+    for (replaces, button) in TRUSTS {
+        let mut key = ask_key(handle, replaces, false, cx);
+        tab_to(button, handle, cx);
+        act(handle, cx, |w, cx| w.press("enter", cx));
+        settled(handle, cx).await;
+        assert_eq!(key.answer.try_recv(), Ok(Some(true)), "{button}");
+    }
+    // On another button, Enter presses that one.
+    let mut key = ask_key(handle, false, false, cx);
+    tab_to("host-key-fingerprint-copy", handle, cx);
+    act(handle, cx, |w, cx| w.press("enter", cx));
+    assert!(shown(handle, cx, "dialog"));
+    assert_eq!(key.answer.try_recv(), Ok(None));
+    let copied = cx.read_from_clipboard().and_then(|c| c.text());
+    assert_eq!(copied.as_deref(), Some("SHA256:abc"));
+}
+
+struct Behind(gpui_kit::FocusHandle);
+
+impl Render for Behind {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().track_focus(&self.0).child("terminal")
+    }
+}
+
+#[gpui_kit::test]
+async fn a_held_enter_trusts_no_key(cx: &mut TestAppContext) {
+    let handle = window_of(cx, |window, cx| {
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
+        Behind(focus)
+    });
+    act(handle, cx, |_, _| {});
+    for (replaces, _) in TRUSTS {
+        act(handle, cx, enter_down);
+        let mut key = ask_key(handle, replaces, false, cx);
+        for _ in 0..5 {
+            act(handle, cx, enter_held);
+            cx.executor().advance_clock(Duration::from_millis(400));
+        }
+        act(handle, cx, enter_up);
+        assert!(shown(handle, cx, "dialog"));
+        assert_eq!(key.answer.try_recv(), Ok(None));
+        act(handle, cx, |w, cx| w.press("enter", cx));
+        settled(handle, cx).await;
+        assert_eq!(key.answer.try_recv(), Ok(Some(false)));
+    }
+}
+
+/// A Tab for the shell does not move the focus to the button that trusts the key, where an Enter
+/// typed after a pause would press it.
+#[gpui_kit::test]
+async fn keys_typed_as_the_question_opens_trust_no_key(cx: &mut TestAppContext) {
+    let handle = window(cx);
+    for (replaces, _) in TRUSTS {
+        let mut key = ask_key(handle, replaces, true, cx);
+        for key in ["tab", "shift-tab", "tab", "space", "enter", "tab"] {
+            cx.executor().advance_clock(Duration::from_millis(400));
+            act(handle, cx, |w, cx| w.press(key, cx));
+        }
+        assert!(shown(handle, cx, "dialog"));
+        assert_eq!(key.answer.try_recv(), Ok(None));
+        let safe = if replaces {
+            "host-key-close"
+        } else {
+            "host-key-reject"
+        };
+        act(handle, cx, |w, _| {
+            assert_eq!(w.find(safe).focused(), Some(true));
+        });
+
+        cx.executor().advance_clock(Duration::from_secs(1));
+        act(handle, cx, |w, cx| w.press("enter", cx));
+        settled(handle, cx).await;
+        assert_eq!(key.answer.try_recv(), Ok(Some(false)));
+    }
+}
+
+#[gpui_kit::test]
+async fn enter_trusts_a_key_on_its_button_once_the_keys_have_paused(cx: &mut TestAppContext) {
+    let handle = window(cx);
+    for (replaces, button) in TRUSTS {
+        let mut key = ask_key(handle, replaces, true, cx);
+        act(handle, cx, |w, cx| w.press("tab", cx));
+        cx.executor().advance_clock(Duration::from_secs(1));
+        tab_to(button, handle, cx);
+        act(handle, cx, |w, cx| w.press("enter", cx));
+        settled(handle, cx).await;
+        assert_eq!(key.answer.try_recv(), Ok(Some(true)), "{button}");
+    }
+}
+
+#[gpui_kit::test]
+async fn enter_disconnects_the_hosts_behind_only_on_its_button(cx: &mut TestAppContext) {
+    let handle = window(cx);
+    for (confirms, answer) in [(false, false), (true, true)] {
+        let mut asked = open(handle, cx, |w, cx| {
+            dialogs::confirm_disconnect("bastion".into(), vec!["db".into()], w, cx)
+        });
+        if confirms {
+            tab_to("jump-disconnect-confirm", handle, cx);
+        }
+        act(handle, cx, |w, cx| w.press("enter", cx));
+        settled(handle, cx).await;
+        assert_eq!(asked.answer.try_recv(), Ok(Some(answer)));
+    }
+}
+
+#[gpui_kit::test]
+async fn enter_on_the_close_button_sends_no_password(cx: &mut TestAppContext) {
+    let handle = window(cx);
+    let mut ask = ask(handle, cx);
+    act(handle, cx, |w, cx| {
+        w.input("s3cret", cx);
+        w.click("credential-remember", cx);
+    });
+    tab_to("close", handle, cx);
+    act(handle, cx, |w, cx| w.press("enter", cx));
+    settled(handle, cx).await;
+    assert_eq!(submitted(&mut ask), Some(None));
+}
+
+/// On the checkbox too, Enter sends the password, as in the field.
+#[gpui_kit::test]
+async fn enter_on_remember_submits(cx: &mut TestAppContext) {
+    let handle = window(cx);
+    let mut ask = ask(handle, cx);
+    act(handle, cx, |w, cx| w.input("s3cret", cx));
+    tab_to("credential-remember", handle, cx);
+    act(handle, cx, |w, cx| w.press("enter", cx));
+    assert_eq!(submitted(&mut ask), Some(Some("s3cret".to_owned())));
 }
 
 fn password() -> SecretPrompt {
@@ -454,21 +602,6 @@ async fn enter_on_the_cancel_button_of_a_secret_cancels(cx: &mut TestAppContext)
     act(handle, cx, |w, cx| w.press("enter", cx));
     assert_eq!(submitted(&mut ask), Some(None));
     assert!(!shown(handle, cx, "dialog"));
-}
-
-fn tab_to(id: &'static str, handle: AnyWindowHandle, cx: &mut TestAppContext) {
-    for _ in 0..6 {
-        let mut there = false;
-        act(handle, cx, |w, cx| {
-            w.press("tab", cx);
-            w.render_frame(cx);
-            there = w.find(id).focused() == Some(true);
-        });
-        if there {
-            return;
-        }
-    }
-    panic!("Tab does not reach {id}");
 }
 
 #[gpui_kit::test]

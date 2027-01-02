@@ -9,7 +9,6 @@ use carapace_core::external::OpenRequest;
 use futures::channel::oneshot;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::{WindowExt as _, v_flex};
 use gpui_kit::{App, ParentElement as _, SharedString, Styled as _, Window, div};
 
@@ -20,7 +19,7 @@ use crate::editor::FileRef;
 use crate::files::listing::format_size;
 use crate::i18n::{error_text, t, tf};
 use crate::shell::workspace::Workspace;
-use crate::ui::{notice, notify};
+use crate::ui::{DialogButtons, OnEnter as _, notice, notify};
 
 fn fail(message: SharedString, cx: &mut App) {
     notify(
@@ -80,7 +79,7 @@ fn confirm_sensitive(name: &str, window: &mut Window, cx: &mut App) -> oneshot::
             &[("name", name)],
         ),
         t("externalEditor.opener.openAnyway", "Open anyway"),
-        false,
+        true,
         window,
         cx,
     )
@@ -125,7 +124,7 @@ fn ask_notice(window: &mut Window, cx: &mut App) -> oneshot::Receiver<Option<boo
                     ),
             )
             .footer(
-                DialogFooter::new()
+                DialogButtons::new()
                     .child(
                         Button::new("edited-notice-cancel")
                             .label(t("common.cancel", "Cancel"))
@@ -144,6 +143,7 @@ fn ask_notice(window: &mut Window, cx: &mut App) -> oneshot::Receiver<Option<boo
                             }),
                     ),
             )
+            .on_enter(|_, _| true)
             .on_cancel(move |_, _, _| {
                 settle(&cancelled, None);
                 true
@@ -346,4 +346,22 @@ pub fn open(
             }
         })
         .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::TestAppContext;
+    use gpui_kit::test::TestWindowExt as _;
+
+    use super::*;
+    use crate::ui::dialog_buttons::testing::*;
+
+    #[gpui_kit::test]
+    fn enter_as_the_question_opens_copies_no_file_with_secrets(cx: &mut TestAppContext) {
+        let window = window(cx);
+        let mut answer = act(window, cx, |w, cx| confirm_sensitive("id_work", w, cx));
+        assert!(focused("cancel", window, cx));
+        act(window, cx, |w, cx| w.press("enter", cx));
+        assert_eq!(answer.try_recv(), Ok(Some(false)));
+    }
 }

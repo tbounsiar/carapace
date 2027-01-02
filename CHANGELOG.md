@@ -14,6 +14,10 @@
 - Transfers: the empty `.carapace-part` file that a stalled server makes after Carapace has looked for it is removed too. For a day, Carapace looks again each time you reconnect and open the server's files. Before, the file stayed for good. See [the FAQ](docs/faq.md#leftover-carapace-part-files).
 - Jump hosts: a server that sends its data in very small packets no longer makes Carapace use up to 370 MB of memory per connection while that data waits to be read. It now takes about 10 MB.
 - HTTP requests: **Cancel** right after **Send** always stops the send. Before, a cancel that came before the send had started was lost, and the request went on.
+- Dialogs: Enter presses the button or the link that has the focus: **Cancel**, the close button, **Browse** in a form, **Accept and connect** for a host key. Before, it ran the main action of the dialog, or closed it, wherever the focus was. Delete questions open with the focus on **Cancel**, where an Enter typed too early deletes nothing, and Enter deletes on **Delete** only: on **Also delete the key files**, it changes the checkbox. A question that loses nothing opens on its main button.
+- Host keys and passwords: when a question opens while you type, the dialog ignores every key until you pause, Tab included. Before, a Tab meant for the shell could move the focus to **Accept and connect**.
+- External editor: the question about a file that may hold secrets opens on **Cancel**.
+- Dialogs: holding Enter no longer goes past the dialog it opened or closed. Before, the repeats could answer the question that came up, or run the line waiting in the terminal behind.
 
 ## 0.8.0 (2027-01-01)
 
