@@ -27,6 +27,29 @@ use crate::terminal::{Phase, TerminalView};
 
 const LINES: &str = "docker compose pull\ndocker compose up -d\ndocker compose ps";
 
+const OPEN: &str = if cfg!(target_os = "macos") {
+    "cmd-shift-p"
+} else {
+    "ctrl-shift-p"
+};
+const RUN: &str = if cfg!(target_os = "macos") {
+    "cmd-enter"
+} else {
+    "ctrl-enter"
+};
+/// Select all, in the terminal.
+const SELECT_OUTPUT: &str = if cfg!(target_os = "macos") {
+    "cmd-a"
+} else {
+    "ctrl-shift-a"
+};
+/// Select all, in a text field.
+const SELECT_ALL: &str = if cfg!(target_os = "macos") {
+    "cmd-a"
+} else {
+    "ctrl-a"
+};
+
 struct Fixture {
     _dir: tempfile::TempDir,
     store: Arc<ConfigStore>,
@@ -279,7 +302,7 @@ impl Fixture {
     }
 
     fn open_picker(&self, cx: &mut VisualTestContext) {
-        press("ctrl-shift-p", cx);
+        press(OPEN, cx);
         assert!(shown("command-picker", cx));
     }
 
@@ -312,7 +335,7 @@ fn insert_leaves_the_line_to_the_user_and_run_ends_it(cx: &mut TestAppContext) {
     assert!(f.terminal_has_keys(cx));
 
     f.open_picker(cx);
-    press("ctrl-enter", cx);
+    press(RUN, cx);
     assert_eq!(f.sent(cx), ["journalctl -u app -f\r"]);
     assert!(!dialogs(cx) && f.terminal_has_keys(cx));
 
@@ -336,7 +359,7 @@ fn several_lines_are_confirmed_and_only_inserted_as_a_block(cx: &mut TestAppCont
     );
     press("enter", cx);
     assert!(f.sent(cx).is_empty() && shown("command-picker", cx));
-    press("ctrl-enter", cx);
+    press(RUN, cx);
     assert!(f.sent(cx).is_empty() && shown("command-run-confirm", cx));
     press("enter", cx);
     assert_eq!(
@@ -352,7 +375,7 @@ fn several_lines_are_confirmed_and_only_inserted_as_a_block(cx: &mut TestAppCont
     let block = "\x1b[200~docker compose pull\rdocker compose up -d\rdocker compose ps\x1b[201~";
     assert_eq!(f.sent(cx), [block]);
     f.open_picker(cx);
-    press("ctrl-enter", cx);
+    press(RUN, cx);
     click("command-run-confirm", cx);
     assert_eq!(f.sent(cx), [format!("{block}\r")]);
 }
@@ -361,10 +384,10 @@ fn several_lines_are_confirmed_and_only_inserted_as_a_block(cx: &mut TestAppCont
 fn cancel_goes_back_to_the_commands(cx: &mut TestAppContext) {
     let (f, cx) = open(&[("Redeploy", LINES)], cx);
     f.open_picker(cx);
-    press("ctrl-enter", cx);
+    press(RUN, cx);
     press("escape", cx);
     assert!(shown("command-picker", cx) && !shown("command-run-confirm", cx));
-    press("ctrl-enter", cx);
+    press(RUN, cx);
     click("command-run-cancel", cx);
     assert!(shown("command-picker", cx) && !shown("command-run-confirm", cx));
     press("escape", cx);
@@ -377,7 +400,7 @@ fn a_line_the_preview_cuts_is_confirmed(cx: &mut TestAppContext) {
     let (f, cx) = open(&[("Long", &long)], cx);
     f.open_picker(cx);
     assert_eq!(status(cx), "1 line. Run asks first.");
-    press("ctrl-enter", cx);
+    press(RUN, cx);
     assert!(f.sent(cx).is_empty() && shown("command-run-confirm", cx));
 }
 
@@ -388,7 +411,7 @@ fn a_tab_is_only_inserted_where_the_shell_does_not_complete(cx: &mut TestAppCont
     assert!(status(cx).contains("completes on Tab"), "{}", status(cx));
     press("enter", cx);
     assert!(f.sent(cx).is_empty() && shown("command-picker", cx));
-    press("ctrl-enter", cx);
+    press(RUN, cx);
     assert!(shown("command-run-warnings", cx));
     press("enter", cx);
     assert_eq!(f.sent(cx), ["printf 'a\tb'\r"]);
@@ -421,7 +444,7 @@ fn an_empty_value_is_told_before_running(cx: &mut TestAppContext) {
     });
     f.open_picker(cx);
     assert_eq!(status(cx), "dir is empty. Run asks first.");
-    press("ctrl-enter", cx);
+    press(RUN, cx);
     assert!(f.sent(cx).is_empty());
     let warning = cx.update(|window, _| {
         window
@@ -434,7 +457,7 @@ fn an_empty_value_is_told_before_running(cx: &mut TestAppContext) {
     press("enter", cx);
     assert!(f.sent(cx).is_empty(), "the question opens on Cancel");
     assert!(shown("command-picker", cx) && !shown("command-run-confirm", cx));
-    press("ctrl-enter", cx);
+    press(RUN, cx);
     press("tab", cx);
     press("enter", cx);
     assert_eq!(f.sent(cx), ["rm -rf /*\r"]);
@@ -472,7 +495,7 @@ fn each_reason_disables_the_keys_and_is_told(cx: &mut TestAppContext) {
         f.set(phase, environment, cx);
         assert_eq!(status(cx), expected);
         press("enter", cx);
-        press("ctrl-enter", cx);
+        press(RUN, cx);
         click("command-insert", cx);
         click("command-run", cx);
         assert!(f.sent(cx).is_empty() && shown("command-picker", cx));
@@ -505,7 +528,7 @@ fn a_command_without_its_values_shows_the_text_as_saved(cx: &mut TestAppContext)
     assert_eq!(preview(cx), "ping {{target}}");
     assert_eq!(status(cx), "No value for target in Shop.");
     press("enter", cx);
-    press("ctrl-enter", cx);
+    press(RUN, cx);
     assert!(f.sent(cx).is_empty() && shown("command-variables", cx));
     press("down", cx);
     assert_eq!(status(cx), "Ready.");
@@ -517,7 +540,7 @@ fn a_command_without_its_values_shows_the_text_as_saved(cx: &mut TestAppContext)
         draw(cx);
         status(cx).contains("longer than 64")
     });
-    press("ctrl-enter", cx);
+    press(RUN, cx);
     assert!(f.sent(cx).is_empty());
 }
 
@@ -541,7 +564,7 @@ fn a_variable_made_secret_after_the_save_blocks_the_command(cx: &mut TestAppCont
     });
     assert_eq!(preview(cx), "echo {{service}}");
     press("enter", cx);
-    press("ctrl-enter", cx);
+    press(RUN, cx);
     assert!(f.sent(cx).is_empty() && shown("command-picker", cx));
 }
 
@@ -571,7 +594,7 @@ fn what_is_not_on_screen_is_not_sent(cx: &mut TestAppContext) {
 fn another_shell_is_asked_about_again(cx: &mut TestAppContext) {
     let (f, cx) = open(&[("Redeploy", LINES)], cx);
     f.open_picker(cx);
-    press("ctrl-enter", cx);
+    press(RUN, cx);
     f.set(Phase::Open("s2".into()), None, cx);
     press("enter", cx);
     assert!(f.sent(cx).is_empty() && shown("command-run-confirm", cx));
@@ -579,7 +602,7 @@ fn another_shell_is_asked_about_again(cx: &mut TestAppContext) {
     assert_eq!(f.sent(cx).len(), 1);
 
     f.open_picker(cx);
-    press("ctrl-enter", cx);
+    press(RUN, cx);
     f.set(Phase::Ended(CloseReason::Exited), None, cx);
     press("enter", cx);
     assert!(f.sent(cx).is_empty() && !shown("command-run-confirm", cx));
@@ -592,7 +615,7 @@ fn a_shell_that_reads_otherwise_is_asked_about_again(cx: &mut TestAppContext) {
     let (f, cx) = open(&[("Table", "printf 'a\tb'\nuptime")], cx);
     f.bracketed(cx);
     f.open_picker(cx);
-    press("ctrl-enter", cx);
+    press(RUN, cx);
     assert!(shown("command-run-confirm", cx) && !shown("command-run-warnings", cx));
     f.output(b"\x1b[?2004l", cx);
     press("enter", cx);
@@ -607,7 +630,7 @@ fn a_write_that_fails_keeps_the_picker_open(cx: &mut TestAppContext) {
     let (f, cx) = open(&[("One", "uptime")], cx);
     f.open_picker(cx);
     f.terminal.update(cx, |t, _| t.refuse_writes_for_test(true));
-    for key in ["enter", "ctrl-enter"] {
+    for key in ["enter", RUN] {
         press(key, cx);
         assert!(shown("command-picker", cx), "{key}");
     }
@@ -637,7 +660,7 @@ fn the_terminal_that_opened_the_picker_is_the_target(cx: &mut TestAppContext) {
         window.render_frame(cx);
         other
     });
-    press("ctrl-enter", cx);
+    press(RUN, cx);
     assert_eq!(f.sent(cx), ["uptime\r"]);
     assert!(other.update(cx, |t, _| t.take_sent()).is_empty());
 }
@@ -646,9 +669,9 @@ fn the_terminal_that_opened_the_picker_is_the_target(cx: &mut TestAppContext) {
 fn a_held_enter_acts_once(cx: &mut TestAppContext) {
     let (f, cx) = open(&[("One", "uptime"), ("Redeploy", LINES)], cx);
     f.open_picker(cx);
-    hold("ctrl-enter", false, cx);
+    hold(RUN, false, cx);
     for _ in 0..3 {
-        hold("ctrl-enter", true, cx);
+        hold(RUN, true, cx);
         hold("enter", true, cx);
     }
     assert_eq!(f.sent(cx), ["uptime\r"]);
@@ -659,9 +682,9 @@ fn a_held_enter_acts_once(cx: &mut TestAppContext) {
     // The press that opens the confirmation does not answer it.
     f.open_picker(cx);
     press("down", cx);
-    hold("ctrl-enter", false, cx);
+    hold(RUN, false, cx);
     assert!(shown("command-run-confirm", cx));
-    hold("ctrl-enter", true, cx);
+    hold(RUN, true, cx);
     hold("enter", true, cx);
     release("enter", cx);
     assert!(f.sent(cx).is_empty() && shown("command-run-confirm", cx));
@@ -690,7 +713,7 @@ fn escape_clears_the_search_then_closes(cx: &mut TestAppContext) {
     draw(cx);
     assert!(!shown("command-preview", cx) && shown("command-new", cx));
     press("enter", cx);
-    press("ctrl-enter", cx);
+    press(RUN, cx);
     assert!(f.sent(cx).is_empty() && shown("command-picker", cx));
 }
 
@@ -775,7 +798,7 @@ fn without_commands_enter_on_the_close_button_closes(cx: &mut TestAppContext) {
 fn enter_on_the_close_button_runs_nothing(cx: &mut TestAppContext) {
     let (f, cx) = open(&[("Redeploy", LINES)], cx);
     f.open_picker(cx);
-    press("ctrl-enter", cx);
+    press(RUN, cx);
     assert!(shown("command-run-confirm", cx));
     tab_to_close("dialog-1", cx);
     press("enter", cx);
@@ -853,7 +876,7 @@ fn the_menu_opens_the_commands_and_gives_the_focus_back(cx: &mut TestAppContext)
 fn the_selection_becomes_the_text_of_a_command(cx: &mut TestAppContext) {
     let (f, cx) = open(&[], cx);
     f.output(b"df -h /srv\r\n", cx);
-    press("ctrl-shift-a", cx);
+    press(SELECT_OUTPUT, cx);
     cx.dispatch_action(crate::terminal::SaveAsCommand);
     draw(cx);
     typed("Disk", cx);
@@ -1013,7 +1036,7 @@ fn tab_leaves_the_text_and_ctrl_enter_saves(cx: &mut TestAppContext) {
     typed("Follows", cx);
     press("shift-tab", cx);
     typed("\u{20}-f", cx);
-    press("ctrl-enter", cx);
+    press(RUN, cx);
     wait(cx, |cx| !dialogs(cx));
     let commands = saved(&f);
     assert_eq!(commands.len(), 1);
@@ -1081,7 +1104,7 @@ fn a_selection_that_is_too_long_is_told_when_the_editor_opens(cx: &mut TestAppCo
     press("tab", cx);
     typed("b", cx);
     assert!(error(cx).contains("longer than 8192"), "{}", error(cx));
-    press("ctrl-a", cx);
+    press(SELECT_ALL, cx);
     typed("uptime", cx);
     assert_eq!(error(cx), "");
 }
@@ -1108,12 +1131,12 @@ fn a_held_save_does_not_reach_the_terminal_behind(cx: &mut TestAppContext) {
     let (f, cx) = open(&[], cx);
     new_command(&f, "uptime", cx);
     typed("Log", cx);
-    hold("ctrl-enter", false, cx);
-    hold("ctrl-enter", true, cx);
+    hold(RUN, false, cx);
+    hold(RUN, true, cx);
     wait(cx, |cx| !dialogs(cx));
     cx.executor().advance_clock(Duration::from_millis(300));
     for _ in 0..2 {
-        hold("ctrl-enter", true, cx);
+        hold(RUN, true, cx);
         hold("enter", true, cx);
     }
     assert!(f.sent(cx).is_empty());
